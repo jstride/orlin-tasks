@@ -1,0 +1,426 @@
+# orlin
+
+orlin is a privacy-focused Flutter task management app built around CalDAV and
+the iCalendar vTODO specification.
+
+Version 1 is intentionally focused:
+
+- One or more user-configured CalDAV accounts
+- Task list discovery
+- Task create, edit, delete, complete and uncomplete
+- Due dates, reminders and basic vTODO RRULE preservation
+- On-device task notifications and reminder scheduling
+- Manual sync and periodic refresh
+- SQLite-backed local cache for offline resilience
+- Queued offline changes with safe sync retries
+- iOS, Android, Windows desktop and macOS desktop support
+
+The app does not include telemetry, analytics, advertising SDKs or proprietary cloud
+sync. User data should only leave the device through the CalDAV accounts configured
+by the user.
+
+## Development
+
+Primary documentation:
+
+- `AGENTS.md` contains repository rules and AI assistant instructions.
+- `docs/ARCHITECTURE.md` describes the intended application architecture.
+- `docs/BUILD.md` describes local and GitHub release build expectations.
+- `docs/CONTRIBUTING.md` describes contribution standards.
+- `docs/DESIGN.md` describes the Material 3 design system and lowercase product
+  branding.
+- `docs/GIT.md` describes branch, commit and release tag workflow.
+- `docs/VERSIONING.md` describes version names, build numbers and release tags.
+- `docs/WINGET.md` tracks Windows package publication requirements.
+- `TODO.md` tracks the current milestone.
+
+Supported version 1 platforms:
+
+- iOS
+- Android
+- Windows desktop
+- macOS desktop
+
+Linux is intentionally out of scope. A minimal `web/` directory is present only
+because Flutter keeps web metadata with the project; web is not a supported v1
+target.
+
+## macOS Development and Release Builds
+
+Install Xcode, select its command-line tools and confirm Flutter detects macOS:
+
+```bash
+sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer
+flutter doctor
+flutter devices
+```
+
+The first build also needs an Apple Development signing identity because the
+app uses Keychain-backed credential storage. Open `macos/Runner.xcworkspace`,
+select the Runner target, enable **Automatically manage signing**, and choose
+your team under **Signing & Capabilities**. If Xcode reports no signing
+certificate, create an Apple Development certificate from **Xcode → Settings →
+Accounts → Manage Certificates**.
+
+For a full local clean, validation and debug run:
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh macos
+```
+
+To create an optimized local release bundle without launching it:
+
+```bash
+flutter clean
+flutter pub get
+flutter analyze
+flutter test
+flutter build macos --release
+```
+
+The resulting application is
+`build/macos/Build/Products/Release/orlin tasks.app`. A build intended for
+distribution to other Macs must additionally be Developer ID signed, notarized
+and stapled; local release builds are not a substitute for that release process.
+
+## Windows Development Setup
+
+Enable Windows Developer Mode so Flutter can create plugin symlinks during Windows
+desktop builds:
+
+```powershell
+Start-Process "ms-settings:developers"
+```
+
+Turn on **Developer Mode** in the settings window.
+
+Install Flutter for Windows and make sure `flutter` is available in PowerShell:
+
+```powershell
+flutter doctor
+```
+
+Install Visual Studio Build Tools 2022 with the C++ desktop workload. From an
+administrator PowerShell:
+
+```powershell
+winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait --passive --add Microsoft.VisualStudio.Workload.NativeDesktop --includeRecommended"
+```
+
+Then open Visual Studio Installer, modify **Build Tools 2022**, and confirm these
+Individual components are installed:
+
+- C++ CMake tools for Windows
+- Windows 10 SDK
+- Windows 11 SDK
+
+Get the correct versions for your architecture:
+
+- C++ ATL for latest v143 build tools (ARM64/ARM64EC)
+- C++ ATL for latest v143 build tools (x86 & x64)
+- MSVC v143 - VS 2022 C++ ARM64/ARM64EC build tools (Latest)
+- MSVC v143 - VS 2022 C++ (x86 & x64) build tools (Latest)
+
+And the Workload:
+
+- Desktop development with C++
+
+From the repository root, resolve packages and run the Windows app:
+
+```powershell
+flutter pub get
+flutter run -d windows
+```
+
+Useful checks:
+
+```powershell
+flutter analyze
+flutter test
+```
+
+### Optional Local Credential Files
+
+Local credential files are allowed only for development and live smoke tests.
+They are gitignored, should use disposable accounts or app-specific passwords,
+and must never contain production user credentials.
+
+To prefill the first-run CalDAV form during a local debug run, copy:
+
+```text
+.env.credentials.example -> .env.credentials
+```
+
+Then fill these keys:
+
+```dotenv
+ORLIN_DEV_CALDAV_SERVER_URL=https://caldav.example.com/
+ORLIN_DEV_CALDAV_USERNAME=user@example.com
+ORLIN_DEV_CALDAV_PASSWORD=app-password
+```
+
+The values are passed to Flutter with `--dart-define-from-file` only when the
+local script is run with its explicit dev-credential switch in debug mode. The
+app reads this prefill only through debug assertions, so profile and release
+builds do not access it. The normal setup flow still validates the account
+before saving credentials through OS secure storage.
+
+The normal test suite uses local fakes and does not need network credentials. To
+run a read-only smoke test against a real CalDAV server, either keep using this
+gitignored legacy JSON file:
+
+```text
+test/fixtures/caldav_credentials.local.json
+```
+
+```json
+{
+  "serverUrl": "https://caldav.example.com/",
+  "username": "user@example.com",
+  "password": "app-password",
+  "accountId": "live-caldav-test"
+}
+```
+
+Use a disposable test account or app-specific password. Do not commit this file.
+The current live smoke test validates the account, discovers task lists and loads
+tasks; it does not create, update or delete server data.
+
+Or copy:
+
+```text
+.env.credentials.testing.example -> .env.credentials.testing
+```
+
+Then fill:
+
+```dotenv
+ORLIN_LIVE_CALDAV_SERVER_URL=https://caldav.example.com/
+ORLIN_LIVE_CALDAV_USERNAME=user@example.com
+ORLIN_LIVE_CALDAV_PASSWORD=app-password
+ORLIN_LIVE_CALDAV_ACCOUNT_ID=live-caldav-test
+```
+
+Run just the live smoke test:
+
+```powershell
+$env:ORLIN_RUN_LIVE_CALDAV = "true"
+flutter test test/infrastructure/caldav/live_caldav_smoke_test.dart
+Remove-Item Env:\ORLIN_RUN_LIVE_CALDAV
+```
+
+Without `ORLIN_RUN_LIVE_CALDAV=true`, the live smoke test is skipped even when
+the local credentials file exists, so normal `flutter test` runs remain local and
+repeatable.
+
+If Visual Studio components change or plugin build errors persist, clean and rebuild:
+
+```powershell
+flutter clean
+flutter pub get
+flutter run -d windows
+```
+
+## Windows Release Build
+
+Build and validate Windows releases from a Windows Flutter environment:
+
+```powershell
+flutter clean
+flutter pub get
+flutter analyze
+flutter test
+flutter build windows --release
+```
+
+The release bundle is written to:
+
+```text
+build\windows\x64\runner\Release\
+```
+
+Distribute the whole `Release` directory, not only `orlin_tasks.exe`. The bundle
+must include `orlin_tasks.exe`, `flutter_windows.dll`, `data\`,
+`flutter_secure_storage_windows_plugin.dll` and `sqlite3.dll`. The `data` directory
+contains the AOT library, ICU data and Flutter assets, including bundled fonts and
+branding images.
+
+The Windows executable icon is sourced from
+`windows\runner\resources\app_icon.ico`. `windows\runner\Runner.rc` embeds it as
+`IDI_APP_ICON`, and `windows\runner\win32_window.cpp` loads that icon for the
+window class used by the executable, taskbar and Alt-Tab.
+
+If Windows keeps showing an old icon after rebuilding:
+
+- Close all running copies of orlin.
+- Run `flutter clean`, then rebuild the release bundle.
+- Unpin and repin any taskbar or Start menu shortcuts.
+- Restart Windows Explorer from Task Manager, or sign out and back in.
+- If the old icon still appears, clear the Windows icon cache with Disk Cleanup or
+  delete the user icon cache after closing Explorer.
+
+If Flutter SDK shell scripts pick up CRLF endings, repair the SDK checkout:
+
+```powershell
+.\dev_scripts\windows\repair_flutter_sdk_line_endings.ps1
+```
+
+```bash
+./dev_scripts/bash/repair_flutter_sdk_line_endings.sh
+```
+
+The repair scripts default to a sibling Flutter SDK checkout at `../flutter`. They
+set SDK-local Git line-ending config, force `*.sh` to LF in the SDK
+`.gitattributes`, and normalize tracked SDK shell launchers/scripts. They do not
+clear or rebuild the Flutter SDK cache. Keep Windows and WSL Flutter SDK caches
+separate when possible.
+
+## Development Scripts
+
+Developer scripts live under `dev_scripts/`:
+
+- Bash scripts: `dev_scripts/bash/`
+- Windows PowerShell scripts: `dev_scripts/windows/`
+
+Clean, validate and run the app locally:
+
+```powershell
+.\dev_scripts\windows\clean_validate_run.ps1
+```
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh
+```
+
+Both scripts ask which Flutter target to run and then execute:
+
+- `flutter clean`
+- `flutter pub get`
+- `flutter analyze`
+- `flutter test`
+- `flutter run -d <target>`
+
+You can pass the target directly:
+
+```powershell
+.\dev_scripts\windows\clean_validate_run.ps1 -Target windows
+```
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh windows
+```
+
+On macOS, use the Bash script to clean, validate and launch the iOS app on an
+available simulator or connected device:
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh ios
+```
+
+Use `--profile` after `ios` for a profile run. To run the macOS desktop app:
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh macos
+```
+
+The script is a local validation workflow and intentionally does not create
+release archives.
+
+Keep the Flutter SDK and dependencies current with `--upgrade` / `-Upgrade`. It
+runs `flutter upgrade` and `flutter pub upgrade --major-versions` instead of
+`flutter pub get`, so `pubspec.yaml` and `pubspec.lock` change; review the diff
+against the dependency checklist in `AGENTS.md` and commit the result. Without
+the switch the scripts resolve the committed lockfile. `pubspec.yaml` requires
+the Flutter release the lockfile was resolved with, so an older SDK stops at
+`flutter pub get` with an SDK-constraint error instead of silently downgrading
+the lockfile. If the SDK checkout only carries the line-ending repair edits (see
+below), the upgrade discards them with `--force`; any other local change in the
+SDK checkout stops the script instead:
+
+```powershell
+.\dev_scripts\windows\clean_validate_run.ps1 -Target windows -Upgrade
+```
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh windows --upgrade
+```
+
+You can skip tests when needed:
+
+```powershell
+.\dev_scripts\windows\clean_validate_run.ps1 -Target windows -SkipTests
+```
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh windows --skip-tests
+```
+
+For Windows targets, the scripts stop the running `orlin_tasks` app process by
+default before cleaning. To also stop leftover `dart` and `flutter` dev
+processes, opt in explicitly:
+
+```powershell
+.\dev_scripts\windows\clean_validate_run.ps1 -Target windows -StopDevProcesses
+```
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh windows --stop-dev-processes
+```
+
+If `.env.credentials` is present, the scripts automatically pass it to local
+debug runs to prefill the first-run account form. Empty values are allowed. You
+can also pass the explicit switch to require the file and fail fast if it is
+missing:
+
+```powershell
+.\dev_scripts\windows\clean_validate_run.ps1 -Target windows -UseDevCredentials
+```
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh windows --use-dev-credentials
+```
+
+If `.env.credentials.testing` is present, the scripts automatically expose it to
+the optional live CalDAV smoke test and set `ORLIN_RUN_LIVE_CALDAV=true`. Empty
+values are allowed; the live smoke test remains skipped when no complete live
+credential set is provided. You can also pass the explicit switch to require the
+file and fail fast if it is missing:
+
+```powershell
+.\dev_scripts\windows\clean_validate_run.ps1 -Target windows -LiveCalDavTests
+```
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh windows --live-caldav-tests
+```
+
+These local scripts reject release mode. Use the Windows Release Build commands
+above for release bundles and production promotion.
+
+The local scripts also clear inherited MSBuild environment variables such as
+`Configuration` and `Platform` before running Flutter. Those variables can make
+CMake's Windows probe try an invalid Debug/ARM64 project configuration even
+when Flutter is being launched in another local run mode.
+
+Windows builds also require Visual Studio 2022 Build Tools with ATL headers
+because the secure storage and local notification plugins compile native C++.
+Install:
+
+- Desktop development with C++
+- C++ ATL for latest v143 build tools
+- C++ ATL for latest v143 build tools (ARM64/ARM64EC)
+
+You can also reset app data before rebuilding. This removes the local SQLite
+cache, encrypted Windows credential file and other app-support files for the
+selected target before running the normal clean/validate/run workflow:
+
+```powershell
+.\dev_scripts\windows\clean_validate_run.ps1 -Target windows -ResetAppData
+```
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh windows --reset-app-data
+```
+
+On Windows, the current Flutter support directory is under
+`%APPDATA%\com.sindorin.orlin.tasks\orlin tasks`.

@@ -1,0 +1,172 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orlin_tasks/app/settings/date_time_preferences.dart';
+import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
+
+void main() {
+  test('persists date and time preferences', () async {
+    final database = AppDatabase.inMemory();
+    addTearDown(database.close);
+    final repository = DateTimePreferencesRepository(database: database);
+
+    expect(
+      await repository.loadPreferences(),
+      isA<AppDateTimePreferences>()
+          .having(
+            (value) => value.timeZone,
+            'timeZone',
+            AppTimeZonePreference.system,
+          )
+          .having(
+            (value) => value.dateFormat,
+            'dateFormat',
+            AppDateFormatPreference.system,
+          )
+          .having(
+            (value) => value.timeFormat,
+            'timeFormat',
+            AppTimeFormatPreference.system,
+          ),
+    );
+
+    await repository.savePreferences(
+      const AppDateTimePreferences(
+        timeZone: AppTimeZonePreference.utc,
+        dateFormat: AppDateFormatPreference.dayMonthYear,
+        timeFormat: AppTimeFormatPreference.twentyFourHour,
+      ),
+    );
+
+    final preferences = await repository.loadPreferences();
+    expect(preferences.timeZone, AppTimeZonePreference.utc);
+    expect(preferences.dateFormat, AppDateFormatPreference.dayMonthYear);
+    expect(preferences.timeFormat, AppTimeFormatPreference.twentyFourHour);
+  });
+
+  test('formats date time with selected preferences', () {
+    const formatter = AppDateTimeFormatter(
+      AppDateTimePreferences(
+        timeZone: AppTimeZonePreference.utc,
+        dateFormat: AppDateFormatPreference.monthDayYear,
+        timeFormat: AppTimeFormatPreference.twentyFourHour,
+      ),
+    );
+
+    expect(
+      formatter.formatDateTime(DateTime.utc(2026, 6, 24, 14, 5)),
+      'Wednesday, June 24, 14:05',
+    );
+    expect(formatter.timeZoneLabel(), 'UTC');
+  });
+
+  test('formats numeric dates with selected preferences', () {
+    final value = DateTime.utc(2026, 6, 24, 14, 5);
+
+    expect(
+      const AppDateTimeFormatter(
+        AppDateTimePreferences(
+          timeZone: AppTimeZonePreference.utc,
+          dateFormat: AppDateFormatPreference.dayMonthYear,
+          timeFormat: AppTimeFormatPreference.twentyFourHour,
+        ),
+      ).formatNumericDateTime(value),
+      '24/06/2026 14:05',
+    );
+    expect(
+      const AppDateTimeFormatter(
+        AppDateTimePreferences(
+          timeZone: AppTimeZonePreference.utc,
+          dateFormat: AppDateFormatPreference.monthDayYear,
+        ),
+      ).formatNumericDate(value),
+      '06/24/2026',
+    );
+    expect(
+      const AppDateTimeFormatter(
+        AppDateTimePreferences(
+          timeZone: AppTimeZonePreference.utc,
+          dateFormat: AppDateFormatPreference.iso,
+        ),
+      ).formatNumericDate(value),
+      '2026-06-24',
+    );
+  });
+
+  test('uses system date formatter for system date preference', () {
+    final formatter = AppDateTimeFormatter(
+      const AppDateTimePreferences(
+        timeZone: AppTimeZonePreference.utc,
+        dateFormat: AppDateFormatPreference.system,
+      ),
+      systemDateFormatter: (dateTime) => 'system ${dateTime.day}',
+    );
+
+    expect(formatter.formatNumericDate(DateTime.utc(2026, 6, 24)), 'system 24');
+  });
+
+  test('uses system 24 hour format when requested', () {
+    const formatter = AppDateTimeFormatter(
+      AppDateTimePreferences(
+        timeZone: AppTimeZonePreference.utc,
+        timeFormat: AppTimeFormatPreference.system,
+      ),
+      systemUses24HourFormat: true,
+    );
+
+    expect(formatter.formatTime(DateTime.utc(2026, 6, 24, 18, 45)), '18:45');
+  });
+
+  test('formats human dates relative to the current display day', () {
+    const formatter = AppDateTimeFormatter(
+      AppDateTimePreferences(timeZone: AppTimeZonePreference.utc),
+    );
+    final today = DateTime.utc(2026, 6, 24, 10);
+
+    expect(
+      formatter.formatHumanDate(DateTime.utc(2026, 6, 24), relativeTo: today),
+      'Today',
+    );
+    expect(
+      formatter.formatHumanDate(DateTime.utc(2026, 6, 25), relativeTo: today),
+      'Tomorrow',
+    );
+    expect(
+      formatter.formatHumanDate(DateTime.utc(2026, 6, 27), relativeTo: today),
+      'Saturday',
+    );
+    expect(
+      formatter.formatHumanDate(DateTime.utc(2026, 7, 7), relativeTo: today),
+      '7 Jul',
+    );
+  });
+
+  test('formats human date times with the selected clock rule', () {
+    const formatter = AppDateTimeFormatter(
+      AppDateTimePreferences(
+        timeZone: AppTimeZonePreference.utc,
+        timeFormat: AppTimeFormatPreference.twelveHour,
+      ),
+    );
+
+    expect(
+      formatter.formatHumanDateTime(
+        DateTime.utc(2026, 6, 25, 18, 45),
+        relativeTo: DateTime.utc(2026, 6, 24),
+      ),
+      'Tomorrow, 6:45 PM',
+    );
+  });
+
+  test('compares display days using the configured timezone', () {
+    const formatter = AppDateTimeFormatter(
+      AppDateTimePreferences(timeZone: AppTimeZonePreference.utc),
+    );
+
+    final previousUtcDay = DateTime.utc(2026, 6, 26, 23, 30);
+    final sameUtcDay = DateTime.utc(2026, 6, 26, 8);
+    final nextUtcDay = DateTime.utc(2026, 6, 27, 0, 30);
+
+    expect(formatter.isSameDisplayDay(previousUtcDay, sameUtcDay), isTrue);
+    expect(formatter.isAfterDisplayDay(nextUtcDay, sameUtcDay), isTrue);
+    expect(formatter.isBeforeDisplayDay(sameUtcDay, nextUtcDay), isTrue);
+  });
+}

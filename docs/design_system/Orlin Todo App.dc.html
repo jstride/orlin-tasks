@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400..800&family=Roboto:wght@400;500;700&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}
+  body{margin:0;}
+  .ms{font-family:'Material Symbols Rounded';font-weight:normal;font-style:normal;line-height:1;display:inline-block;font-variation-settings:'FILL' 0,'wght' 400,'opsz' 24,'GRAD' 0;}
+  .msf{font-variation-settings:'FILL' 1,'wght' 400,'opsz' 24,'GRAD' 0;}
+  ::-webkit-scrollbar{width:0;height:0;}
+</style>
+</helmet>
+
+<div style="width:max-content;min-width:100%;min-height:100vh;box-sizing:border-box;padding:56px;background:#202320;font-family:Roboto,sans-serif;">
+
+  <div style="margin-bottom:40px;max-width:760px;">
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px;">
+      <svg width="38" height="38" viewBox="0 0 1024 1024" style="flex:none;display:block;" aria-label="orlin">
+        <rect width="1024" height="1024" rx="238" ry="238" fill="#171D19"></rect>
+        <circle cx="512" cy="512" r="328" fill="none" stroke="#38493D" stroke-width="18"></circle>
+        <circle cx="512" cy="512" r="224" fill="none" stroke="{{ markColor }}" stroke-width="102"></circle>
+      </svg>
+      <div style="font:800 30px/1 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.5px;">orlin</div>
+    </div>
+    <div style="font:400 15px/1.5 Roboto,sans-serif;color:#9DA59C;max-width:620px;">Cross-platform todo app on open standards (iCal / CalDAV), built in Flutter. Material 3 Expressive · dark theme · seed <span style="font-family:'Roboto Flex';color:#9FD3AD;">#3D5A47</span>.</div>
+  </div>
+
+  <!-- ===================== PHONE ROW ===================== -->
+  <div data-row="phones" style="display:flex;gap:40px;align-items:flex-start;">
+
+    <!-- 01 ONBOARDING -->
+    <div style="flex:none;width:404px;display:flex;flex-direction:column;gap:14px;">
+      <div data-screen-label="Onboarding" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;{{ labelDisplay }}">01 · First run</div>
+      <div style="width:404px;height:860px;background:#000;border-radius:46px;padding:11px;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+        <div style="position:relative;width:100%;height:100%;background:#0F1512;border-radius:36px;overflow:hidden;display:flex;flex-direction:column;">
+          <div style="height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 28px;color:#DFE4DC;font:500 14px Roboto;">
+            <span>9:41</span>
+            <div style="display:flex;gap:7px;align-items:center;font-size:18px;"><span class="ms msf" style="font-size:17px;">signal_cellular_alt</span><span class="ms msf" style="font-size:17px;">wifi</span><span class="ms msf" style="font-size:18px;">battery_full</span></div>
+          </div>
+
+          <div style="flex:1;display:flex;flex-direction:column;padding:24px 28px 32px;">
+            <div style="flex:none;display:flex;flex-direction:column;align-items:center;text-align:center;margin-top:18px;">
+              <svg width="84" height="84" viewBox="0 0 1024 1024" style="flex:none;display:block;" aria-label="orlin">
+                <rect width="1024" height="1024" rx="238" ry="238" fill="#171D19"></rect>
+                <circle cx="512" cy="512" r="328" fill="none" stroke="#38493D" stroke-width="18"></circle>
+                <circle cx="512" cy="512" r="224" fill="none" stroke="{{ markColor }}" stroke-width="102"></circle>
+              </svg>
+              <div style="font:800 52px/1 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-1.5px;margin-top:28px;">orlin</div>
+              <div style="font:400 17px/1.45 Roboto;color:#BFC9BF;margin-top:14px;max-width:280px;">Your tasks, synced everywhere. No lock-in — just open iCal &amp; CalDAV.</div>
+            </div>
+
+            <div style="flex:1;display:flex;align-items:center;justify-content:center;margin:22px 0;">
+              <div style="width:100%;height:100%;border-radius:28px;background:repeating-linear-gradient(135deg,#171D19,#171D19 11px,#141A16 11px,#141A16 22px);border:1px solid #2A322C;display:flex;align-items:center;justify-content:center;">
+                <span style="font:500 12px 'Roboto Mono',monospace;color:#6E7A6F;letter-spacing:.5px;">[ onboarding illustration ]</span>
+              </div>
+            </div>
+
+            <div style="flex:none;display:flex;flex-direction:column;gap:16px;margin-bottom:22px;">
+              <div style="display:flex;align-items:center;gap:14px;"><span class="ms" style="font-size:22px;color:#9FD3AD;">sync</span><span style="font:400 14px Roboto;color:#DFE4DC;">Two-way sync with any CalDAV server</span></div>
+              <div style="display:flex;align-items:center;gap:14px;"><span class="ms" style="font-size:22px;color:#9FD3AD;">lock</span><span style="font:400 14px Roboto;color:#DFE4DC;">Your data stays yours — self-host or cloud</span></div>
+              <div style="display:flex;align-items:center;gap:14px;"><span class="ms" style="font-size:22px;color:#9FD3AD;">devices</span><span style="font:400 14px Roboto;color:#DFE4DC;">Phone, tablet &amp; desktop from one codebase</span></div>
+            </div>
+
+            <div style="flex:none;display:flex;flex-direction:column;gap:14px;">
+              <button style="height:56px;border:none;border-radius:28px;background:#9FD3AD;color:#07391E;font:500 16px Roboto;letter-spacing:.1px;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;"><span class="ms" style="font-size:20px;">cloud</span>Connect your account</button>
+              <div style="font:400 13px/1.4 Roboto;color:#9DA59C;text-align:center;">Works with Fastmail, Nextcloud, iCloud &amp; any CalDAV server.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 02 LISTS -->
+    <div style="flex:none;width:404px;display:flex;flex-direction:column;gap:14px;">
+      <div data-screen-label="Lists" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;{{ labelDisplay }}">02 · Lists overview</div>
+      <div style="width:404px;height:860px;background:#000;border-radius:46px;padding:11px;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+        <div style="position:relative;width:100%;height:100%;background:#0F1512;border-radius:36px;overflow:hidden;display:flex;flex-direction:column;">
+          <div style="height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 28px;color:#DFE4DC;font:500 14px Roboto;">
+            <span>9:41</span>
+            <div style="display:flex;gap:7px;align-items:center;"><span class="ms msf" style="font-size:17px;">signal_cellular_alt</span><span class="ms msf" style="font-size:17px;">wifi</span><span class="ms msf" style="font-size:18px;">battery_full</span></div>
+          </div>
+
+          <!-- large top app bar -->
+          <div style="flex:none;padding:8px 24px 18px;display:flex;flex-direction:column;gap:18px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;height:48px;">
+              <span class="ms" style="font-size:26px;color:#DFE4DC;">menu</span>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <span class="ms" style="font-size:26px;color:#DFE4DC;">search</span>
+                <div style="width:34px;height:34px;border-radius:50%;background:#1E4D54;display:flex;align-items:center;justify-content:center;color:#BCEBF2;font:500 14px Roboto;margin-left:8px;">M</div>
+              </div>
+            </div>
+            <div style="font:400 28px/1.2 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.3px;">Your lists</div>
+          </div>
+
+          <div style="flex:1;overflow:hidden;padding:0 20px;display:flex;flex-direction:column;gap:22px;">
+            <!-- grid of lists -->
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+              <div style="background:#1B211D;border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:26px;">
+                <div style="width:42px;height:42px;border-radius:14px;background:#245132;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:22px;color:#BBF0C8;">work</span></div>
+                <div><div style="font:500 17px Roboto;color:#EDEFEA;">Work</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:3px;">8 tasks · 2 today</div></div>
+              </div>
+              <div style="background:#1B211D;border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:26px;">
+                <div style="width:42px;height:42px;border-radius:14px;background:#1E4D54;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:22px;color:#BCEBF2;">person</span></div>
+                <div><div style="font:500 17px Roboto;color:#EDEFEA;">Personal</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:3px;">5 tasks · 1 today</div></div>
+              </div>
+              <div style="background:#1B211D;border-radius:12px;padding:18px;display:flex;flex-direction:column;gap:26px;">
+                <div style="width:42px;height:42px;border-radius:14px;background:#38493D;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:22px;color:#D4E8D8;">shopping_cart</span></div>
+                <div><div style="font:500 17px Roboto;color:#EDEFEA;">Groceries</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:3px;">3 tasks</div></div>
+              </div>
+              <div style="background:transparent;border:1.5px dashed #404942;border-radius:12px;padding:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:128px;">
+                <span class="ms" style="font-size:26px;color:#9FD3AD;">add</span><div style="font:500 14px Roboto;color:#9FD3AD;">New list</div>
+              </div>
+            </div>
+
+            <div>
+              <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;padding:0 6px 8px;">Smart lists</div>
+              <div style="display:flex;flex-direction:column;">
+                <div style="display:flex;align-items:center;gap:16px;height:56px;padding:0 6px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">today</span><div style="flex:1;font:400 16px Roboto;color:#DFE4DC;">Today</div><div style="font:500 13px Roboto;color:#07391E;background:#9FD3AD;border-radius:10px;padding:2px 9px;">4</div></div>
+                <div style="display:flex;align-items:center;gap:16px;height:56px;padding:0 6px;"><span class="ms" style="font-size:24px;color:#BFC9BF;">event_upcoming</span><div style="flex:1;font:400 16px Roboto;color:#DFE4DC;">Upcoming</div><div style="font:500 13px Roboto;color:#BFC9BF;">12</div></div>
+                <div style="display:flex;align-items:center;gap:16px;height:56px;padding:0 6px;"><span class="ms" style="font-size:24px;color:#FFB4AB;">flag</span><div style="flex:1;font:400 16px Roboto;color:#DFE4DC;">Flagged</div><div style="font:500 13px Roboto;color:#BFC9BF;">2</div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- FAB -->
+          <div style="position:absolute;right:22px;bottom:104px;width:64px;height:64px;border-radius:16px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 22px rgba(0,0,0,.45);"><span class="ms" style="font-size:30px;color:#07391E;">add</span></div>
+
+          <!-- nav bar -->
+          <div style="flex:none;height:84px;background:#171D19;display:flex;align-items:flex-start;justify-content:space-around;padding-top:14px;">
+            <div style="display:flex;flex-direction:column;align-items:center;gap:5px;width:64px;"><div style="width:64px;height:32px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#9DA59C;">today</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Today</span></div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:5px;width:64px;"><div style="width:64px;height:32px;border-radius:16px;background:#38493D;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:22px;color:#D4E8D8;">list_alt</span></div><span style="font:500 12px Roboto;color:#EDEFEA;">Lists</span></div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:5px;width:64px;"><div style="width:64px;height:32px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#9DA59C;">settings</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Settings</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 02b SINGLE LIST -->
+    <div style="flex:none;width:404px;display:flex;flex-direction:column;gap:14px;">
+      <div data-screen-label="Lists single" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;{{ labelDisplay }}">02b · Lists overview (single list)</div>
+      <div style="width:404px;height:860px;background:#000;border-radius:46px;padding:11px;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+        <div style="position:relative;width:100%;height:100%;background:#0F1512;border-radius:36px;overflow:hidden;display:flex;flex-direction:column;">
+          <div style="height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 28px;color:#DFE4DC;font:500 14px Roboto;">
+            <span>9:41</span>
+            <div style="display:flex;gap:7px;align-items:center;"><span class="ms msf" style="font-size:17px;">signal_cellular_alt</span><span class="ms msf" style="font-size:17px;">wifi</span><span class="ms msf" style="font-size:18px;">battery_full</span></div>
+          </div>
+
+          <div style="flex:none;padding:8px 24px 18px;display:flex;flex-direction:column;gap:18px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;height:48px;">
+              <span class="ms" style="font-size:26px;color:#DFE4DC;">menu</span>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <span class="ms" style="font-size:26px;color:#DFE4DC;">search</span>
+                <div style="width:34px;height:34px;border-radius:50%;background:#1E4D54;display:flex;align-items:center;justify-content:center;color:#BCEBF2;font:500 14px Roboto;margin-left:8px;">M</div>
+              </div>
+            </div>
+            <div style="font:400 28px/1.2 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.3px;">Your lists</div>
+          </div>
+
+          <div style="flex:1;overflow:hidden;padding:0 20px;display:flex;flex-direction:column;gap:22px;">
+            <!-- single featured list card -->
+            <div style="background:#1B211D;border-radius:24px;padding:22px;display:flex;flex-direction:column;gap:20px;">
+              <div style="display:flex;align-items:center;gap:14px;">
+                <div style="width:48px;height:48px;border-radius:16px;background:#245132;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:26px;color:#BBF0C8;">person</span></div>
+                <div style="flex:1;"><div style="font:500 19px Roboto;color:#EDEFEA;">Personal</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:3px;">5 tasks · 2 done today</div></div>
+                <span class="ms" style="font-size:24px;color:#9DA59C;">more_vert</span>
+              </div>
+              <div style="height:6px;border-radius:3px;background:#2A322C;overflow:hidden;"><div style="width:40%;height:100%;background:#9FD3AD;border-radius:3px;"></div></div>
+              <div style="display:flex;flex-direction:column;gap:2px;">
+                <div style="display:flex;align-items:center;gap:12px;padding:6px 0;"><div style="width:20px;height:20px;border-radius:7px;border:2px solid #899389;flex:none;"></div><span style="font:400 15px Roboto;color:#DFE4DC;">Pick up prescription</span><span style="margin-left:auto;font:400 12px Roboto;color:#9DA59C;">2:00 PM</span></div>
+                <div style="display:flex;align-items:center;gap:12px;padding:6px 0;"><div style="width:20px;height:20px;border-radius:7px;border:2px solid #899389;flex:none;"></div><span style="font:400 15px Roboto;color:#DFE4DC;">Book dentist appointment</span></div>
+                <div style="display:flex;align-items:center;gap:12px;padding:6px 0;opacity:.55;"><div style="width:20px;height:20px;border-radius:7px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;flex:none;"><span class="ms" style="font-size:15px;color:#07391E;">check</span></div><span style="font:400 15px Roboto;color:#BFC9BF;text-decoration:line-through;">Water the plants</span></div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;font:500 14px Roboto;color:#9FD3AD;padding-top:2px;">Open list<span class="ms" style="font-size:18px;">arrow_forward</span></div>
+            </div>
+
+            <!-- prompt to add more -->
+            <div style="background:transparent;border:1.5px dashed #404942;border-radius:24px;padding:28px 22px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;">
+              <div style="width:48px;height:48px;border-radius:16px;background:#171D19;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:26px;color:#9FD3AD;">add</span></div>
+              <div style="font:500 16px Roboto;color:#EDEFEA;">Create another list</div>
+              <div style="font:400 13px/1.45 Roboto;color:#9DA59C;max-width:240px;">Group tasks by project, context or calendar. Each list syncs to its own CalDAV collection.</div>
+            </div>
+
+            <div>
+              <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;padding:0 6px 8px;">Smart lists</div>
+              <div style="display:flex;flex-direction:column;">
+                <div style="display:flex;align-items:center;gap:16px;height:56px;padding:0 6px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">today</span><div style="flex:1;font:400 16px Roboto;color:#DFE4DC;">Today</div><div style="font:500 13px Roboto;color:#07391E;background:#9FD3AD;border-radius:10px;padding:2px 9px;">2</div></div>
+                <div style="display:flex;align-items:center;gap:16px;height:56px;padding:0 6px;"><span class="ms" style="font-size:24px;color:#BFC9BF;">event_upcoming</span><div style="flex:1;font:400 16px Roboto;color:#DFE4DC;">Upcoming</div><div style="font:500 13px Roboto;color:#BFC9BF;">3</div></div>
+              </div>
+            </div>
+          </div>
+
+          <div style="position:absolute;right:22px;bottom:104px;width:64px;height:64px;border-radius:16px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 22px rgba(0,0,0,.45);"><span class="ms" style="font-size:30px;color:#07391E;">add</span></div>
+
+          <div style="flex:none;height:84px;background:#171D19;display:flex;align-items:flex-start;justify-content:space-around;padding-top:14px;">
+            <div style="display:flex;flex-direction:column;align-items:center;gap:5px;width:64px;"><div style="width:64px;height:32px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#9DA59C;">today</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Today</span></div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:5px;width:64px;"><div style="width:64px;height:32px;border-radius:16px;background:#38493D;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:22px;color:#D4E8D8;">list_alt</span></div><span style="font:500 12px Roboto;color:#EDEFEA;">Lists</span></div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:5px;width:64px;"><div style="width:64px;height:32px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#9DA59C;">settings</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Settings</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 03 TODAY -->
+    <div style="flex:none;width:404px;display:flex;flex-direction:column;gap:14px;">
+      <div data-screen-label="Today" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;{{ labelDisplay }}">03 · Today (home)</div>
+      <div style="width:404px;height:860px;background:#000;border-radius:46px;padding:11px;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+        <div style="position:relative;width:100%;height:100%;background:#0F1512;border-radius:36px;overflow:hidden;display:flex;flex-direction:column;">
+          <div style="height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 28px;color:#DFE4DC;font:500 14px Roboto;">
+            <span>9:41</span>
+            <div style="display:flex;gap:7px;align-items:center;"><span class="ms msf" style="font-size:17px;">signal_cellular_alt</span><span class="ms msf" style="font-size:17px;">wifi</span><span class="ms msf" style="font-size:18px;">battery_full</span></div>
+          </div>
+
+          <div style="flex:none;padding:8px 24px 14px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;height:48px;">
+              <span class="ms" style="font-size:26px;color:#DFE4DC;">menu</span>
+              <span class="ms" style="font-size:26px;color:#DFE4DC;">tune</span>
+            </div>
+            <div style="font:400 28px/1.2 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.3px;margin-top:6px;">Today</div>
+            <div style="font:400 14px Roboto;color:#9DA59C;margin-top:6px;">Monday, June 23 · 4 tasks</div>
+          </div>
+
+          <!-- filter chips -->
+          <div style="flex:none;display:flex;gap:9px;padding:4px 24px 14px;overflow:hidden;">
+            <div style="height:34px;display:flex;align-items:center;gap:6px;padding:0 14px;border-radius:9px;background:#38493D;color:#D4E8D8;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">check</span>All</div>
+            <div style="height:34px;display:flex;align-items:center;padding:0 14px;border-radius:9px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;">Work</div>
+            <div style="height:34px;display:flex;align-items:center;padding:0 14px;border-radius:9px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;">Personal</div>
+            <div style="height:34px;display:flex;align-items:center;padding:0 14px;border-radius:9px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;">Health</div>
+          </div>
+
+          <div style="flex:1;overflow:hidden;padding:0 16px;display:flex;flex-direction:column;gap:18px;">
+            <!-- overdue -->
+            <div>
+              <div style="font:500 13px Roboto;color:#FFB4AB;letter-spacing:.4px;padding:0 10px 6px;display:flex;align-items:center;gap:6px;"><span class="ms" style="font-size:16px;">error</span>OVERDUE</div>
+              <div style="display:flex;align-items:flex-start;gap:14px;padding:14px 12px;background:#1B211D;border-radius:18px;">
+                <div style="width:24px;height:24px;border-radius:8px;border:2px solid #FFB4AB;margin-top:1px;flex:none;"></div>
+                <div style="flex:1;"><div style="font:400 16px Roboto;color:#EDEFEA;">Send invoice to client</div><div style="display:flex;align-items:center;gap:10px;margin-top:6px;"><span style="font:500 12px Roboto;color:#FFB4AB;">Yesterday</span><span style="width:4px;height:4px;border-radius:50%;background:#5A645B;"></span><span style="font:400 12px Roboto;color:#9DA59C;">Work</span></div></div>
+                <span class="ms msf" style="font-size:20px;color:#FFB4AB;">flag</span>
+              </div>
+            </div>
+
+            <!-- scheduled -->
+            <div style="display:flex;flex-direction:column;gap:2px;">
+              <div style="display:flex;align-items:flex-start;gap:14px;padding:14px 12px;">
+                <div style="width:24px;height:24px;border-radius:8px;border:2px solid #899389;margin-top:1px;flex:none;"></div>
+                <div style="flex:1;"><div style="font:400 16px Roboto;color:#EDEFEA;">Review pull request #482</div><div style="display:flex;align-items:center;gap:10px;margin-top:6px;"><span class="ms" style="font-size:15px;color:#9FD3AD;">schedule</span><span style="font:400 12px Roboto;color:#BFC9BF;">9:00 AM</span><span style="width:4px;height:4px;border-radius:50%;background:#5A645B;"></span><span style="font:400 12px Roboto;color:#9DA59C;">Work</span></div></div>
+              </div>
+              <div style="display:flex;align-items:flex-start;gap:14px;padding:14px 12px;">
+                <div style="width:24px;height:24px;border-radius:8px;border:2px solid #899389;margin-top:1px;flex:none;"></div>
+                <div style="flex:1;"><div style="font:400 16px Roboto;color:#EDEFEA;">Team standup</div><div style="display:flex;align-items:center;gap:10px;margin-top:6px;"><span class="ms" style="font-size:15px;color:#9FD3AD;">schedule</span><span style="font:400 12px Roboto;color:#BFC9BF;">10:30 AM</span><span style="width:4px;height:4px;border-radius:50%;background:#5A645B;"></span><span class="ms" style="font-size:15px;color:#9DA59C;">repeat</span><span style="font:400 12px Roboto;color:#9DA59C;">Weekdays</span></div></div>
+              </div>
+              <div style="display:flex;align-items:flex-start;gap:14px;padding:14px 12px;">
+                <div style="width:24px;height:24px;border-radius:8px;border:2px solid #899389;margin-top:1px;flex:none;"></div>
+                <div style="flex:1;"><div style="font:400 16px Roboto;color:#EDEFEA;">Pick up prescription</div><div style="display:flex;align-items:center;gap:10px;margin-top:6px;"><span class="ms" style="font-size:15px;color:#9FD3AD;">schedule</span><span style="font:400 12px Roboto;color:#BFC9BF;">2:00 PM</span><span style="width:4px;height:4px;border-radius:50%;background:#5A645B;"></span><span style="font:400 12px Roboto;color:#9DA59C;">Health</span></div></div>
+              </div>
+              <!-- completed -->
+              <div style="display:flex;align-items:flex-start;gap:14px;padding:14px 12px;opacity:.55;">
+                <div style="width:24px;height:24px;border-radius:8px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;margin-top:1px;flex:none;"><span class="ms" style="font-size:18px;color:#07391E;">check</span></div>
+                <div style="flex:1;"><div style="font:400 16px Roboto;color:#BFC9BF;text-decoration:line-through;">Water the plants</div><div style="display:flex;align-items:center;gap:10px;margin-top:6px;"><span style="font:400 12px Roboto;color:#9DA59C;">Personal</span></div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- FAB -->
+          <div style="position:absolute;right:22px;bottom:104px;width:64px;height:64px;border-radius:16px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 22px rgba(0,0,0,.45);"><span class="ms" style="font-size:30px;color:#07391E;">add</span></div>
+
+          <div style="flex:none;height:84px;background:#171D19;display:flex;align-items:flex-start;justify-content:space-around;padding-top:14px;">
+            <div style="display:flex;flex-direction:column;align-items:center;gap:5px;width:64px;"><div style="width:64px;height:32px;border-radius:16px;background:#38493D;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:22px;color:#D4E8D8;">today</span></div><span style="font:500 12px Roboto;color:#EDEFEA;">Today</span></div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:5px;width:64px;"><div style="width:64px;height:32px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#9DA59C;">list_alt</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Lists</span></div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:5px;width:64px;"><div style="width:64px;height:32px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#9DA59C;">settings</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Settings</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 04 TASK DETAIL -->
+    <div style="flex:none;width:404px;display:flex;flex-direction:column;gap:14px;">
+      <div data-screen-label="Task detail" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;{{ labelDisplay }}">04 · Task detail &amp; edit</div>
+      <div style="width:404px;height:860px;background:#000;border-radius:46px;padding:11px;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+        <div style="position:relative;width:100%;height:100%;background:#0F1512;border-radius:36px;overflow:hidden;display:flex;flex-direction:column;">
+          <div style="height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 28px;color:#DFE4DC;font:500 14px Roboto;">
+            <span>9:41</span>
+            <div style="display:flex;gap:7px;align-items:center;"><span class="ms msf" style="font-size:17px;">signal_cellular_alt</span><span class="ms msf" style="font-size:17px;">wifi</span><span class="ms msf" style="font-size:18px;">battery_full</span></div>
+          </div>
+
+          <div style="flex:none;display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 12px 0 16px;">
+            <span class="ms" style="font-size:26px;color:#DFE4DC;">arrow_back</span>
+            <div style="display:flex;gap:14px;align-items:center;"><span class="ms" style="font-size:24px;color:#9FD3AD;">flag</span><span class="ms" style="font-size:24px;color:#DFE4DC;">more_vert</span></div>
+          </div>
+
+          <div style="flex:1;overflow:hidden;padding:8px 24px;display:flex;flex-direction:column;gap:8px;">
+            <!-- editable title -->
+            <div style="display:flex;align-items:flex-start;gap:16px;padding:6px 0 18px;">
+              <div style="width:26px;height:26px;border-radius:9px;border:2px solid #899389;margin-top:4px;flex:none;"></div>
+              <div style="flex:1;"><div style="font:400 26px/1.25 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.3px;">Draft Q3 product roadmap</div><div style="height:2px;background:#9FD3AD;border-radius:2px;margin-top:10px;width:64px;"></div></div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;background:#171D19;border-radius:12px;overflow:hidden;">
+              <div style="display:flex;align-items:center;gap:16px;padding:16px 18px;"><span class="ms" style="font-size:22px;color:#9FD3AD;">list_alt</span><div style="flex:1;font:400 15px Roboto;color:#9DA59C;">List</div><div style="display:flex;align-items:center;gap:8px;font:500 14px Roboto;color:#DFE4DC;"><span style="width:10px;height:10px;border-radius:50%;background:#BBF0C8;"></span>Work</div></div>
+              <div style="height:1px;background:#222824;margin:0 18px;"></div>
+              <div style="display:flex;align-items:center;gap:16px;padding:16px 18px;"><span class="ms" style="font-size:22px;color:#9FD3AD;">event</span><div style="flex:1;font:400 15px Roboto;color:#9DA59C;">Due</div><div style="font:500 14px Roboto;color:#DFE4DC;">Today · 4:00 PM</div></div>
+              <div style="height:1px;background:#222824;margin:0 18px;"></div>
+              <div style="display:flex;align-items:center;gap:16px;padding:16px 18px;"><span class="ms" style="font-size:22px;color:#9FD3AD;">repeat</span><div style="flex:1;font:400 15px Roboto;color:#9DA59C;">Repeat</div><div style="font:500 14px Roboto;color:#DFE4DC;">Every Monday</div></div>
+              <div style="height:1px;background:#222824;margin:0 18px;"></div>
+              <div style="display:flex;align-items:center;gap:16px;padding:16px 18px;"><span class="ms" style="font-size:22px;color:#9FD3AD;">notifications</span><div style="flex:1;font:400 15px Roboto;color:#9DA59C;">Reminder</div><div style="font:500 14px Roboto;color:#DFE4DC;">30 min before</div></div>
+            </div>
+
+            <!-- notes filled field -->
+            <div style="background:#262C27;border-radius:14px 14px 4px 4px;border-bottom:2px solid #9FD3AD;padding:14px 16px;margin-top:6px;flex:1;display:flex;flex-direction:column;gap:8px;">
+              <div style="font:400 12px Roboto;color:#9FD3AD;">Notes</div>
+              <div style="font:400 15px/1.5 Roboto;color:#DFE4DC;">Pull metrics from Q2, align with design on the new sync flow, and circulate to the team before Friday's review.</div>
+            </div>
+          </div>
+
+          <div style="flex:none;padding:14px 24px 28px;display:flex;gap:12px;">
+            <button style="flex:1;height:54px;border:none;border-radius:27px;background:#9FD3AD;color:#07391E;font:500 16px Roboto;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;"><span class="ms" style="font-size:20px;">check</span>Mark complete</button>
+            <button style="width:54px;height:54px;border:none;border-radius:27px;background:#262C27;color:#FFB4AB;display:flex;align-items:center;justify-content:center;cursor:pointer;"><span class="ms" style="font-size:22px;">delete</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 05 ADD TASK FULL -->
+    <div style="flex:none;width:404px;display:flex;flex-direction:column;gap:14px;">
+      <div data-screen-label="Add task full" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;{{ labelDisplay }}">05 · Add task (full)</div>
+      <div style="width:404px;height:860px;background:#000;border-radius:46px;padding:11px;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+        <div style="position:relative;width:100%;height:100%;background:#0F1512;border-radius:36px;overflow:hidden;display:flex;flex-direction:column;">
+          <div style="height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 28px;color:#DFE4DC;font:500 14px Roboto;">
+            <span>9:41</span>
+            <div style="display:flex;gap:7px;align-items:center;"><span class="ms msf" style="font-size:17px;">signal_cellular_alt</span><span class="ms msf" style="font-size:17px;">wifi</span><span class="ms msf" style="font-size:18px;">battery_full</span></div>
+          </div>
+
+          <div style="flex:none;display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 14px 0 16px;">
+            <span class="ms" style="font-size:26px;color:#DFE4DC;">close</span>
+            <div style="font:500 16px Roboto;color:#EDEFEA;">New task</div>
+            <button style="height:40px;padding:0 18px;border:none;border-radius:20px;background:#38493D;color:#D4E8D8;font:500 14px Roboto;cursor:pointer;">Save</button>
+          </div>
+
+          <div style="flex:1;overflow:hidden;padding:14px 24px;display:flex;flex-direction:column;gap:22px;">
+            <input placeholder="What needs doing?" style="border:none;background:transparent;outline:none;font:400 24px 'Roboto Flex',sans-serif;color:#EDEFEA;padding:6px 0;" />
+            <div style="height:1px;background:#2A322C;"></div>
+
+            <!-- assist chips -->
+            <div style="display:flex;flex-wrap:wrap;gap:10px;">
+              <div style="height:38px;display:flex;align-items:center;gap:7px;padding:0 15px;border-radius:10px;background:#38493D;color:#D4E8D8;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">event</span>Today, 4:00 PM</div>
+              <div style="height:38px;display:flex;align-items:center;gap:7px;padding:0 15px;border-radius:10px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">repeat</span>Repeat</div>
+              <div style="height:38px;display:flex;align-items:center;gap:7px;padding:0 15px;border-radius:10px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">notifications</span>Remind</div>
+              <div style="height:38px;display:flex;align-items:center;gap:7px;padding:0 15px;border-radius:10px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">flag</span>Priority</div>
+            </div>
+
+            <!-- list selector -->
+            <div>
+              <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;padding:0 2px 10px;text-transform:uppercase;">List</div>
+              <div style="background:#171D19;border-radius:16px;display:flex;align-items:center;gap:14px;padding:16px 18px;"><span style="width:12px;height:12px;border-radius:50%;background:#BBF0C8;"></span><div style="flex:1;font:400 16px Roboto;color:#EDEFEA;">Work</div><span class="ms" style="font-size:24px;color:#9DA59C;">expand_more</span></div>
+            </div>
+
+            <!-- notes -->
+            <div style="background:#262C27;border-radius:14px 14px 4px 4px;border-bottom:2px solid #404942;padding:14px 16px;flex:1;">
+              <div style="font:400 13px Roboto;color:#9DA59C;">Add notes</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 06 QUICK ADD SHEET -->
+    <div style="flex:none;width:404px;display:flex;flex-direction:column;gap:14px;">
+      <div data-screen-label="Quick add" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;{{ labelDisplay }}">06 · Quick add (sheet)</div>
+      <div style="width:404px;height:860px;background:#000;border-radius:46px;padding:11px;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+        <div style="position:relative;width:100%;height:100%;background:#0F1512;border-radius:36px;overflow:hidden;display:flex;flex-direction:column;">
+          <!-- dimmed today behind -->
+          <div style="position:absolute;inset:0;opacity:.32;filter:saturate(.7);pointer-events:none;display:flex;flex-direction:column;">
+            <div style="height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 28px;color:#DFE4DC;font:500 14px Roboto;"><span>9:41</span><div style="display:flex;gap:7px;"><span class="ms msf" style="font-size:17px;">wifi</span><span class="ms msf" style="font-size:18px;">battery_full</span></div></div>
+            <div style="padding:14px 24px;"><div style="font:400 28px 'Roboto Flex',sans-serif;color:#EDEFEA;">Today</div></div>
+            <div style="padding:10px 24px;display:flex;flex-direction:column;gap:24px;"><div style="height:14px;width:70%;background:#222824;border-radius:7px;"></div><div style="height:14px;width:55%;background:#222824;border-radius:7px;"></div><div style="height:14px;width:65%;background:#222824;border-radius:7px;"></div></div>
+          </div>
+          <div style="position:absolute;inset:0;background:rgba(0,0,0,.45);"></div>
+
+          <!-- bottom sheet -->
+          <div style="margin-top:auto;position:relative;background:#1B211D;border-radius:30px 30px 0 0;padding:14px 20px 26px;box-shadow:0 -10px 40px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:18px;">
+            <div style="width:36px;height:4px;border-radius:2px;background:#404942;align-self:center;"></div>
+            <div style="display:flex;align-items:center;gap:12px;background:#262C27;border-radius:28px;padding:6px 6px 6px 20px;">
+              <span class="ms" style="font-size:22px;color:#9FD3AD;">edit</span>
+              <input placeholder="Add a task…" style="flex:1;border:none;background:transparent;outline:none;font:400 16px Roboto;color:#EDEFEA;" />
+              <div style="width:44px;height:44px;border-radius:22px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#07391E;">arrow_upward</span></div>
+            </div>
+            <div style="display:flex;gap:10px;">
+              <div style="height:40px;display:flex;align-items:center;gap:7px;padding:0 14px;border-radius:20px;background:#38493D;color:#D4E8D8;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">today</span>Today</div>
+              <div style="width:40px;height:40px;border-radius:20px;border:1px solid #404942;display:flex;align-items:center;justify-content:center;color:#BFC9BF;"><span class="ms" style="font-size:20px;">flag</span></div>
+              <div style="width:40px;height:40px;border-radius:20px;border:1px solid #404942;display:flex;align-items:center;justify-content:center;color:#BFC9BF;"><span class="ms" style="font-size:20px;">repeat</span></div>
+              <div style="width:40px;height:40px;border-radius:20px;border:1px solid #404942;display:flex;align-items:center;justify-content:center;color:#BFC9BF;"><span class="ms" style="font-size:20px;">list_alt</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 07 SETTINGS / CALDAV -->
+    <div style="flex:none;width:404px;display:flex;flex-direction:column;gap:14px;">
+      <div data-screen-label="Settings" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;{{ labelDisplay }}">07 · Settings &amp; CalDAV</div>
+      <div style="width:404px;height:860px;background:#000;border-radius:46px;padding:11px;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+        <div style="position:relative;width:100%;height:100%;background:#0F1512;border-radius:36px;overflow:hidden;display:flex;flex-direction:column;">
+          <div style="height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 28px;color:#DFE4DC;font:500 14px Roboto;">
+            <span>9:41</span>
+            <div style="display:flex;gap:7px;align-items:center;"><span class="ms msf" style="font-size:17px;">signal_cellular_alt</span><span class="ms msf" style="font-size:17px;">wifi</span><span class="ms msf" style="font-size:18px;">battery_full</span></div>
+          </div>
+
+          <div style="flex:none;display:flex;align-items:center;gap:18px;height:56px;padding:0 16px;">
+            <span class="ms" style="font-size:26px;color:#DFE4DC;">arrow_back</span>
+            <div style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;">Settings</div>
+          </div>
+
+          <div style="flex:1;overflow:hidden;padding:8px 20px;display:flex;flex-direction:column;gap:22px;">
+            <!-- connected account -->
+            <div>
+              <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;padding:0 6px 10px;text-transform:uppercase;">Accounts</div>
+              <div style="background:#1B211D;border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:16px;">
+                <div style="display:flex;align-items:center;gap:14px;">
+                  <div style="width:44px;height:44px;border-radius:14px;background:#1E4D54;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:24px;color:#BCEBF2;">cloud_done</span></div>
+                  <div style="flex:1;"><div style="font:500 16px Roboto;color:#EDEFEA;">Fastmail</div><div style="font:400 13px Roboto;color:#9DA59C;">caldav.fastmail.com</div></div>
+                  <span class="ms msf" style="font-size:22px;color:#9FD3AD;">check_circle</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;padding-top:2px;"><span class="ms" style="font-size:16px;color:#9FD3AD;">sync</span><span style="font:400 13px Roboto;color:#BFC9BF;">Last synced 2 min ago · 3 calendars</span></div>
+              </div>
+            </div>
+
+            <!-- add caldav form -->
+            <div>
+              <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;padding:0 6px 10px;text-transform:uppercase;">Add CalDAV account</div>
+              <div style="display:flex;flex-direction:column;gap:12px;">
+                <div style="background:#262C27;border-radius:12px 12px 4px 4px;border-bottom:2px solid #899389;padding:10px 16px;"><div style="font:400 12px Roboto;color:#9DA59C;">Server URL</div><div style="font:400 15px Roboto;color:#5A645B;margin-top:3px;">https://</div></div>
+                <div style="background:#262C27;border-radius:12px 12px 4px 4px;border-bottom:2px solid #899389;padding:10px 16px;"><div style="font:400 12px Roboto;color:#9DA59C;">Email</div><div style="font:400 15px Roboto;color:#5A645B;margin-top:3px;">name<span>@</span>server.com</div></div>
+                <div style="background:#262C27;border-radius:12px 12px 4px 4px;border-bottom:2px solid #899389;padding:10px 16px;display:flex;align-items:center;"><div style="flex:1;"><div style="font:400 12px Roboto;color:#9DA59C;">Password</div><div style="font:400 15px Roboto;color:#5A645B;margin-top:3px;">••••••••</div></div><span class="ms" style="font-size:20px;color:#9DA59C;">visibility_off</span></div>
+                <button style="height:48px;border:none;border-radius:24px;background:#9FD3AD;color:#07391E;font:500 15px Roboto;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;margin-top:2px;"><span class="ms" style="font-size:20px;">link</span>Connect</button>
+              </div>
+            </div>
+
+            <!-- prefs -->
+            <div>
+              <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;padding:0 6px 10px;text-transform:uppercase;">Sync &amp; notifications</div>
+              <div style="background:#1B211D;border-radius:12px;overflow:hidden;">
+                <div style="display:flex;align-items:center;gap:16px;padding:16px 18px;"><span class="ms" style="font-size:22px;color:#9FD3AD;">sync</span><div style="flex:1;font:400 15px Roboto;color:#EDEFEA;">Background sync</div><div style="width:52px;height:32px;border-radius:16px;background:#9FD3AD;position:relative;"><div style="position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:50%;background:#07391E;"></div></div></div>
+                <div style="height:1px;background:#222824;margin:0 18px;"></div>
+                <div style="display:flex;align-items:center;gap:16px;padding:16px 18px;"><span class="ms" style="font-size:22px;color:#9FD3AD;">notifications_active</span><div style="flex:1;font:400 15px Roboto;color:#EDEFEA;">Reminders</div><div style="width:52px;height:32px;border-radius:16px;background:#9FD3AD;position:relative;"><div style="position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:50%;background:#07391E;"></div></div></div>
+                <div style="height:1px;background:#222824;margin:0 18px;"></div>
+                <div style="display:flex;align-items:center;gap:16px;padding:16px 18px;"><span class="ms" style="font-size:22px;color:#9DA59C;">dark_mode</span><div style="flex:1;font:400 15px Roboto;color:#EDEFEA;">Theme</div><div style="font:500 14px Roboto;color:#9FD3AD;">Dark · System</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+  <!-- ===================== WIDE LAYOUT ===================== -->
+  <div data-row="wide" style="margin-top:56px;display:flex;flex-direction:column;gap:14px;">
+    <div data-screen-label="Wide layout" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;{{ labelDisplay }}">08 · Adaptive layout — tablet / desktop (navigation rail + list-detail)</div>
+    <div style="width:1340px;height:850px;background:#000;border-radius:20px;padding:0;overflow:hidden;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+      <!-- window bar -->
+      <div style="height:40px;background:#0A0F0C;display:flex;align-items:center;gap:8px;padding:0 16px;">
+        <span style="width:12px;height:12px;border-radius:50%;background:#FF5F57;"></span>
+        <span style="width:12px;height:12px;border-radius:50%;background:#FEBC2E;"></span>
+        <span style="width:12px;height:12px;border-radius:50%;background:#28C840;"></span>
+        <div style="flex:1;text-align:center;font:500 13px Roboto;color:#6E7A6F;">orlin</div>
+        <div style="width:54px;"></div>
+      </div>
+
+      <div style="display:flex;height:810px;background:#0F1512;">
+        <!-- navigation rail -->
+        <div style="width:96px;flex:none;background:#0A0F0C;display:flex;flex-direction:column;align-items:center;padding:18px 0;gap:8px;">
+          <svg width="44" height="44" viewBox="0 0 1024 1024" style="flex:none;display:block;margin-bottom:10px;" aria-label="orlin"><rect width="1024" height="1024" rx="238" ry="238" fill="#171D19"></rect><circle cx="512" cy="512" r="328" fill="none" stroke="#38493D" stroke-width="18"></circle><circle cx="512" cy="512" r="224" fill="none" stroke="{{ markColor }}" stroke-width="102"></circle></svg>
+          <div style="width:60px;height:60px;border-radius:16px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;margin-bottom:14px;box-shadow:0 6px 16px rgba(0,0,0,.4);"><span class="ms" style="font-size:28px;color:#07391E;">add</span></div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;"><div style="width:60px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:24px;color:#9DA59C;">list_alt</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Lists</span></div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;margin-top:6px;"><div style="width:60px;height:34px;border-radius:17px;background:#38493D;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:24px;color:#D4E8D8;">today</span></div><span style="font:500 12px Roboto;color:#EDEFEA;">Today</span></div>
+          <div style="margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;"><div style="width:60px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:24px;color:#9DA59C;">settings</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Settings</span></div>
+        </div>
+
+        <!-- list pane -->
+        <div style="width:420px;flex:none;border-right:1px solid #1A201C;display:flex;flex-direction:column;">
+          <div style="padding:28px 28px 16px;">
+            <div style="font:400 28px/1.2 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.3px;">Today</div>
+            <div style="font:400 14px Roboto;color:#9DA59C;margin-top:8px;">Monday, June 23 · 4 tasks</div>
+            <div style="display:flex;gap:9px;margin-top:18px;">
+              <div style="height:34px;display:flex;align-items:center;gap:6px;padding:0 14px;border-radius:9px;background:#38493D;color:#D4E8D8;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">check</span>All</div>
+              <div style="height:34px;display:flex;align-items:center;padding:0 14px;border-radius:9px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;">Work</div>
+              <div style="height:34px;display:flex;align-items:center;padding:0 14px;border-radius:9px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;">Personal</div>
+            </div>
+          </div>
+          <div style="flex:1;overflow:hidden;padding:0 16px;display:flex;flex-direction:column;">
+            <div style="font:500 12px Roboto;color:#FFB4AB;letter-spacing:.4px;padding:8px 12px 6px;">OVERDUE</div>
+            <div style="display:flex;align-items:flex-start;gap:14px;padding:13px 12px;background:#1B211D;border-radius:16px;margin-bottom:8px;">
+              <div style="width:22px;height:22px;border-radius:7px;border:2px solid #FFB4AB;margin-top:1px;flex:none;"></div>
+              <div style="flex:1;"><div style="font:400 15px Roboto;color:#EDEFEA;">Send invoice to client</div><div style="font:500 12px Roboto;color:#FFB4AB;margin-top:5px;">Yesterday · Work</div></div>
+            </div>
+            <div style="display:flex;align-items:flex-start;gap:14px;padding:13px 12px;border-radius:16px;background:#1F2A22;border:1px solid #2E5A3D;margin-bottom:2px;">
+              <div style="width:22px;height:22px;border-radius:7px;border:2px solid #9FD3AD;margin-top:1px;flex:none;"></div>
+              <div style="flex:1;"><div style="font:500 15px Roboto;color:#EDEFEA;">Draft Q3 product roadmap</div><div style="font:400 12px Roboto;color:#BFC9BF;margin-top:5px;">4:00 PM · Work · repeats Mon</div></div>
+              <span class="ms msf" style="font-size:18px;color:#9FD3AD;">flag</span>
+            </div>
+            <div style="display:flex;align-items:flex-start;gap:14px;padding:13px 12px;">
+              <div style="width:22px;height:22px;border-radius:7px;border:2px solid #899389;margin-top:1px;flex:none;"></div>
+              <div style="flex:1;"><div style="font:400 15px Roboto;color:#EDEFEA;">Review pull request #482</div><div style="font:400 12px Roboto;color:#9DA59C;margin-top:5px;">9:00 AM · Work</div></div>
+            </div>
+            <div style="display:flex;align-items:flex-start;gap:14px;padding:13px 12px;">
+              <div style="width:22px;height:22px;border-radius:7px;border:2px solid #899389;margin-top:1px;flex:none;"></div>
+              <div style="flex:1;"><div style="font:400 15px Roboto;color:#EDEFEA;">Pick up prescription</div><div style="font:400 12px Roboto;color:#9DA59C;margin-top:5px;">2:00 PM · Health</div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- detail pane -->
+        <div style="flex:1;display:flex;flex-direction:column;">
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:22px 32px;">
+            <div style="display:flex;gap:18px;align-items:center;color:#DFE4DC;"><span class="ms" style="font-size:24px;color:#9FD3AD;">flag</span><span class="ms" style="font-size:24px;">notifications</span><span class="ms" style="font-size:24px;">more_horiz</span></div>
+            <button style="height:44px;padding:0 22px;border:none;border-radius:22px;background:#9FD3AD;color:#07391E;font:500 15px Roboto;display:flex;align-items:center;gap:8px;cursor:pointer;"><span class="ms" style="font-size:20px;">check</span>Mark complete</button>
+          </div>
+          <div style="flex:1;overflow:hidden;padding:8px 56px;max-width:760px;">
+            <div style="display:flex;align-items:flex-start;gap:18px;margin-bottom:30px;">
+              <div style="width:30px;height:30px;border-radius:10px;border:2px solid #899389;margin-top:8px;flex:none;"></div>
+              <div style="font:400 40px/1.15 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.5px;">Draft Q3 product roadmap</div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:28px;">
+              <div style="background:#171D19;border-radius:18px;padding:18px;display:flex;align-items:center;gap:14px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">list_alt</span><div><div style="font:400 12px Roboto;color:#9DA59C;">List</div><div style="font:500 15px Roboto;color:#EDEFEA;margin-top:2px;">Work</div></div></div>
+              <div style="background:#171D19;border-radius:18px;padding:18px;display:flex;align-items:center;gap:14px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">event</span><div><div style="font:400 12px Roboto;color:#9DA59C;">Due</div><div style="font:500 15px Roboto;color:#EDEFEA;margin-top:2px;">Today · 4:00 PM</div></div></div>
+              <div style="background:#171D19;border-radius:18px;padding:18px;display:flex;align-items:center;gap:14px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">repeat</span><div><div style="font:400 12px Roboto;color:#9DA59C;">Repeat</div><div style="font:500 15px Roboto;color:#EDEFEA;margin-top:2px;">Every Monday</div></div></div>
+              <div style="background:#171D19;border-radius:18px;padding:18px;display:flex;align-items:center;gap:14px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">notifications</span><div><div style="font:400 12px Roboto;color:#9DA59C;">Reminder</div><div style="font:500 15px Roboto;color:#EDEFEA;margin-top:2px;">30 min before</div></div></div>
+            </div>
+            <div style="background:#262C27;border-radius:16px 16px 6px 6px;border-bottom:2px solid #9FD3AD;padding:18px 20px;">
+              <div style="font:400 12px Roboto;color:#9FD3AD;margin-bottom:8px;">Notes</div>
+              <div style="font:400 16px/1.6 Roboto;color:#DFE4DC;">Pull metrics from Q2, align with design on the new sync flow, and circulate to the team before Friday's review. Reference last quarter's CalDAV migration notes.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 09 LISTS — DESKTOP -->
+    <div data-screen-label="Lists wide" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;margin-top:42px;{{ labelDisplay }}">09 · Lists overview — tablet / desktop</div>
+    <div style="width:1340px;height:850px;background:#000;border-radius:20px;overflow:hidden;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+      <div style="height:40px;background:#0A0F0C;display:flex;align-items:center;gap:8px;padding:0 16px;"><span style="width:12px;height:12px;border-radius:50%;background:#FF5F57;"></span><span style="width:12px;height:12px;border-radius:50%;background:#FEBC2E;"></span><span style="width:12px;height:12px;border-radius:50%;background:#28C840;"></span><div style="flex:1;text-align:center;font:500 13px Roboto;color:#6E7A6F;">orlin</div><div style="width:54px;"></div></div>
+      <div style="display:flex;height:810px;background:#0F1512;">
+        <!-- rail (Lists active) -->
+        <div style="width:96px;flex:none;background:#0A0F0C;display:flex;flex-direction:column;align-items:center;padding:18px 0;gap:8px;">
+          <svg width="44" height="44" viewBox="0 0 1024 1024" style="flex:none;display:block;margin-bottom:10px;" aria-label="orlin"><rect width="1024" height="1024" rx="238" ry="238" fill="#171D19"></rect><circle cx="512" cy="512" r="328" fill="none" stroke="#38493D" stroke-width="18"></circle><circle cx="512" cy="512" r="224" fill="none" stroke="{{ markColor }}" stroke-width="102"></circle></svg>
+          <div style="width:60px;height:60px;border-radius:16px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;margin-bottom:14px;box-shadow:0 6px 16px rgba(0,0,0,.4);"><span class="ms" style="font-size:28px;color:#07391E;">add</span></div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;"><div style="width:60px;height:34px;border-radius:17px;background:#38493D;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:24px;color:#D4E8D8;">list_alt</span></div><span style="font:500 12px Roboto;color:#EDEFEA;">Lists</span></div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;margin-top:6px;"><div style="width:60px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:24px;color:#9DA59C;">today</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Today</span></div>
+          <div style="margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;"><div style="width:60px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:24px;color:#9DA59C;">settings</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Settings</span></div>
+        </div>
+        <!-- content -->
+        <div style="flex:1;display:flex;flex-direction:column;overflow:hidden;">
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:30px 44px 10px;">
+            <div style="font:400 28px/1.2 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.3px;">Your lists</div>
+            <div style="display:flex;align-items:center;gap:18px;">
+              <div style="display:flex;align-items:center;gap:10px;height:44px;padding:0 18px;border-radius:22px;background:#171D19;width:280px;"><span class="ms" style="font-size:22px;color:#9DA59C;">search</span><span style="font:400 15px Roboto;color:#6E7A6F;">Search tasks</span></div>
+              <div style="width:40px;height:40px;border-radius:50%;background:#1E4D54;display:flex;align-items:center;justify-content:center;color:#BCEBF2;font:500 16px Roboto;">M</div>
+            </div>
+          </div>
+          <div style="flex:1;overflow:hidden;padding:18px 44px;display:flex;flex-direction:column;gap:30px;">
+            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:18px;">
+              <div style="background:#1B211D;border-radius:24px;padding:22px;display:flex;flex-direction:column;gap:34px;min-height:170px;"><div style="display:flex;justify-content:space-between;align-items:flex-start;"><div style="width:46px;height:46px;border-radius:15px;background:#245132;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:24px;color:#BBF0C8;">work</span></div><span class="ms" style="font-size:22px;color:#9DA59C;">more_vert</span></div><div><div style="font:500 18px Roboto;color:#EDEFEA;">Work</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:4px;">8 tasks · 2 today</div></div></div>
+              <div style="background:#1B211D;border-radius:24px;padding:22px;display:flex;flex-direction:column;gap:34px;min-height:170px;"><div style="display:flex;justify-content:space-between;align-items:flex-start;"><div style="width:46px;height:46px;border-radius:15px;background:#1E4D54;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:24px;color:#BCEBF2;">person</span></div><span class="ms" style="font-size:22px;color:#9DA59C;">more_vert</span></div><div><div style="font:500 18px Roboto;color:#EDEFEA;">Personal</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:4px;">5 tasks · 1 today</div></div></div>
+              <div style="background:#1B211D;border-radius:24px;padding:22px;display:flex;flex-direction:column;gap:34px;min-height:170px;"><div style="display:flex;justify-content:space-between;align-items:flex-start;"><div style="width:46px;height:46px;border-radius:15px;background:#38493D;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:24px;color:#D4E8D8;">shopping_cart</span></div><span class="ms" style="font-size:22px;color:#9DA59C;">more_vert</span></div><div><div style="font:500 18px Roboto;color:#EDEFEA;">Groceries</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:4px;">3 tasks</div></div></div>
+              <div style="border:1.5px dashed #404942;border-radius:24px;padding:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:170px;"><span class="ms" style="font-size:28px;color:#9FD3AD;">add</span><div style="font:500 15px Roboto;color:#9FD3AD;">New list</div></div>
+            </div>
+            <div>
+              <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;padding:0 4px 12px;">Smart lists</div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:18px;">
+                <div style="background:#171D19;border-radius:20px;padding:20px;display:flex;align-items:center;gap:16px;"><span class="ms" style="font-size:26px;color:#9FD3AD;">today</span><div style="flex:1;font:400 16px Roboto;color:#DFE4DC;">Today</div><div style="font:500 13px Roboto;color:#07391E;background:#9FD3AD;border-radius:10px;padding:2px 10px;">4</div></div>
+                <div style="background:#171D19;border-radius:20px;padding:20px;display:flex;align-items:center;gap:16px;"><span class="ms" style="font-size:26px;color:#BFC9BF;">event_upcoming</span><div style="flex:1;font:400 16px Roboto;color:#DFE4DC;">Upcoming</div><div style="font:500 13px Roboto;color:#BFC9BF;">12</div></div>
+                <div style="background:#171D19;border-radius:20px;padding:20px;display:flex;align-items:center;gap:16px;"><span class="ms" style="font-size:26px;color:#FFB4AB;">flag</span><div style="flex:1;font:400 16px Roboto;color:#DFE4DC;">Flagged</div><div style="font:500 13px Roboto;color:#BFC9BF;">2</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 10 SETTINGS — DESKTOP -->
+    <div data-screen-label="Settings wide" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;margin-top:42px;{{ labelDisplay }}">10 · Settings &amp; CalDAV — tablet / desktop</div>
+    <div style="width:1340px;height:850px;background:#000;border-radius:20px;overflow:hidden;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+      <div style="height:40px;background:#0A0F0C;display:flex;align-items:center;gap:8px;padding:0 16px;"><span style="width:12px;height:12px;border-radius:50%;background:#FF5F57;"></span><span style="width:12px;height:12px;border-radius:50%;background:#FEBC2E;"></span><span style="width:12px;height:12px;border-radius:50%;background:#28C840;"></span><div style="flex:1;text-align:center;font:500 13px Roboto;color:#6E7A6F;">orlin</div><div style="width:54px;"></div></div>
+      <div style="display:flex;height:810px;background:#0F1512;">
+        <div style="width:96px;flex:none;background:#0A0F0C;display:flex;flex-direction:column;align-items:center;padding:18px 0;gap:8px;">
+          <svg width="44" height="44" viewBox="0 0 1024 1024" style="flex:none;display:block;margin-bottom:10px;" aria-label="orlin"><rect width="1024" height="1024" rx="238" ry="238" fill="#171D19"></rect><circle cx="512" cy="512" r="328" fill="none" stroke="#38493D" stroke-width="18"></circle><circle cx="512" cy="512" r="224" fill="none" stroke="{{ markColor }}" stroke-width="102"></circle></svg>
+          <div style="width:60px;height:60px;border-radius:16px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;margin-bottom:14px;box-shadow:0 6px 16px rgba(0,0,0,.4);"><span class="ms" style="font-size:28px;color:#07391E;">add</span></div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;"><div style="width:60px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:24px;color:#9DA59C;">list_alt</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Lists</span></div>
+          <div style="display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;margin-top:6px;"><div style="width:60px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:24px;color:#9DA59C;">today</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Today</span></div>
+          <div style="margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;"><div style="width:60px;height:34px;border-radius:17px;background:#38493D;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:24px;color:#D4E8D8;">settings</span></div><span style="font:500 12px Roboto;color:#EDEFEA;">Settings</span></div>
+        </div>
+        <!-- settings sub-nav -->
+        <div style="width:300px;flex:none;border-right:1px solid #1A201C;padding:30px 18px;display:flex;flex-direction:column;gap:4px;">
+          <div style="font:400 30px 'Roboto Flex',sans-serif;color:#EDEFEA;padding:0 14px 18px;">Settings</div>
+          <div style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:16px;background:#1B211D;"><span class="ms msf" style="font-size:22px;color:#9FD3AD;">cloud</span><span style="font:500 15px Roboto;color:#EDEFEA;">Accounts</span></div>
+          <div style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:16px;"><span class="ms" style="font-size:22px;color:#9DA59C;">sync</span><span style="font:400 15px Roboto;color:#DFE4DC;">Sync</span></div>
+          <div style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:16px;"><span class="ms" style="font-size:22px;color:#9DA59C;">notifications</span><span style="font:400 15px Roboto;color:#DFE4DC;">Notifications</span></div>
+          <div style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:16px;"><span class="ms" style="font-size:22px;color:#9DA59C;">palette</span><span style="font:400 15px Roboto;color:#DFE4DC;">Appearance</span></div>
+          <div style="display:flex;align-items:center;gap:14px;height:52px;padding:0 16px;border-radius:16px;"><span class="ms" style="font-size:22px;color:#9DA59C;">info</span><span style="font:400 15px Roboto;color:#DFE4DC;">About</span></div>
+        </div>
+        <!-- settings content: Accounts -->
+        <div style="flex:1;overflow:hidden;padding:36px 48px;max-width:760px;">
+          <div style="font:500 22px Roboto;color:#EDEFEA;margin-bottom:8px;">Accounts</div>
+          <div style="font:400 14px Roboto;color:#9DA59C;margin-bottom:26px;">Connect any CalDAV server to sync your tasks and lists.</div>
+          <div style="background:#1B211D;border-radius:12px;padding:22px;display:flex;flex-direction:column;gap:18px;margin-bottom:30px;">
+            <div style="display:flex;align-items:center;gap:16px;">
+              <div style="width:48px;height:48px;border-radius:15px;background:#1E4D54;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:26px;color:#BCEBF2;">cloud_done</span></div>
+              <div style="flex:1;"><div style="font:500 17px Roboto;color:#EDEFEA;">Fastmail</div><div style="font:400 13px Roboto;color:#9DA59C;">caldav.fastmail.com</div></div>
+              <div style="display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:16px;background:#245132;"><span class="ms msf" style="font-size:16px;color:#BBF0C8;">check_circle</span><span style="font:500 13px Roboto;color:#BBF0C8;">Synced</span></div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;"><span class="ms" style="font-size:16px;color:#9FD3AD;">sync</span><span style="font:400 13px Roboto;color:#BFC9BF;">Last synced 2 min ago · 3 calendars</span></div>
+          </div>
+          <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;margin-bottom:14px;">Add CalDAV account</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;">
+            <div style="grid-column:1 / -1;background:#262C27;border-radius:12px 12px 4px 4px;border-bottom:2px solid #899389;padding:12px 18px;"><div style="font:400 12px Roboto;color:#9DA59C;">Server URL</div><div style="font:400 15px Roboto;color:#5A645B;margin-top:4px;">https://</div></div>
+            <div style="background:#262C27;border-radius:12px 12px 4px 4px;border-bottom:2px solid #899389;padding:12px 18px;"><div style="font:400 12px Roboto;color:#9DA59C;">Email</div><div style="font:400 15px Roboto;color:#5A645B;margin-top:4px;">name<span>@</span>server.com</div></div>
+            <div style="background:#262C27;border-radius:12px 12px 4px 4px;border-bottom:2px solid #899389;padding:12px 18px;display:flex;align-items:center;"><div style="flex:1;"><div style="font:400 12px Roboto;color:#9DA59C;">Password</div><div style="font:400 15px Roboto;color:#5A645B;margin-top:4px;">••••••••</div></div><span class="ms" style="font-size:20px;color:#9DA59C;">visibility_off</span></div>
+          </div>
+          <button style="height:48px;padding:0 26px;border:none;border-radius:24px;background:#9FD3AD;color:#07391E;font:500 15px Roboto;display:flex;align-items:center;gap:8px;cursor:pointer;"><span class="ms" style="font-size:20px;">link</span>Connect account</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 11 ADD TASK — DESKTOP DIALOG -->
+    <div data-screen-label="Add task wide" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;margin-top:42px;{{ labelDisplay }}">11 · Add task — desktop dialog</div>
+    <div style="width:1340px;height:850px;background:#000;border-radius:20px;overflow:hidden;box-shadow:0 28px 70px rgba(0,0,0,.55);position:relative;">
+      <div style="height:40px;background:#0A0F0C;display:flex;align-items:center;gap:8px;padding:0 16px;"><span style="width:12px;height:12px;border-radius:50%;background:#FF5F57;"></span><span style="width:12px;height:12px;border-radius:50%;background:#FEBC2E;"></span><span style="width:12px;height:12px;border-radius:50%;background:#28C840;"></span><div style="flex:1;text-align:center;font:500 13px Roboto;color:#6E7A6F;">orlin</div><div style="width:54px;"></div></div>
+      <div style="height:810px;position:relative;background:#0F1512;">
+        <!-- dimmed app behind -->
+        <div style="position:absolute;inset:0;opacity:.4;display:flex;">
+          <div style="width:96px;background:#0A0F0C;"></div>
+          <div style="width:420px;border-right:1px solid #1A201C;padding:28px;"><div style="font:400 28px 'Roboto Flex',sans-serif;color:#EDEFEA;">Today</div><div style="display:flex;flex-direction:column;gap:26px;margin-top:30px;"><div style="height:14px;width:75%;background:#222824;border-radius:7px;"></div><div style="height:14px;width:60%;background:#222824;border-radius:7px;"></div><div style="height:14px;width:68%;background:#222824;border-radius:7px;"></div></div></div>
+        </div>
+        <div style="position:absolute;inset:0;background:rgba(0,0,0,.55);"></div>
+        <!-- dialog -->
+        <div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:600px;background:#1B211D;border-radius:28px;padding:32px;box-shadow:0 30px 80px rgba(0,0,0,.6);display:flex;flex-direction:column;gap:24px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;"><div style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;">New task</div><span class="ms" style="font-size:24px;color:#9DA59C;">close</span></div>
+          <div style="border-bottom:1px solid #2A322C;padding-bottom:14px;"><div style="font:400 24px 'Roboto Flex',sans-serif;color:#EDEFEA;">Draft Q3 product roadmap</div></div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;">
+            <div style="height:40px;display:flex;align-items:center;gap:7px;padding:0 16px;border-radius:11px;background:#38493D;color:#D4E8D8;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">event</span>Today, 4:00 PM</div>
+            <div style="height:40px;display:flex;align-items:center;gap:7px;padding:0 16px;border-radius:11px;background:#38493D;color:#D4E8D8;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">repeat</span>Every Monday</div>
+            <div style="height:40px;display:flex;align-items:center;gap:7px;padding:0 16px;border-radius:11px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">notifications</span>Remind</div>
+            <div style="height:40px;display:flex;align-items:center;gap:7px;padding:0 16px;border-radius:11px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">flag</span>Priority</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:14px;background:#171D19;border-radius:16px;padding:16px 18px;"><span style="width:12px;height:12px;border-radius:50%;background:#BBF0C8;"></span><div style="flex:1;font:400 16px Roboto;color:#EDEFEA;">Work</div><span class="ms" style="font-size:24px;color:#9DA59C;">expand_more</span></div>
+          <div style="background:#262C27;border-radius:14px 14px 4px 4px;border-bottom:2px solid #404942;padding:14px 18px;min-height:72px;"><div style="font:400 13px Roboto;color:#9DA59C;">Add notes</div></div>
+          <div style="display:flex;justify-content:flex-end;gap:12px;margin-top:4px;"><button style="height:48px;padding:0 24px;border:none;border-radius:24px;background:transparent;color:#9FD3AD;font:500 15px Roboto;cursor:pointer;">Cancel</button><button style="height:48px;padding:0 28px;border:none;border-radius:24px;background:#9FD3AD;color:#07391E;font:500 15px Roboto;cursor:pointer;">Save task</button></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 12 ONBOARDING — DESKTOP -->
+    <div data-screen-label="Onboarding wide" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;margin-top:42px;{{ labelDisplay }}">12 · Onboarding — tablet / desktop</div>
+    <div style="width:1340px;height:850px;background:#000;border-radius:20px;overflow:hidden;box-shadow:0 28px 70px rgba(0,0,0,.55);">
+      <div style="height:40px;background:#0A0F0C;display:flex;align-items:center;gap:8px;padding:0 16px;"><span style="width:12px;height:12px;border-radius:50%;background:#FF5F57;"></span><span style="width:12px;height:12px;border-radius:50%;background:#FEBC2E;"></span><span style="width:12px;height:12px;border-radius:50%;background:#28C840;"></span><div style="flex:1;text-align:center;font:500 13px Roboto;color:#6E7A6F;">orlin</div><div style="width:54px;"></div></div>
+      <div style="display:flex;height:810px;background:#0F1512;">
+        <!-- left content -->
+        <div style="flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 80px;max-width:620px;">
+          <svg width="72" height="72" viewBox="0 0 1024 1024" style="flex:none;display:block;margin-bottom:32px;" aria-label="orlin"><rect width="1024" height="1024" rx="238" ry="238" fill="#171D19"></rect><circle cx="512" cy="512" r="328" fill="none" stroke="#38493D" stroke-width="18"></circle><circle cx="512" cy="512" r="224" fill="none" stroke="{{ markColor }}" stroke-width="102"></circle></svg>
+          <div style="font:800 64px/1 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-2px;">orlin</div>
+          <div style="font:400 22px/1.4 Roboto;color:#BFC9BF;margin-top:20px;max-width:440px;">Your tasks, synced everywhere. No lock-in — just open iCal &amp; CalDAV, from one Flutter codebase.</div>
+          <div style="display:flex;flex-direction:column;gap:18px;margin-top:40px;">
+            <div style="display:flex;align-items:center;gap:16px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">sync</span><span style="font:400 16px Roboto;color:#DFE4DC;">Two-way sync with any CalDAV server</span></div>
+            <div style="display:flex;align-items:center;gap:16px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">lock</span><span style="font:400 16px Roboto;color:#DFE4DC;">Your data stays yours — self-host or cloud</span></div>
+            <div style="display:flex;align-items:center;gap:16px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">devices</span><span style="font:400 16px Roboto;color:#DFE4DC;">Phone, tablet &amp; desktop, one experience</span></div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:14px;margin-top:44px;">
+            <button style="height:56px;padding:0 32px;border:none;border-radius:28px;background:#9FD3AD;color:#07391E;font:500 16px Roboto;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;align-self:flex-start;"><span class="ms" style="font-size:20px;">cloud</span>Connect your account</button>
+            <div style="font:400 14px Roboto;color:#9DA59C;">Works with Fastmail, Nextcloud, iCloud &amp; any CalDAV server.</div>
+          </div>
+        </div>
+        <!-- right illustration -->
+        <div style="flex:1;padding:56px 56px 56px 0;">
+          <div style="width:100%;height:100%;border-radius:32px;background:repeating-linear-gradient(135deg,#171D19,#171D19 14px,#141A16 14px,#141A16 28px);border:1px solid #2A322C;display:flex;align-items:center;justify-content:center;"><span style="font:500 13px 'Roboto Mono',monospace;color:#6E7A6F;letter-spacing:.5px;">[ onboarding illustration ]</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 13 ADD TASK — DATE & TIME PICKER -->
+    <div data-screen-label="Add task date picker" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;margin-top:42px;{{ labelDisplay }}">13 · Add task — edit date &amp; time</div>
+    <div style="width:1340px;height:850px;background:#000;border-radius:20px;overflow:hidden;box-shadow:0 28px 70px rgba(0,0,0,.55);position:relative;">
+      <div style="height:40px;background:#0A0F0C;display:flex;align-items:center;gap:8px;padding:0 16px;"><span style="width:12px;height:12px;border-radius:50%;background:#FF5F57;"></span><span style="width:12px;height:12px;border-radius:50%;background:#FEBC2E;"></span><span style="width:12px;height:12px;border-radius:50%;background:#28C840;"></span><div style="flex:1;text-align:center;font:500 13px Roboto;color:#6E7A6F;">orlin</div><div style="width:54px;"></div></div>
+      <div style="height:810px;position:relative;background:#0F1512;">
+        <div style="position:absolute;inset:0;opacity:.35;display:flex;">
+          <div style="width:96px;background:#0A0F0C;"></div>
+          <div style="width:420px;border-right:1px solid #1A201C;padding:28px;"><div style="font:400 28px 'Roboto Flex',sans-serif;color:#EDEFEA;">Today</div><div style="display:flex;flex-direction:column;gap:26px;margin-top:30px;"><div style="height:14px;width:75%;background:#222824;border-radius:7px;"></div><div style="height:14px;width:60%;background:#222824;border-radius:7px;"></div><div style="height:14px;width:68%;background:#222824;border-radius:7px;"></div></div></div>
+        </div>
+        <div style="position:absolute;inset:0;background:rgba(0,0,0,.55);"></div>
+        <div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:744px;background:#1B211D;border-radius:28px;padding:30px 32px 26px;box-shadow:0 30px 80px rgba(0,0,0,.6);">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+            <div style="display:flex;align-items:center;gap:12px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">event</span><div style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;">Schedule</div></div>
+            <span class="ms" style="font-size:24px;color:#9DA59C;">close</span>
+          </div>
+          <div style="font:400 14px Roboto;color:#9DA59C;margin-bottom:22px;">Draft Q3 product roadmap</div>
+          <div style="display:flex;gap:30px;">
+            <!-- calendar -->
+            <div style="width:380px;flex:none;">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+                <div style="font:500 16px Roboto;color:#EDEFEA;">June 2026</div>
+                <div style="display:flex;gap:4px;"><div style="width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#BFC9BF;">chevron_left</span></div><div style="width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#BFC9BF;">chevron_right</span></div></div>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-bottom:2px;">
+                <div style="height:34px;display:flex;align-items:center;justify-content:center;font:500 12px Roboto;color:#8A938A;">S</div>
+                <div style="height:34px;display:flex;align-items:center;justify-content:center;font:500 12px Roboto;color:#8A938A;">M</div>
+                <div style="height:34px;display:flex;align-items:center;justify-content:center;font:500 12px Roboto;color:#8A938A;">T</div>
+                <div style="height:34px;display:flex;align-items:center;justify-content:center;font:500 12px Roboto;color:#8A938A;">W</div>
+                <div style="height:34px;display:flex;align-items:center;justify-content:center;font:500 12px Roboto;color:#8A938A;">T</div>
+                <div style="height:34px;display:flex;align-items:center;justify-content:center;font:500 12px Roboto;color:#8A938A;">F</div>
+                <div style="height:34px;display:flex;align-items:center;justify-content:center;font:500 12px Roboto;color:#8A938A;">S</div>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:2px;">
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">1</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">2</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">3</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">4</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">5</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">6</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">7</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">8</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">9</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">10</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">11</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">12</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">13</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">14</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">15</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">16</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">17</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">18</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">19</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">20</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">21</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">22</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:500 14px Roboto;color:#07391E;background:#9FD3AD;border-radius:50%;">23</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">24</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">25</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">26</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">27</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">28</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#9DA59C;border-radius:50%;">29</div>
+                <div style="height:42px;display:flex;align-items:center;justify-content:center;font:400 14px Roboto;color:#DFE4DC;border-radius:50%;">30</div>
+              </div>
+            </div>
+            <div style="width:1px;background:#2A322C;"></div>
+            <!-- time -->
+            <div style="flex:1;display:flex;flex-direction:column;">
+              <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;margin-bottom:14px;">Time</div>
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:26px;">
+                <div style="width:78px;height:70px;border-radius:14px;background:#262C27;border:2px solid #9FD3AD;display:flex;align-items:center;justify-content:center;font:400 38px 'Roboto Flex',sans-serif;color:#EDEFEA;">04</div>
+                <div style="font:400 34px Roboto;color:#9DA59C;padding-bottom:6px;">:</div>
+                <div style="width:78px;height:70px;border-radius:14px;background:#262C27;display:flex;align-items:center;justify-content:center;font:400 38px 'Roboto Flex',sans-serif;color:#DFE4DC;">00</div>
+                <div style="display:flex;flex-direction:column;gap:4px;margin-left:8px;">
+                  <div style="width:50px;height:33px;border-radius:9px 9px 0 0;border:1px solid #404942;display:flex;align-items:center;justify-content:center;font:500 14px Roboto;color:#9DA59C;">AM</div>
+                  <div style="width:50px;height:33px;border-radius:0 0 9px 9px;background:#38493D;display:flex;align-items:center;justify-content:center;font:500 14px Roboto;color:#D4E8D8;">PM</div>
+                </div>
+              </div>
+              <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;margin-bottom:12px;">Quick set</div>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <div style="height:44px;display:flex;align-items:center;gap:12px;padding:0 16px;border-radius:12px;border:1px solid #404942;"><span class="ms" style="font-size:20px;color:#BFC9BF;">wb_twilight</span><span style="flex:1;font:400 15px Roboto;color:#DFE4DC;">Morning</span><span style="font:500 13px Roboto;color:#9DA59C;">9:00 AM</span></div>
+                <div style="height:44px;display:flex;align-items:center;gap:12px;padding:0 16px;border-radius:12px;border:1px solid #404942;"><span class="ms" style="font-size:20px;color:#BFC9BF;">light_mode</span><span style="flex:1;font:400 15px Roboto;color:#DFE4DC;">Afternoon</span><span style="font:500 13px Roboto;color:#9DA59C;">2:00 PM</span></div>
+                <div style="height:44px;display:flex;align-items:center;gap:12px;padding:0 16px;border-radius:12px;border:1px solid #404942;"><span class="ms" style="font-size:20px;color:#BFC9BF;">bedtime</span><span style="flex:1;font:400 15px Roboto;color:#DFE4DC;">Evening</span><span style="font:500 13px Roboto;color:#9DA59C;">6:00 PM</span></div>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:24px;padding-top:18px;border-top:1px solid #222824;">
+            <button style="height:44px;padding:0 18px;border:none;border-radius:22px;background:transparent;color:#9DA59C;font:500 15px Roboto;display:flex;align-items:center;gap:8px;cursor:pointer;"><span class="ms" style="font-size:20px;">event_busy</span>Clear date</button>
+            <div style="display:flex;gap:12px;"><button style="height:44px;padding:0 22px;border:none;border-radius:22px;background:transparent;color:#9FD3AD;font:500 15px Roboto;cursor:pointer;">Cancel</button><button style="height:44px;padding:0 28px;border:none;border-radius:22px;background:#9FD3AD;color:#07391E;font:500 15px Roboto;cursor:pointer;">Set · Jun 23, 4:00 PM</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 14 ADD TASK — RECURRENCE PICKER -->
+    <div data-screen-label="Add task recurrence picker" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;margin-top:42px;{{ labelDisplay }}">14 · Add task — edit recurrence</div>
+    <div style="width:1340px;height:850px;background:#000;border-radius:20px;overflow:hidden;box-shadow:0 28px 70px rgba(0,0,0,.55);position:relative;">
+      <div style="height:40px;background:#0A0F0C;display:flex;align-items:center;gap:8px;padding:0 16px;"><span style="width:12px;height:12px;border-radius:50%;background:#FF5F57;"></span><span style="width:12px;height:12px;border-radius:50%;background:#FEBC2E;"></span><span style="width:12px;height:12px;border-radius:50%;background:#28C840;"></span><div style="flex:1;text-align:center;font:500 13px Roboto;color:#6E7A6F;">orlin</div><div style="width:54px;"></div></div>
+      <div style="height:810px;position:relative;background:#0F1512;">
+        <div style="position:absolute;inset:0;opacity:.35;display:flex;">
+          <div style="width:96px;background:#0A0F0C;"></div>
+          <div style="width:420px;border-right:1px solid #1A201C;padding:28px;"><div style="font:400 28px 'Roboto Flex',sans-serif;color:#EDEFEA;">Today</div><div style="display:flex;flex-direction:column;gap:26px;margin-top:30px;"><div style="height:14px;width:75%;background:#222824;border-radius:7px;"></div><div style="height:14px;width:60%;background:#222824;border-radius:7px;"></div><div style="height:14px;width:68%;background:#222824;border-radius:7px;"></div></div></div>
+        </div>
+        <div style="position:absolute;inset:0;background:rgba(0,0,0,.55);"></div>
+        <div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:560px;background:#1B211D;border-radius:28px;padding:30px 32px 26px;box-shadow:0 30px 80px rgba(0,0,0,.6);">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+            <div style="display:flex;align-items:center;gap:12px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">repeat</span><div style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;">Repeat</div></div>
+            <span class="ms" style="font-size:24px;color:#9DA59C;">close</span>
+          </div>
+          <div style="font:400 14px Roboto;color:#9DA59C;margin-bottom:20px;">Draft Q3 product roadmap</div>
+
+          <!-- frequency radios -->
+          <div style="display:flex;flex-direction:column;">
+            <div style="display:flex;align-items:center;gap:14px;height:48px;"><span class="ms" style="font-size:24px;color:#899389;">radio_button_unchecked</span><span style="font:400 16px Roboto;color:#DFE4DC;">Does not repeat</span></div>
+            <div style="display:flex;align-items:center;gap:14px;height:48px;"><span class="ms" style="font-size:24px;color:#899389;">radio_button_unchecked</span><span style="font:400 16px Roboto;color:#DFE4DC;">Daily</span></div>
+            <div style="display:flex;align-items:center;gap:14px;height:48px;"><span class="ms msf" style="font-size:24px;color:#9FD3AD;">radio_button_checked</span><span style="font:500 16px Roboto;color:#EDEFEA;">Weekly</span></div>
+          </div>
+
+          <!-- custom weekly panel -->
+          <div style="background:#171D19;border-radius:18px;padding:18px 18px 20px;margin:8px 0 8px 38px;display:flex;flex-direction:column;gap:18px;">
+            <div style="display:flex;align-items:center;gap:14px;">
+              <span style="font:400 15px Roboto;color:#9DA59C;">Every</span>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <div style="width:34px;height:34px;border-radius:50%;border:1px solid #404942;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:20px;color:#BFC9BF;">remove</span></div>
+                <div style="min-width:24px;text-align:center;font:500 17px Roboto;color:#EDEFEA;">1</div>
+                <div style="width:34px;height:34px;border-radius:50%;border:1px solid #404942;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:20px;color:#BFC9BF;">add</span></div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;height:38px;padding:0 14px;border-radius:10px;background:#262C27;"><span style="font:500 15px Roboto;color:#DFE4DC;">week</span><span class="ms" style="font-size:20px;color:#9DA59C;">expand_more</span></div>
+            </div>
+            <div>
+              <div style="font:500 13px Roboto;color:#9DA59C;margin-bottom:10px;">On these days</div>
+              <div style="display:flex;gap:8px;">
+                <div style="width:38px;height:38px;border-radius:50%;border:1px solid #404942;display:flex;align-items:center;justify-content:center;font:500 14px Roboto;color:#9DA59C;">S</div>
+                <div style="width:38px;height:38px;border-radius:50%;background:#9FD3AD;display:flex;align-items:center;justify-content:center;font:500 14px Roboto;color:#07391E;">M</div>
+                <div style="width:38px;height:38px;border-radius:50%;border:1px solid #404942;display:flex;align-items:center;justify-content:center;font:500 14px Roboto;color:#9DA59C;">T</div>
+                <div style="width:38px;height:38px;border-radius:50%;border:1px solid #404942;display:flex;align-items:center;justify-content:center;font:500 14px Roboto;color:#9DA59C;">W</div>
+                <div style="width:38px;height:38px;border-radius:50%;border:1px solid #404942;display:flex;align-items:center;justify-content:center;font:500 14px Roboto;color:#9DA59C;">T</div>
+                <div style="width:38px;height:38px;border-radius:50%;border:1px solid #404942;display:flex;align-items:center;justify-content:center;font:500 14px Roboto;color:#9DA59C;">F</div>
+                <div style="width:38px;height:38px;border-radius:50%;border:1px solid #404942;display:flex;align-items:center;justify-content:center;font:500 14px Roboto;color:#9DA59C;">S</div>
+              </div>
+            </div>
+            <div>
+              <div style="font:500 13px Roboto;color:#9DA59C;margin-bottom:8px;">Ends</div>
+              <div style="display:flex;flex-direction:column;">
+                <div style="display:flex;align-items:center;gap:12px;height:40px;"><span class="ms msf" style="font-size:22px;color:#9FD3AD;">radio_button_checked</span><span style="font:400 15px Roboto;color:#EDEFEA;">Never</span></div>
+                <div style="display:flex;align-items:center;gap:12px;height:40px;"><span class="ms" style="font-size:22px;color:#899389;">radio_button_unchecked</span><span style="font:400 15px Roboto;color:#DFE4DC;">On a date…</span></div>
+                <div style="display:flex;align-items:center;gap:12px;height:40px;"><span class="ms" style="font-size:22px;color:#899389;">radio_button_unchecked</span><span style="font:400 15px Roboto;color:#DFE4DC;">After</span><div style="display:flex;align-items:center;gap:6px;padding:2px 10px;border-radius:8px;border:1px solid #404942;"><span style="font:500 14px Roboto;color:#9DA59C;">10</span></div><span style="font:400 15px Roboto;color:#9DA59C;">occurrences</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;">
+            <div style="display:flex;align-items:center;gap:14px;height:48px;"><span class="ms" style="font-size:24px;color:#899389;">radio_button_unchecked</span><span style="font:400 16px Roboto;color:#DFE4DC;">Monthly</span></div>
+            <div style="display:flex;align-items:center;gap:14px;height:48px;"><span class="ms" style="font-size:24px;color:#899389;">radio_button_unchecked</span><span style="font:400 16px Roboto;color:#DFE4DC;">Yearly</span></div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:12px;margin-top:18px;padding-top:18px;border-top:1px solid #222824;"><button style="height:44px;padding:0 22px;border:none;border-radius:22px;background:transparent;color:#9FD3AD;font:500 15px Roboto;cursor:pointer;">Cancel</button><button style="height:44px;padding:0 28px;border:none;border-radius:22px;background:#9FD3AD;color:#07391E;font:500 15px Roboto;cursor:pointer;">Set · Every Monday</button></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 15 ADD TASK — PRIORITY PICKER -->
+    <div data-screen-label="Add task priority picker" style="font:500 13px/1 Roboto;color:#B7BCB6;letter-spacing:.3px;padding-left:4px;margin-top:42px;{{ labelDisplay }}">15 · Add task — edit priority</div>
+    <div style="width:1340px;height:850px;background:#000;border-radius:20px;overflow:hidden;box-shadow:0 28px 70px rgba(0,0,0,.55);position:relative;">
+      <div style="height:40px;background:#0A0F0C;display:flex;align-items:center;gap:8px;padding:0 16px;"><span style="width:12px;height:12px;border-radius:50%;background:#FF5F57;"></span><span style="width:12px;height:12px;border-radius:50%;background:#FEBC2E;"></span><span style="width:12px;height:12px;border-radius:50%;background:#28C840;"></span><div style="flex:1;text-align:center;font:500 13px Roboto;color:#6E7A6F;">orlin</div><div style="width:54px;"></div></div>
+      <div style="height:810px;position:relative;background:#0F1512;">
+        <div style="position:absolute;inset:0;opacity:.35;display:flex;">
+          <div style="width:96px;background:#0A0F0C;"></div>
+          <div style="width:420px;border-right:1px solid #1A201C;padding:28px;"><div style="font:400 28px 'Roboto Flex',sans-serif;color:#EDEFEA;">Today</div><div style="display:flex;flex-direction:column;gap:26px;margin-top:30px;"><div style="height:14px;width:75%;background:#222824;border-radius:7px;"></div><div style="height:14px;width:60%;background:#222824;border-radius:7px;"></div><div style="height:14px;width:68%;background:#222824;border-radius:7px;"></div></div></div>
+        </div>
+        <div style="position:absolute;inset:0;background:rgba(0,0,0,.55);"></div>
+        <div style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:500px;background:#1B211D;border-radius:28px;padding:30px 32px 26px;box-shadow:0 30px 80px rgba(0,0,0,.6);">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+            <div style="display:flex;align-items:center;gap:12px;"><span class="ms" style="font-size:24px;color:#9FD3AD;">flag</span><div style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;">Priority</div></div>
+            <span class="ms" style="font-size:24px;color:#9DA59C;">close</span>
+          </div>
+          <div style="font:400 14px Roboto;color:#9DA59C;margin-bottom:22px;">Draft Q3 product roadmap</div>
+
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;align-items:center;gap:16px;padding:14px 16px;border-radius:16px;border:1px solid #2A322C;">
+              <div style="width:44px;height:44px;border-radius:14px;background:#262C27;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:24px;color:#9DA59C;">flag</span></div>
+              <div style="flex:1;"><div style="font:500 16px Roboto;color:#EDEFEA;">None</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">No priority</div></div>
+              <span class="ms" style="font-size:24px;color:#899389;">radio_button_unchecked</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:16px;padding:14px 16px;border-radius:16px;border:1px solid #2A322C;">
+              <div style="width:44px;height:44px;border-radius:14px;background:#245132;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:24px;color:#BBF0C8;">flag</span></div>
+              <div style="flex:1;"><div style="font:500 16px Roboto;color:#EDEFEA;">Low</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">Nice to finish</div></div>
+              <span class="ms" style="font-size:24px;color:#899389;">radio_button_unchecked</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:16px;padding:14px 16px;border-radius:16px;border:1px solid #2A322C;">
+              <div style="width:44px;height:44px;border-radius:14px;background:#4A3F22;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:24px;color:#E7C77B;">flag</span></div>
+              <div style="flex:1;"><div style="font:500 16px Roboto;color:#EDEFEA;">Medium</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">Should do soon</div></div>
+              <span class="ms" style="font-size:24px;color:#899389;">radio_button_unchecked</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:16px;padding:14px 16px;border-radius:16px;background:#2C1F1E;border:1.5px solid #FFB4AB;">
+              <div style="width:44px;height:44px;border-radius:14px;background:#5A2E2C;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:24px;color:#FFB4AB;">flag</span></div>
+              <div style="flex:1;"><div style="font:500 16px Roboto;color:#EDEFEA;">High</div><div style="font:400 13px Roboto;color:#FFB4AB;margin-top:2px;">Do this first</div></div>
+              <span class="ms msf" style="font-size:24px;color:#FFB4AB;">radio_button_checked</span>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:12px;margin-top:24px;padding-top:18px;border-top:1px solid #222824;"><button style="height:44px;padding:0 22px;border:none;border-radius:22px;background:transparent;color:#9FD3AD;font:500 15px Roboto;cursor:pointer;">Cancel</button><button style="height:44px;padding:0 28px;border:none;border-radius:22px;background:#9FD3AD;color:#07391E;font:500 15px Roboto;cursor:pointer;">Set priority</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{
+  &quot;$preview&quot;: { &quot;width&quot;: 1440, &quot;height&quot;: 1000 },
+  &quot;markColor&quot;: { &quot;editor&quot;: &quot;color&quot;, &quot;default&quot;: &quot;#9FD3AD&quot;, &quot;tsType&quot;: &quot;string&quot;, &quot;options&quot;: [&quot;#9FD3AD&quot;, &quot;#BBF0C8&quot;, &quot;#A6CFD6&quot;, &quot;#B8CCBC&quot;], &quot;section&quot;: &quot;Brand&quot; },
+  &quot;showScreenLabels&quot;: { &quot;editor&quot;: &quot;boolean&quot;, &quot;default&quot;: true, &quot;tsType&quot;: &quot;boolean&quot;, &quot;section&quot;: &quot;Display&quot; }
+}">
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      markColor: this.props.markColor ?? '#9FD3AD',
+      labelDisplay: (this.props.showScreenLabels ?? true) ? '' : 'display:none;',
+    };
+  }
+}
+</script>
+</body>
+</html>

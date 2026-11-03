@@ -1,0 +1,37 @@
+# orlin — TODO
+
+Source of truth: `docs/DESIGN.md` (v9.19). Detailed review history and the
+current checklist live in `TODO/TODO.md`; earlier checklists are archived in
+`TODO/archive/`. Drift between the app and the published design system
+(`../orlin-design-system/`) is tracked in
+`docs/reviews/design-system-alignment.md`.
+
+## Open: device checks and store submission
+
+Cannot be closed from the codebase — they need real devices, an OS or a store
+console. Detail in `TODO/TODO.md` §16.
+
+- [ ] Windows startup splash: run a Windows build once, watch the first frames.
+- [ ] Android adaptive icon: check under the OS mask shapes (and themed icons).
+- [ ] macOS Dock icon: check next to other icons; regenerate with the
+      continuous-corner curve if it reads off.
+- [ ] iOS icons on a device; no alpha warning on archive validation.
+- [ ] Re-check each store's current icon and graphic specs before uploading.
+- [ ] Review the Play feature graphic (the one asset with real design freedom).
+- [ ] Microsoft Store logos — only if that store becomes a channel.
+
+## Fixes from the v8.6 update (task-detail completion)
+
+- [x] **Remove the duplicate "Mark complete"/"Mark incomplete" app-bar pill**
+      on the task-detail screen. The title checkbox is now the sole completion
+      control (§completing a task — detail page). Move any "mark complete"
+      affordance still wanted into the `more_vert` overflow menu instead.
+- [x] **Fix the completion state-sync bug**: on the compact/medium full-screen
+      detail route, ticking the checkbox didn't repaint the header control or
+      the checkbox itself, even though the task was actually completed
+      underneath (confirmed: reopening at an expanded width showed it
+      correctly completed). Full-screen route and side-pane must read from one
+      shared completion state and repaint immediately on either.
+- [x] **Wire the 150ms `Easing.standard` checkbox-fill + strikethrough
+      transition** on the detail screen to match the list-row acknowledgement
+      (changelog 8.4/8.5).

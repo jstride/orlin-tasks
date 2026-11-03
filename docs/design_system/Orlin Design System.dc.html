@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400..800&family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}
+  body{margin:0;}
+  .ms{font-family:'Material Symbols Rounded';font-weight:normal;font-style:normal;line-height:1;display:inline-block;font-variation-settings:'FILL' 0,'wght' 400,'opsz' 24,'GRAD' 0;}
+  .msf{font-variation-settings:'FILL' 1,'wght' 400,'opsz' 24,'GRAD' 0;}
+  ::-webkit-scrollbar{width:0;height:0;}
+</style>
+</helmet>
+
+<template id="__bundler_thumbnail"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#0F1512"/><rect x="30" y="30" width="40" height="40" rx="14" fill="#245132"/><text x="50" y="62" font-family="sans-serif" font-size="26" font-weight="800" fill="#BBF0C8" text-anchor="middle">o</text></svg></template>
+
+<div style="width:100%;min-height:100vh;background:#0F1512;font-family:Roboto,sans-serif;color:#EDEFEA;padding:64px 72px 120px;">
+<div style="max-width:1240px;margin:0 auto;">
+
+  <!-- ============ HEADER ============ -->
+  <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:40px;padding-bottom:40px;border-bottom:1px solid #222824;margin-bottom:64px;">
+    <div style="max-width:640px;">
+      <div style="display:flex;align-items:center;gap:16px;margin-bottom:22px;">
+        <div style="width:52px;height:52px;border-radius:14px;overflow:hidden;display:flex;flex:none;">
+          <svg width="52" height="52" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg" aria-label="orlin app icon">
+            <rect width="1024" height="1024" rx="238" ry="238" fill="#171D19"></rect>
+            <circle cx="512" cy="512" r="328" fill="none" stroke="#38493D" stroke-width="18"></circle>
+            <circle cx="512" cy="512" r="224" fill="none" stroke="#9FD3AD" stroke-width="102"></circle>
+          </svg>
+        </div>
+        <div style="font:800 40px/1 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-1px;">orlin</div>
+      </div>
+      <div style="font:600 15px/1 'Roboto Flex',sans-serif;color:#9FD3AD;letter-spacing:1.5px;text-transform:uppercase;margin-bottom:16px;">Design System · Foundations</div>
+      <div style="font:400 17px/1.6 Roboto;color:#BFC9BF;">The visual language behind orlin — a cross-platform todo app built in Flutter on open standards. Material 3 Expressive, dark-first, generated from a single seed color. Every token below maps to an M3 color or type role so the Flutter <span style="font-family:'Roboto Mono',monospace;font-size:15px;color:#9FD3AD;">ThemeData</span> stays the single source of truth.</div>
+    </div>
+    <div style="flex:none;display:flex;flex-direction:column;gap:12px;">
+      <div style="display:flex;align-items:center;gap:14px;background:#1B211D;border-radius:18px;padding:16px 18px;">
+        <div style="width:46px;height:46px;border-radius:12px;background:#3D5A47;flex:none;"></div>
+        <div><div style="font:400 12px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;">Seed color</div><div style="font:500 17px 'Roboto Mono',monospace;color:#EDEFEA;margin-top:3px;">#3D5A47</div></div>
+      </div>
+      <div style="display:flex;gap:12px;">
+        <div style="flex:1;background:#1B211D;border-radius:14px;padding:13px 16px;"><div style="font:400 11px Roboto;color:#9DA59C;text-transform:uppercase;letter-spacing:.4px;">Scheme</div><div style="font:500 14px Roboto;color:#EDEFEA;margin-top:4px;">Dark</div></div>
+        <div style="flex:1;background:#1B211D;border-radius:14px;padding:13px 16px;"><div style="font:400 11px Roboto;color:#9DA59C;text-transform:uppercase;letter-spacing:.4px;">Type</div><div style="font:500 14px Roboto;color:#EDEFEA;margin-top:4px;">Roboto Flex</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 01 SURFACES ============ -->
+  <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:26px;">
+    <sc-if value="{{ showSectionNumbers }}" hint-placeholder-val="{{ true }}"><span style="font:600 13px 'Roboto Mono',monospace;color:#9FD3AD;">01</span></sc-if>
+    <span style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.2px;">Surface tones</span>
+    <span style="font:400 14px Roboto;color:#9DA59C;">— the neutral elevation ramp, darkest background to highest container</span>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:14px;margin-bottom:30px;">
+    <div style="border-radius:16px;overflow:hidden;background:#1B211D;">
+      <div style="height:96px;background:#0A0F0C;border-bottom:1px solid #222824;"></div>
+      <div style="padding:14px 14px 16px;"><div style="font:500 14px Roboto;color:#EDEFEA;">surfaceDim</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:4px;">#0A0F0C</div><div style="font:400 12px Roboto;color:#6E7A6F;margin-top:6px;">Window chrome</div></div>
+    </div>
+    <div style="border-radius:16px;overflow:hidden;background:#1B211D;">
+      <div style="height:96px;background:#0F1512;border-bottom:1px solid #222824;"></div>
+      <div style="padding:14px 14px 16px;"><div style="font:500 14px Roboto;color:#EDEFEA;">surface</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:4px;">#0F1512</div><div style="font:400 12px Roboto;color:#6E7A6F;margin-top:6px;">App background</div></div>
+    </div>
+    <div style="border-radius:16px;overflow:hidden;background:#1B211D;">
+      <div style="height:96px;background:#171D19;border-bottom:1px solid #222824;"></div>
+      <div style="padding:14px 14px 16px;"><div style="font:500 14px Roboto;color:#EDEFEA;">surfaceContainerLow</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:4px;">#171D19</div><div style="font:400 12px Roboto;color:#6E7A6F;margin-top:6px;">Nav bar · grouped rows</div></div>
+    </div>
+    <div style="border-radius:16px;overflow:hidden;background:#262C27;">
+      <div style="height:96px;background:#1B211D;border-bottom:1px solid #2A322C;"></div>
+      <div style="padding:14px 14px 16px;"><div style="font:500 14px Roboto;color:#EDEFEA;">surfaceContainer</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:4px;">#1B211D</div><div style="font:400 12px Roboto;color:#6E7A6F;margin-top:6px;">Cards · list tiles</div></div>
+    </div>
+    <div style="border-radius:16px;overflow:hidden;background:#1B211D;">
+      <div style="height:96px;background:#262C27;border-bottom:1px solid #2A322C;"></div>
+      <div style="padding:14px 14px 16px;"><div style="font:500 14px Roboto;color:#EDEFEA;">surfaceContainerHigh</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:4px;">#262C27</div><div style="font:400 12px Roboto;color:#6E7A6F;margin-top:6px;">Text fields</div></div>
+    </div>
+    <div style="border-radius:16px;overflow:hidden;background:#1B211D;">
+      <div style="height:96px;background:#38493D;border-bottom:1px solid #2A322C;"></div>
+      <div style="padding:14px 14px 16px;"><div style="font:500 14px Roboto;color:#EDEFEA;">secondaryContainer</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:4px;">#38493D</div><div style="font:400 12px Roboto;color:#6E7A6F;margin-top:6px;">Selected states</div></div>
+    </div>
+  </div>
+  <div style="display:flex;gap:14px;margin-bottom:64px;">
+    <div style="flex:1;display:flex;align-items:center;gap:16px;background:#1B211D;border-radius:16px;padding:16px 18px;">
+      <div style="width:44px;height:44px;border-radius:12px;background:#2A322C;flex:none;"></div>
+      <div style="flex:1;"><div style="font:500 14px Roboto;color:#EDEFEA;">outlineVariant</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">Dividers, hairlines</div></div>
+      <div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;">#2A322C</div>
+    </div>
+    <div style="flex:1;display:flex;align-items:center;gap:16px;background:#1B211D;border-radius:16px;padding:16px 18px;">
+      <div style="width:44px;height:44px;border-radius:12px;background:#404942;flex:none;"></div>
+      <div style="flex:1;"><div style="font:500 14px Roboto;color:#EDEFEA;">outline</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">Chip / button borders</div></div>
+      <div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;">#404942</div>
+    </div>
+    <div style="flex:1;display:flex;align-items:center;gap:16px;background:#1B211D;border-radius:16px;padding:16px 18px;">
+      <div style="width:44px;height:44px;border-radius:12px;background:#5A645B;flex:none;"></div>
+      <div style="flex:1;"><div style="font:500 14px Roboto;color:#EDEFEA;">disabled / hint</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">Placeholder text, dots</div></div>
+      <div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;">#5A645B</div>
+    </div>
+  </div>
+
+  <!-- ============ 02 PRIMARY & ACCENTS ============ -->
+  <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:26px;">
+    <sc-if value="{{ showSectionNumbers }}" hint-placeholder-val="{{ true }}"><span style="font:600 13px 'Roboto Mono',monospace;color:#9FD3AD;">02</span></sc-if>
+    <span style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.2px;">Primary &amp; accent roles</span>
+    <span style="font:400 14px Roboto;color:#9DA59C;">— green from the seed, plus the semantic colors carried in a ThemeExtension</span>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:14px;">
+    <div style="border-radius:18px;overflow:hidden;background:#1B211D;">
+      <div style="height:120px;background:#9FD3AD;display:flex;align-items:flex-end;padding:14px;"><span class="ms" style="font-size:26px;color:#07391E;">add</span></div>
+      <div style="padding:16px 16px 18px;"><div style="font:500 15px Roboto;color:#EDEFEA;">primary</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:4px;">#9FD3AD</div><div style="font:400 12px Roboto;color:#6E7A6F;margin-top:8px;">FAB · filled buttons · active accents</div></div>
+    </div>
+    <div style="border-radius:18px;overflow:hidden;background:#1B211D;">
+      <div style="height:120px;background:#07391E;display:flex;align-items:flex-end;padding:14px;"><span style="font:500 14px Roboto;color:#9FD3AD;">Aa</span></div>
+      <div style="padding:16px 16px 18px;"><div style="font:500 15px Roboto;color:#EDEFEA;">onPrimary</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:4px;">#07391E</div><div style="font:400 12px Roboto;color:#6E7A6F;margin-top:8px;">Label / icon on primary</div></div>
+    </div>
+    <div style="border-radius:18px;overflow:hidden;background:#1B211D;">
+      <div style="height:120px;background:#245132;display:flex;align-items:flex-end;padding:14px;"><span class="ms msf" style="font-size:26px;color:#BBF0C8;">work</span></div>
+      <div style="padding:16px 16px 18px;"><div style="font:500 15px Roboto;color:#EDEFEA;">primaryContainer</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:4px;">#245132</div><div style="font:400 12px Roboto;color:#6E7A6F;margin-top:8px;">Logo mark · list icon tiles</div></div>
+    </div>
+    <div style="border-radius:18px;overflow:hidden;background:#1B211D;">
+      <div style="height:120px;background:#BBF0C8;display:flex;align-items:flex-end;padding:14px;"><span style="font:500 14px Roboto;color:#07391E;">Aa</span></div>
+      <div style="padding:16px 16px 18px;"><div style="font:500 15px Roboto;color:#EDEFEA;">onPrimaryContainer</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:4px;">#BBF0C8</div><div style="font:400 12px Roboto;color:#6E7A6F;margin-top:8px;">Icon / text on container</div></div>
+    </div>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:64px;">
+    <div style="display:flex;align-items:center;gap:14px;background:#1B211D;border-radius:16px;padding:14px 16px;">
+      <div style="width:42px;height:42px;border-radius:12px;background:#FFB4AB;flex:none;"></div>
+      <div style="flex:1;"><div style="font:500 14px Roboto;color:#EDEFEA;">error / overdue</div><div style="font:400 12px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">#FFB4AB</div></div>
+    </div>
+    <div style="display:flex;align-items:center;gap:14px;background:#1B211D;border-radius:16px;padding:14px 16px;">
+      <div style="width:42px;height:42px;border-radius:12px;background:#1E4D54;display:flex;align-items:center;justify-content:center;flex:none;"><span class="ms msf" style="font-size:20px;color:#BCEBF2;">person</span></div>
+      <div style="flex:1;"><div style="font:500 14px Roboto;color:#EDEFEA;">account (teal)</div><div style="font:400 12px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">#1E4D54 / #BCEBF2</div></div>
+    </div>
+    <div style="display:flex;align-items:center;gap:14px;background:#1B211D;border-radius:16px;padding:14px 16px;">
+      <div style="width:42px;height:42px;border-radius:12px;background:#38493D;display:flex;align-items:center;justify-content:center;flex:none;"><span class="ms msf" style="font-size:20px;color:#D4E8D8;">label</span></div>
+      <div style="flex:1;"><div style="font:500 14px Roboto;color:#EDEFEA;">tertiary tile</div><div style="font:400 12px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">#38493D / #D4E8D8</div></div>
+    </div>
+    <div style="display:flex;align-items:center;gap:14px;background:#1B211D;border-radius:16px;padding:14px 16px;">
+      <div style="width:42px;height:42px;border-radius:12px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;flex:none;"><span class="ms" style="font-size:20px;color:#07391E;">check</span></div>
+      <div style="flex:1;"><div style="font:500 14px Roboto;color:#EDEFEA;">complete</div><div style="font:400 12px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">#9FD3AD / #07391E</div></div>
+    </div>
+  </div>
+
+  <!-- ============ 03 TEXT COLORS ============ -->
+  <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:26px;">
+    <sc-if value="{{ showSectionNumbers }}" hint-placeholder-val="{{ true }}"><span style="font:600 13px 'Roboto Mono',monospace;color:#9FD3AD;">03</span></sc-if>
+    <span style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.2px;">Text on surface</span>
+    <span style="font:400 14px Roboto;color:#9DA59C;">— four legibility levels, all WCAG-AA on surface</span>
+  </div>
+  <div style="background:#1B211D;border-radius:20px;overflow:hidden;margin-bottom:64px;">
+    <div style="display:flex;align-items:center;gap:20px;padding:20px 24px;"><div style="font:400 24px Roboto;color:#EDEFEA;flex:1;">Primary content &amp; titles</div><div style="font:500 14px Roboto;color:#EDEFEA;">onSurface</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;width:96px;text-align:right;">#EDEFEA</div></div>
+    <div style="height:1px;background:#222824;margin:0 24px;"></div>
+    <div style="display:flex;align-items:center;gap:20px;padding:20px 24px;"><div style="font:400 24px Roboto;color:#BFC9BF;flex:1;">Body text &amp; secondary detail</div><div style="font:500 14px Roboto;color:#EDEFEA;">onSurface (muted)</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;width:96px;text-align:right;">#BFC9BF</div></div>
+    <div style="height:1px;background:#222824;margin:0 24px;"></div>
+    <div style="display:flex;align-items:center;gap:20px;padding:20px 24px;"><div style="font:400 24px Roboto;color:#9DA59C;flex:1;">Metadata, labels &amp; captions</div><div style="font:500 14px Roboto;color:#EDEFEA;">onSurfaceVariant</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;width:96px;text-align:right;">#9DA59C</div></div>
+    <div style="height:1px;background:#222824;margin:0 24px;"></div>
+    <div style="display:flex;align-items:center;gap:20px;padding:20px 24px;"><div style="font:400 24px Roboto;color:#5A645B;flex:1;">Placeholder &amp; disabled</div><div style="font:500 14px Roboto;color:#EDEFEA;">onSurface (disabled)</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;width:96px;text-align:right;">#5A645B</div></div>
+  </div>
+
+  <!-- ============ 04 TYPE SCALE ============ -->
+  <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:26px;">
+    <sc-if value="{{ showSectionNumbers }}" hint-placeholder-val="{{ true }}"><span style="font:600 13px 'Roboto Mono',monospace;color:#9FD3AD;">04</span></sc-if>
+    <span style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.2px;">Type scale</span>
+    <span style="font:400 14px Roboto;color:#9DA59C;">— Roboto Flex for display/headline, Roboto for body/label. Mapped to M3 TextTheme roles.</span>
+  </div>
+  <div style="display:flex;flex-direction:column;border-top:1px solid #222824;margin-bottom:64px;">
+    <div style="display:flex;align-items:center;gap:28px;padding:22px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:1;font:400 36px/1.1 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.5px;">Today</div>
+      <div style="flex:none;width:280px;"><div style="font:500 14px Roboto;color:#EDEFEA;">displaySmall</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">Roboto Flex · 36 · 400</div></div>
+      <div style="flex:none;width:130px;font:400 13px Roboto;color:#6E7A6F;">Screen hero / detail title</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:28px;padding:22px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:1;font:400 28px/1.15 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.3px;">Your lists</div>
+      <div style="flex:none;width:280px;"><div style="font:500 14px Roboto;color:#EDEFEA;">headlineMedium</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">Roboto Flex · 28 · 400</div></div>
+      <div style="flex:none;width:130px;font:400 13px Roboto;color:#6E7A6F;">Page titles</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:28px;padding:22px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:1;font:400 24px/1.2 'Roboto Flex',sans-serif;color:#EDEFEA;">Overdue</div>
+      <div style="flex:none;width:280px;"><div style="font:500 14px Roboto;color:#EDEFEA;">headlineSmall</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">Roboto Flex · 24 · 400</div></div>
+      <div style="flex:none;width:130px;font:400 13px Roboto;color:#6E7A6F;">Section headers</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:28px;padding:22px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:1;font:400 22px/1.2 'Roboto Flex',sans-serif;color:#EDEFEA;">Settings</div>
+      <div style="flex:none;width:280px;"><div style="font:500 14px Roboto;color:#EDEFEA;">titleLarge</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">Roboto Flex · 22 · 400</div></div>
+      <div style="flex:none;width:130px;font:400 13px Roboto;color:#6E7A6F;">List / sheet title</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:28px;padding:22px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:1;font:500 16px Roboto;color:#EDEFEA;">This week</div>
+      <div style="flex:none;width:280px;"><div style="font:500 14px Roboto;color:#EDEFEA;">titleMedium</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">Roboto · 16 · 500</div></div>
+      <div style="flex:none;width:130px;font:400 13px Roboto;color:#6E7A6F;">Group headers</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:28px;padding:22px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:1;font:400 16px Roboto;color:#EDEFEA;">Review pull request #482</div>
+      <div style="flex:none;width:280px;"><div style="font:500 14px Roboto;color:#EDEFEA;">bodyLarge</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">Roboto · 16 · 400</div></div>
+      <div style="flex:none;width:130px;font:400 13px Roboto;color:#6E7A6F;">Task title (primary)</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:28px;padding:22px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:1;font:400 14px Roboto;color:#EDEFEA;">Send invoice to client</div>
+      <div style="flex:none;width:280px;"><div style="font:500 14px Roboto;color:#EDEFEA;">bodyMedium</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">Roboto · 14 · 400</div></div>
+      <div style="flex:none;width:130px;font:400 13px Roboto;color:#6E7A6F;">Task title (list)</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:28px;padding:22px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:1;font:500 14px Roboto;color:#EDEFEA;">Mark complete</div>
+      <div style="flex:none;width:280px;"><div style="font:500 14px Roboto;color:#EDEFEA;">labelLarge</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">Roboto · 14 · 500</div></div>
+      <div style="flex:none;width:130px;font:400 13px Roboto;color:#6E7A6F;">Buttons · chips</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:28px;padding:22px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:1;font:400 12px Roboto;color:#9DA59C;">10:30 AM · Work · Weekdays</div>
+      <div style="flex:none;width:280px;"><div style="font:500 14px Roboto;color:#EDEFEA;">bodySmall</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">Roboto · 12 · 400</div></div>
+      <div style="flex:none;width:130px;font:400 13px Roboto;color:#6E7A6F;">Metadata</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:28px;padding:22px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:1;font:500 11px Roboto;color:#9DA59C;letter-spacing:.5px;text-transform:uppercase;">Smart lists</div>
+      <div style="flex:none;width:280px;"><div style="font:500 14px Roboto;color:#EDEFEA;">labelSmall</div><div style="font:400 13px 'Roboto Mono',monospace;color:#9DA59C;margin-top:3px;">Roboto · 11 · 500 · +0.5</div></div>
+      <div style="flex:none;width:130px;font:400 13px Roboto;color:#6E7A6F;">Section tags (uppercase)</div>
+    </div>
+  </div>
+
+  <!-- ============ 05 SHAPE + SPACING ============ -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:48px;margin-bottom:64px;">
+    <div>
+      <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:26px;">
+        <sc-if value="{{ showSectionNumbers }}" hint-placeholder-val="{{ true }}"><span style="font:600 13px 'Roboto Mono',monospace;color:#9FD3AD;">05</span></sc-if>
+        <span style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.2px;">Shape scale</span>
+        <span style="font:400 14px Roboto;color:#9DA59C;">M3 tokens</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:13px;">
+        <div style="display:flex;align-items:center;gap:18px;"><div style="width:60px;height:60px;background:#262C27;border:1px solid #38493D;border-radius:4px;flex:none;"></div><div style="flex:1;"><div style="font:500 15px Roboto;color:#EDEFEA;">Extra-small · 4</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">Text-field top corners</div></div></div>
+        <div style="display:flex;align-items:center;gap:18px;"><div style="width:60px;height:60px;background:#262C27;border:1px solid #38493D;border-radius:8px;flex:none;"></div><div style="flex:1;"><div style="font:500 15px Roboto;color:#EDEFEA;">Small · 8</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">Chips</div></div></div>
+        <div style="display:flex;align-items:center;gap:18px;"><div style="width:60px;height:60px;background:#262C27;border:1px solid #38493D;border-radius:12px;flex:none;"></div><div style="flex:1;"><div style="font:500 15px Roboto;color:#EDEFEA;">Medium · 12</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">Cards, list-tile groups, icon tiles</div></div></div>
+        <div style="display:flex;align-items:center;gap:18px;"><div style="width:60px;height:60px;background:#262C27;border:1px solid #38493D;border-radius:16px;flex:none;"></div><div style="flex:1;"><div style="font:500 15px Roboto;color:#EDEFEA;">Large · 16</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">FAB, large containers</div></div></div>
+        <div style="display:flex;align-items:center;gap:18px;"><div style="width:60px;height:60px;background:#262C27;border:1px solid #38493D;border-radius:28px;flex:none;"></div><div style="flex:1;"><div style="font:500 15px Roboto;color:#EDEFEA;">Extra-large · 28</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">Bottom sheets, dialogs</div></div></div>
+        <div style="display:flex;align-items:center;gap:18px;"><div style="width:60px;height:60px;background:#9FD3AD;border-radius:30px;flex:none;"></div><div style="flex:1;"><div style="font:500 15px Roboto;color:#EDEFEA;">Full</div><div style="font:400 13px Roboto;color:#9DA59C;margin-top:2px;">Buttons (stadium), pills</div></div></div>
+      </div>
+    </div>
+    <div>
+      <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:26px;">
+        <sc-if value="{{ showSectionNumbers }}" hint-placeholder-val="{{ true }}"><span style="font:600 13px 'Roboto Mono',monospace;color:#9FD3AD;">06</span></sc-if>
+        <span style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.2px;">Spacing</span>
+        <span style="font:400 14px Roboto;color:#9DA59C;">4-point grid</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <div style="display:flex;align-items:center;gap:18px;"><div style="width:4px;height:24px;background:#9FD3AD;border-radius:2px;flex:none;"></div><div style="font:500 14px Roboto;color:#EDEFEA;width:44px;">4</div><div style="font:400 13px Roboto;color:#9DA59C;">Icon-to-label, hairline insets</div></div>
+        <div style="display:flex;align-items:center;gap:18px;"><div style="width:8px;height:24px;background:#9FD3AD;border-radius:2px;flex:none;"></div><div style="font:500 14px Roboto;color:#EDEFEA;width:44px;">8</div><div style="font:400 13px Roboto;color:#9DA59C;">Chip gaps, tight stacks</div></div>
+        <div style="display:flex;align-items:center;gap:18px;"><div style="width:12px;height:24px;background:#9FD3AD;border-radius:2px;flex:none;"></div><div style="font:500 14px Roboto;color:#EDEFEA;width:44px;">12</div><div style="font:400 13px Roboto;color:#9DA59C;">Card gaps, button gaps</div></div>
+        <div style="display:flex;align-items:center;gap:18px;"><div style="width:16px;height:24px;background:#9FD3AD;border-radius:2px;flex:none;"></div><div style="font:500 14px Roboto;color:#EDEFEA;width:44px;">16</div><div style="font:400 13px Roboto;color:#9DA59C;">Tile padding, list margins</div></div>
+        <div style="display:flex;align-items:center;gap:18px;"><div style="width:24px;height:24px;background:#9FD3AD;border-radius:2px;flex:none;"></div><div style="font:500 14px Roboto;color:#EDEFEA;width:44px;">24</div><div style="font:400 13px Roboto;color:#9DA59C;">Screen gutters, section gaps</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 07 COMPONENTS ============ -->
+  <div style="display:flex;align-items:baseline;gap:14px;margin-bottom:26px;">
+    <sc-if value="{{ showSectionNumbers }}" hint-placeholder-val="{{ true }}"><span style="font:600 13px 'Roboto Mono',monospace;color:#9FD3AD;">07</span></sc-if>
+    <span style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.2px;">Components</span>
+    <span style="font:400 14px Roboto;color:#9DA59C;">— the M3 widgets, themed to orlin</span>
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:18px;">
+
+    <!-- Buttons -->
+    <div style="background:#1B211D;border-radius:20px;padding:24px;">
+      <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;margin-bottom:20px;">Buttons &amp; FAB</div>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px;">
+        <button style="height:40px;padding:0 24px;border:none;border-radius:20px;background:#9FD3AD;color:#07391E;font:500 15px Roboto;display:flex;align-items:center;gap:8px;cursor:pointer;"><span class="ms" style="font-size:19px;">check</span>Filled</button>
+        <button style="height:40px;padding:0 22px;border:1px solid #404942;border-radius:20px;background:transparent;color:#DFE4DC;font:500 15px Roboto;cursor:pointer;">Outlined</button>
+        <button style="height:40px;padding:0 18px;border:none;border-radius:20px;background:#38493D;color:#D4E8D8;font:500 14px Roboto;cursor:pointer;">Tonal</button>
+        <div style="width:56px;height:56px;border-radius:16px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 22px rgba(0,0,0,.4);"><span class="ms" style="font-size:28px;color:#07391E;">add</span></div>
+        <button style="width:48px;height:48px;border:none;border-radius:24px;background:#262C27;color:#FFB4AB;display:flex;align-items:center;justify-content:center;cursor:pointer;"><span class="ms" style="font-size:21px;">delete</span></button>
+      </div>
+    </div>
+
+    <!-- Chips -->
+    <div style="background:#1B211D;border-radius:20px;padding:24px;">
+      <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;margin-bottom:20px;">Filter &amp; assist chips</div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;">
+        <div style="height:32px;display:flex;align-items:center;gap:6px;padding:0 15px;border-radius:8px;background:#38493D;color:#D4E8D8;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">check</span>All</div>
+        <div style="height:32px;display:flex;align-items:center;padding:0 15px;border-radius:8px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;">Work</div>
+        <div style="height:32px;display:flex;align-items:center;padding:0 15px;border-radius:8px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;">Personal</div>
+        <div style="height:32px;display:flex;align-items:center;gap:7px;padding:0 15px;border-radius:8px;background:#38493D;color:#D4E8D8;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">event</span>Today, 4:00 PM</div>
+        <div style="height:32px;display:flex;align-items:center;gap:7px;padding:0 15px;border-radius:8px;border:1px solid #404942;color:#DFE4DC;font:500 14px Roboto;"><span class="ms" style="font-size:18px;">flag</span>Priority</div>
+      </div>
+    </div>
+
+    <!-- Selection controls -->
+    <div style="background:#1B211D;border-radius:20px;padding:24px;">
+      <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;margin-bottom:20px;">Checkboxes &amp; switch</div>
+      <div style="display:flex;align-items:center;gap:26px;">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><div style="width:18px;height:18px;border-radius:2px;border:2px solid #899389;"></div><span style="font:400 12px Roboto;color:#9DA59C;">Empty</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><div style="width:18px;height:18px;border-radius:2px;border:2px solid #FFB4AB;"></div><span style="font:400 12px Roboto;color:#FFB4AB;">Overdue</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><div style="width:18px;height:18px;border-radius:2px;background:#9FD3AD;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:15px;color:#07391E;">check</span></div><span style="font:400 12px Roboto;color:#9DA59C;">Done</span></div>
+        <div style="width:1px;height:40px;background:#2A322C;"></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><div style="width:52px;height:32px;border-radius:16px;background:#9FD3AD;position:relative;"><div style="position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:50%;background:#07391E;"></div></div><span style="font:400 12px Roboto;color:#9DA59C;">On</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><div style="width:52px;height:32px;border-radius:16px;background:#38493D;position:relative;"><div style="position:absolute;top:8px;left:8px;width:16px;height:16px;border-radius:50%;background:#899389;"></div></div><span style="font:400 12px Roboto;color:#9DA59C;">Off</span></div>
+      </div>
+    </div>
+
+    <!-- Text field -->
+    <div style="background:#1B211D;border-radius:20px;padding:24px;">
+      <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;margin-bottom:20px;">Text fields</div>
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div style="background:#262C27;border-radius:4px 4px 0 0;border-bottom:2px solid #9FD3AD;padding:10px 16px;"><div style="font:400 12px Roboto;color:#9FD3AD;">Server URL</div><div style="font:400 15px Roboto;color:#EDEFEA;margin-top:3px;">caldav.fastmail.com</div></div>
+        <div style="background:#262C27;border-radius:4px 4px 0 0;border-bottom:2px solid #899389;padding:10px 16px;"><div style="font:400 12px Roboto;color:#9DA59C;">Email</div><div style="font:400 15px Roboto;color:#5A645B;margin-top:3px;">name@server.com</div></div>
+      </div>
+    </div>
+
+    <!-- List tile -->
+    <div style="background:#1B211D;border-radius:20px;padding:24px;">
+      <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;margin-bottom:20px;">Task list tile</div>
+      <div style="display:flex;align-items:flex-start;gap:14px;padding:14px;background:#262C27;border-radius:16px;">
+        <div style="width:18px;height:18px;border-radius:2px;border:2px solid #899389;margin-top:1px;flex:none;"></div>
+        <div style="flex:1;"><div style="font:400 16px Roboto;color:#EDEFEA;">Review pull request #482</div><div style="display:flex;align-items:center;gap:10px;margin-top:6px;"><span class="ms" style="font-size:15px;color:#9FD3AD;">schedule</span><span style="font:400 12px Roboto;color:#BFC9BF;">9:00 AM</span><span style="width:4px;height:4px;border-radius:50%;background:#5A645B;"></span><span style="font:400 12px Roboto;color:#9DA59C;">Work</span></div></div>
+        <span class="ms msf" style="font-size:20px;color:#9FD3AD;">flag</span>
+      </div>
+    </div>
+
+    <!-- Nav -->
+    <div style="background:#1B211D;border-radius:20px;padding:24px;">
+      <div style="font:500 13px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;margin-bottom:20px;">Navigation bar</div>
+      <div style="background:#171D19;border-radius:16px;display:flex;align-items:center;justify-content:space-around;padding:12px 8px;">
+        <div style="display:flex;flex-direction:column;align-items:center;gap:5px;"><div style="width:56px;height:30px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#9DA59C;">list_alt</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Lists</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:5px;"><div style="width:56px;height:30px;border-radius:15px;background:#38493D;display:flex;align-items:center;justify-content:center;"><span class="ms msf" style="font-size:22px;color:#D4E8D8;">today</span></div><span style="font:500 12px Roboto;color:#EDEFEA;">Today</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:5px;"><div style="width:56px;height:30px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#9DA59C;">calendar_month</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Calendar</span></div>
+        <div style="display:flex;flex-direction:column;align-items:center;gap:5px;"><div style="width:56px;height:30px;display:flex;align-items:center;justify-content:center;"><span class="ms" style="font-size:22px;color:#9DA59C;">settings</span></div><span style="font:500 12px Roboto;color:#9DA59C;">Settings</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 08 ICONOGRAPHY ============ -->
+  <div style="display:flex;align-items:baseline;gap:14px;margin:46px 0 26px;">
+    <sc-if value="{{ showSectionNumbers }}" hint-placeholder-val="{{ true }}"><span style="font:600 13px 'Roboto Mono',monospace;color:#9FD3AD;">08</span></sc-if>
+    <span style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.2px;">Iconography</span>
+    <span style="font:400 14px Roboto;color:#9DA59C;">— Material Symbols Rounded · 24dp · outlined default, filled for active &amp; brand</span>
+  </div>
+  <div style="background:#1B211D;border-radius:20px;padding:28px;display:grid;grid-template-columns:repeat(10,1fr);gap:22px;">
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">done_all</span><span style="font:400 11px Roboto;color:#9DA59C;">done_all</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">today</span><span style="font:400 11px Roboto;color:#9DA59C;">today</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">list_alt</span><span style="font:400 11px Roboto;color:#9DA59C;">list_alt</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">calendar_month</span><span style="font:400 11px Roboto;color:#9DA59C;">calendar</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">add</span><span style="font:400 11px Roboto;color:#9DA59C;">add</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">check</span><span style="font:400 11px Roboto;color:#9DA59C;">check</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">schedule</span><span style="font:400 11px Roboto;color:#9DA59C;">schedule</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">event</span><span style="font:400 11px Roboto;color:#9DA59C;">event</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">repeat</span><span style="font:400 11px Roboto;color:#9DA59C;">repeat</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">flag</span><span style="font:400 11px Roboto;color:#9DA59C;">flag</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">notifications</span><span style="font:400 11px Roboto;color:#9DA59C;">notifications</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">sync</span><span style="font:400 11px Roboto;color:#9DA59C;">sync</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">cloud</span><span style="font:400 11px Roboto;color:#9DA59C;">cloud</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">lock</span><span style="font:400 11px Roboto;color:#9DA59C;">lock</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">search</span><span style="font:400 11px Roboto;color:#9DA59C;">search</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">tune</span><span style="font:400 11px Roboto;color:#9DA59C;">tune</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">menu</span><span style="font:400 11px Roboto;color:#9DA59C;">menu</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">settings</span><span style="font:400 11px Roboto;color:#9DA59C;">settings</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">delete</span><span style="font:400 11px Roboto;color:#9DA59C;">delete</span></div>
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;"><span class="ms" style="font-size:26px;color:#DFE4DC;">person</span><span style="font:400 11px Roboto;color:#9DA59C;">person</span></div>
+  </div>
+
+  <!-- ============ 09 MOTION ============ -->
+  <div style="display:flex;align-items:baseline;gap:14px;margin:46px 0 26px;">
+    <sc-if value="{{ showSectionNumbers }}" hint-placeholder-val="{{ true }}"><span style="font:600 13px 'Roboto Mono',monospace;color:#9FD3AD;">09</span></sc-if>
+    <span style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.2px;">Motion</span>
+    <span style="font:400 14px Roboto;color:#9DA59C;">— limited and purposeful. When in doubt, don't animate. Always respect reduce-motion.</span>
+  </div>
+  <div style="display:grid;grid-template-columns:1.15fr .85fr;gap:18px;margin-bottom:64px;">
+    <div style="background:#1B211D;border-radius:20px;padding:8px 24px;">
+      <div style="display:flex;align-items:center;gap:20px;padding:18px 4px;border-bottom:1px solid #222824;">
+        <div style="flex:1;font:400 16px Roboto;color:#EDEFEA;">Screen transitions</div>
+        <div style="flex:none;width:120px;font:400 13px 'Roboto Mono',monospace;color:#9DA59C;">easeInOut</div>
+        <div style="flex:none;width:62px;font:500 14px Roboto;color:#9FD3AD;text-align:right;">300ms</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:20px;padding:18px 4px;border-bottom:1px solid #222824;">
+        <div style="flex:1;font:400 16px Roboto;color:#EDEFEA;">State changes <span style="color:#9DA59C;">· checkbox, chip</span></div>
+        <div style="flex:none;width:120px;font:400 13px 'Roboto Mono',monospace;color:#9DA59C;">easeInOut</div>
+        <div style="flex:none;width:62px;font:500 14px Roboto;color:#9FD3AD;text-align:right;">200ms</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:20px;padding:18px 4px;border-bottom:1px solid #222824;">
+        <div style="flex:1;font:400 16px Roboto;color:#EDEFEA;">Bottom-sheet reveal</div>
+        <div style="flex:none;width:120px;font:400 13px 'Roboto Mono',monospace;color:#9DA59C;">easeOut</div>
+        <div style="flex:none;width:62px;font:500 14px Roboto;color:#9FD3AD;text-align:right;">250ms</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:20px;padding:18px 4px;">
+        <div style="flex:1;font:400 16px Roboto;color:#EDEFEA;">Task completion</div>
+        <div style="flex:none;width:120px;font:400 13px 'Roboto Mono',monospace;color:#9DA59C;">easeInOut</div>
+        <div style="flex:none;width:62px;font:500 14px Roboto;color:#9FD3AD;text-align:right;">150ms</div>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:18px;">
+      <div style="background:#1B211D;border-radius:20px;padding:22px 24px;flex:1;">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;"><span class="ms" style="font-size:20px;color:#9FD3AD;">check_circle</span><span style="font:500 15px Roboto;color:#EDEFEA;">The one expressive moment</span></div>
+        <div style="font:400 14px/1.5 Roboto;color:#9DA59C;">Task completion: checkbox fill + strikethrough animate together at 150ms. No confetti, no sound. Calm acknowledgement.</div>
+      </div>
+<sc-if value="{{ showCodeRefs }}" hint-placeholder-val="{{ true }}"><div style="background:#1B211D;border-radius:20px;padding:22px 24px;flex:1;">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;"><span class="ms" style="font-size:20px;color:#9FD3AD;">accessibility_new</span><span style="font:500 15px Roboto;color:#EDEFEA;">Respect reduce-motion</span></div>
+        <div style="font:400 13px/1.5 'Roboto Mono',monospace;color:#9DA59C;">if (!MediaQuery.of(ctx).disableAnimations) { /* animate */ }</div>
+      </div></sc-if>
+    </div>
+  </div>
+
+  <sc-if value="{{ showVoice }}" hint-placeholder-val="{{ true }}">
+  <!-- ============ 10 COPY + VOICE ============ -->
+  <div style="display:flex;align-items:baseline;gap:14px;margin:46px 0 26px;">
+    <sc-if value="{{ showSectionNumbers }}" hint-placeholder-val="{{ true }}"><span style="font:600 13px 'Roboto Mono',monospace;color:#9FD3AD;">10</span></sc-if>
+    <span style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.2px;">Copy &amp; voice</span>
+    <span style="font:400 14px Roboto;color:#9DA59C;">— plain, direct, sentence case. Not cheerful, not apologetic. On the user's side.</span>
+  </div>
+  <div style="background:#1B211D;border-radius:20px;padding:8px 24px;margin-bottom:64px;">
+    <div style="display:flex;align-items:center;gap:24px;padding:14px 4px;border-bottom:1px solid #2A322C;">
+      <div style="flex:none;width:170px;font:500 12px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;">Context</div>
+      <div style="flex:1;font:500 12px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;">Avoid</div>
+      <div style="flex:1;font:500 12px Roboto;color:#9DA59C;letter-spacing:.4px;text-transform:uppercase;">Use instead</div>
+    </div>
+    <div style="display:flex;align-items:flex-start;gap:24px;padding:16px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:none;width:170px;font:400 14px Roboto;color:#DFE4DC;">Empty state</div>
+      <div style="flex:1;font:400 14px Roboto;color:#6E7A6F;text-decoration:line-through;text-decoration-color:#404942;">No tasks yet! Get started 🎉</div>
+      <div style="flex:1;font:400 14px Roboto;color:#EDEFEA;">No tasks. Add one when you're ready.</div>
+    </div>
+    <div style="display:flex;align-items:flex-start;gap:24px;padding:16px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:none;width:170px;font:400 14px Roboto;color:#DFE4DC;">Sync success</div>
+      <div style="flex:1;font:400 14px Roboto;color:#6E7A6F;text-decoration:line-through;text-decoration-color:#404942;">Successfully synchronised!</div>
+      <div style="flex:1;font:400 14px Roboto;color:#EDEFEA;">Synced.</div>
+    </div>
+    <div style="display:flex;align-items:flex-start;gap:24px;padding:16px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:none;width:170px;font:400 14px Roboto;color:#DFE4DC;">Sync error</div>
+      <div style="flex:1;font:400 14px Roboto;color:#6E7A6F;text-decoration:line-through;text-decoration-color:#404942;">Oops! Something went wrong.</div>
+      <div style="flex:1;font:400 14px Roboto;color:#EDEFEA;">Sync failed. Check your server connection.</div>
+    </div>
+    <div style="display:flex;align-items:flex-start;gap:24px;padding:16px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:none;width:170px;font:400 14px Roboto;color:#DFE4DC;">Delete confirm</div>
+      <div style="flex:1;font:400 14px Roboto;color:#6E7A6F;text-decoration:line-through;text-decoration-color:#404942;">Are you sure? Can't be undone!</div>
+      <div style="flex:1;font:400 14px Roboto;color:#EDEFEA;">Delete task? This can't be undone.</div>
+    </div>
+    <div style="display:flex;align-items:flex-start;gap:24px;padding:16px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:none;width:170px;font:400 14px Roboto;color:#DFE4DC;">Onboarding CTA</div>
+      <div style="flex:1;font:400 14px Roboto;color:#6E7A6F;text-decoration:line-through;text-decoration-color:#404942;">Get started with orlin today!</div>
+      <div style="flex:1;font:400 14px Roboto;color:#EDEFEA;">Add a CalDAV server to get started.</div>
+    </div>
+    <div style="display:flex;align-items:flex-start;gap:24px;padding:16px 4px;border-bottom:1px solid #222824;">
+      <div style="flex:none;width:170px;font:400 14px Roboto;color:#DFE4DC;">Privacy</div>
+      <div style="flex:1;font:400 14px Roboto;color:#6E7A6F;text-decoration:line-through;text-decoration-color:#404942;">We never share your data.</div>
+      <div style="flex:1;font:400 14px Roboto;color:#EDEFEA;">Your data stays on your server.</div>
+    </div>
+    <div style="display:flex;align-items:flex-start;gap:24px;padding:16px 4px;">
+      <div style="flex:none;width:170px;font:400 14px Roboto;color:#DFE4DC;">Task done</div>
+      <div style="flex:1;font:400 14px Roboto;color:#6E7A6F;text-decoration:line-through;text-decoration-color:#404942;">Woohoo! 🎉</div>
+      <div style="flex:1;font:400 14px Roboto;color:#EDEFEA;">Done.</div>
+    </div>
+  </div>
+
+  </sc-if>
+  <!-- ============ 11 FUTURE MODULES ============ -->
+  <div style="display:flex;align-items:baseline;gap:14px;margin:46px 0 26px;">
+    <sc-if value="{{ showSectionNumbers }}" hint-placeholder-val="{{ true }}"><span style="font:600 13px 'Roboto Mono',monospace;color:#9FD3AD;">11</span></sc-if>
+    <span style="font:500 22px 'Roboto Flex',sans-serif;color:#EDEFEA;letter-spacing:-.2px;">Future modules &amp; branding</span>
+    <span style="font:400 14px Roboto;color:#9DA59C;">— extend the same tokens. No new colours, no new type.</span>
+  </div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:64px;">
+    <div style="background:#1B211D;border-radius:20px;padding:24px;">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;"><span class="ms" style="font-size:20px;color:#A6CFD6;">calendar_month</span><span style="font:500 16px Roboto;color:#EDEFEA;">Calendar</span></div>
+      <div style="font:400 14px/1.55 Roboto;color:#9DA59C;">Built on ICS VEVENT. <span style="color:#9FD3AD;">primary</span> for events with due dates, <span style="color:#BFC9BF;">secondary</span> for all-day events; surface containers for grid cells. Adds a Calendar tab between Today and Lists.</div>
+    </div>
+    <div style="background:#1B211D;border-radius:20px;padding:24px;">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;"><span class="ms" style="font-size:20px;color:#A6CFD6;">edit_note</span><span style="font:500 16px Roboto;color:#EDEFEA;">Notes</span></div>
+      <div style="font:400 14px/1.55 Roboto;color:#9DA59C;">Built on VJOURNAL in the CalDAV spec. <span style="font-family:'Roboto Mono',monospace;font-size:13px;">bodyLarge</span> for content, no special styling. A plain scratchpad — not a rich-text editor.</div>
+    </div>
+    <div style="background:#1B211D;border-radius:20px;padding:24px;">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;"><span class="ms" style="font-size:20px;color:#A6CFD6;">verified</span><span style="font:500 16px Roboto;color:#EDEFEA;">Branding</span></div>
+      <div style="font:400 14px/1.55 Roboto;color:#9DA59C;">Product <span style="color:#DFE4DC;">orlin</span>, company <span style="color:#DFE4DC;">sindorin</span> — both always lowercase. In UI: <span style="font:400 13px Roboto;color:#EDEFEA;">orlin</span> <span style="font:400 11px Roboto;color:#6E7A6F;">by sindorin</span>, sindorin always smaller and lighter. The Tolkien thread stays background craft, never surfaced in copy.</div>
+    </div>
+    <div style="background:#1B211D;border-radius:20px;padding:24px;">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;"><span class="ms" style="font-size:20px;color:#A6CFD6;">light_mode</span><span style="font:500 16px Roboto;color:#EDEFEA;">Light mode</span></div>
+      <div style="font:400 14px/1.55 Roboto;color:#9DA59C;">Same seed, generated via <span style="font-family:'Roboto Mono',monospace;font-size:13px;">fromSeed(light)</span> — never hand-pinned. Primary resolves to ~green-40, surface near-white. A v1 requirement, equal to dark.</div>
+    </div>
+  </div>
+
+  <div style="margin-top:64px;padding-top:28px;border-top:1px solid #222824;display:flex;align-items:center;justify-content:space-between;">
+    <div style="font:400 13px Roboto;color:#6E7A6F;">orlin design system · Material 3 Expressive · generated from seed #3D5A47</div>
+    <sc-if value="{{ showCodeRefs }}" hint-placeholder-val="{{ true }}"><div style="font:400 13px 'Roboto Mono',monospace;color:#6E7A6F;">ColorScheme.fromSeed(seedColor: Color(0xFF3D5A47), brightness: Brightness.dark)</div></sc-if>
+  </div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{
+  &quot;$preview&quot;: { &quot;width&quot;: 1384, &quot;height&quot;: 1000 },
+  &quot;showSectionNumbers&quot;: { &quot;editor&quot;: &quot;boolean&quot;, &quot;default&quot;: true, &quot;tsType&quot;: &quot;boolean&quot;, &quot;section&quot;: &quot;Display&quot; },
+  &quot;showCodeRefs&quot;: { &quot;editor&quot;: &quot;boolean&quot;, &quot;default&quot;: true, &quot;tsType&quot;: &quot;boolean&quot;, &quot;section&quot;: &quot;Display&quot; },
+  &quot;showVoice&quot;: { &quot;editor&quot;: &quot;boolean&quot;, &quot;default&quot;: true, &quot;tsType&quot;: &quot;boolean&quot;, &quot;section&quot;: &quot;Display&quot; }
+}">
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      showSectionNumbers: this.props.showSectionNumbers ?? true,
+      showCodeRefs: this.props.showCodeRefs ?? true,
+      showVoice: this.props.showVoice ?? true,
+    };
+  }
+}
+</script>
+</body>
+</html>

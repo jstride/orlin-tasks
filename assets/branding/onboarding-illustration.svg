@@ -1,0 +1,56 @@
+<svg viewBox="0 0 800 600" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Tasks synced from one place">
+  <defs>
+    <radialGradient id="orlinHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#9FD3AD" stop-opacity="0.14"></stop>
+      <stop offset="55%" stop-color="#9FD3AD" stop-opacity="0.05"></stop>
+      <stop offset="100%" stop-color="#9FD3AD" stop-opacity="0"></stop>
+    </radialGradient>
+  </defs>
+
+  
+  <circle cx="400" cy="300" r="216" stroke="#243029" stroke-width="1.4"></circle>
+  <circle cx="400" cy="300" r="150" stroke="#243029" stroke-width="1.4" stroke-dasharray="2 9" stroke-linecap="round"></circle>
+
+  
+  <circle cx="400" cy="84" r="4" fill="#A6CFD6"></circle>
+  <circle cx="576" cy="177" r="3.5" fill="#9FD3AD"></circle>
+  <circle cx="224" cy="423" r="3" fill="#9DA59C" fill-opacity="0.6"></circle>
+
+  
+  <line x1="400" y1="300" x2="184" y2="144" stroke="#2A322C" stroke-width="1.5"></line>
+  <line x1="400" y1="300" x2="574" y2="240" stroke="#2A322C" stroke-width="1.5"></line>
+  <line x1="400" y1="300" x2="338" y2="456" stroke="#2A322C" stroke-width="1.5"></line>
+
+  
+  <g transform="translate(96,118)">
+    <rect width="176" height="52" rx="14" fill="#1B211D" stroke="#2A322C" stroke-width="1.5"></rect>
+    <rect x="16" y="16" width="20" height="20" rx="6" fill="#9FD3AD"></rect>
+    <path d="M21 27 L25 31 L32 21" stroke="#07391E" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"></path>
+    <rect x="48" y="18" width="98" height="6" rx="3" fill="#9DA59C" fill-opacity="0.4"></rect>
+    <rect x="48" y="30" width="62" height="5" rx="2.5" fill="#9DA59C" fill-opacity="0.22"></rect>
+  </g>
+
+  
+  <g transform="translate(486,214)">
+    <rect width="176" height="52" rx="14" fill="#1B211D" stroke="#2A322C" stroke-width="1.5"></rect>
+    <rect x="16" y="16" width="20" height="20" rx="6" fill="#A6CFD6"></rect>
+    <path d="M21 27 L25 31 L32 21" stroke="#073640" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"></path>
+    <rect x="48" y="18" width="86" height="6" rx="3" fill="#9DA59C" fill-opacity="0.4"></rect>
+    <rect x="48" y="30" width="54" height="5" rx="2.5" fill="#9DA59C" fill-opacity="0.22"></rect>
+  </g>
+
+  
+  <g transform="translate(250,430)">
+    <rect width="176" height="52" rx="14" fill="#1B211D" stroke="#2A322C" stroke-width="1.5"></rect>
+    <rect x="16.5" y="16.5" width="19" height="19" rx="5.5" stroke="#404942" stroke-width="2"></rect>
+    <rect x="48" y="18" width="92" height="6" rx="3" fill="#9DA59C" fill-opacity="0.4"></rect>
+    <rect x="48" y="30" width="58" height="5" rx="2.5" fill="#9DA59C" fill-opacity="0.22"></rect>
+  </g>
+
+  
+  <circle cx="400" cy="300" r="108" fill="url(#orlinHalo)"></circle>
+  <circle cx="400" cy="300" r="52" fill="#111714"></circle>
+  <circle cx="400" cy="300" r="52" stroke="#9FD3AD" stroke-width="5"></circle>
+  <circle cx="400" cy="300" r="32" stroke="#2F5A3E" stroke-width="2.5"></circle>
+  <circle cx="400" cy="300" r="13" fill="#9FD3AD"></circle>
+</svg>

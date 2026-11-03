@@ -1,0 +1,649 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:logging/logging.dart';
+import 'package:orlin_tasks/core/errors/app_error.dart';
+import 'package:orlin_tasks/core/logging/app_logger.dart';
+import 'package:orlin_tasks/core/result/result.dart';
+import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+
+void main() {
+  test('sends authenticated propfind and returns principal url', () async {
+    late http.Request capturedRequest;
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        capturedRequest = request;
+        return http.Response('''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:propstat>
+      <d:prop>
+        <d:current-user-principal>
+          <d:href>/principals/users/demo/</d:href>
+        </d:current-user-principal>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+</d:multistatus>
+''', 207);
+      }),
+    );
+
+    final result = await service.validateAccount(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
+      username: 'demo',
+      password: 'secret',
+    );
+
+    expect(capturedRequest.method, 'PROPFIND');
+    expect(capturedRequest.headers['depth'], '0');
+    expect(
+      capturedRequest.headers['authorization'],
+      'Basic ${base64Encode(utf8.encode('demo:secret'))}',
+    );
+
+    final success = result as Success<CalDavDiscoveryResult>;
+    expect(
+      success.value.principalUrl,
+      Uri.parse('https://example.com/principals/users/demo/'),
+    );
+  });
+
+  test('maps unauthorized responses to authentication failure', () async {
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        return http.Response('', 401);
+      }),
+    );
+
+    final result = await service.validateAccount(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
+      username: 'demo',
+      password: 'wrong',
+    );
+
+    final failure = result as Failure<CalDavDiscoveryResult>;
+    expect(failure.error.code, AppErrorCode.authenticationFailed);
+  });
+
+  test('logs HTTP failures with method path status and duration', () async {
+    hierarchicalLoggingEnabled = true;
+    Logger.root.level = Level.ALL;
+    final store = AppLogStore(printToConsole: false);
+    final subscription = Logger.root.onRecord.listen(store.addRecord);
+    addTearDown(() async {
+      await subscription.cancel();
+      store.dispose();
+    });
+
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        return http.Response('', 408);
+      }),
+    );
+
+    final result = await service.validateAccount(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
+      username: 'demo',
+      password: 'secret',
+    );
+
+    expect(result, isA<Failure<CalDavDiscoveryResult>>());
+    expect(
+      store.entries.map((entry) => entry.format()).join('\n'),
+      contains('PROPFIND example.com/caldav/'),
+    );
+    expect(
+      store.entries.map((entry) => entry.format()).join('\n'),
+      contains('status=408'),
+    );
+    expect(
+      store.entries.map((entry) => entry.format()).join('\n'),
+      isNot(contains('secret')),
+    );
+  });
+
+  test('discovers task collections from the calendar home set', () async {
+    final requests = <http.Request>[];
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        requests.add(request);
+
+        if (request.url.path == '/principals/users/demo/') {
+          return http.Response('''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response>
+    <d:propstat>
+      <d:prop>
+        <c:calendar-home-set>
+          <d:href>/calendars/demo/</d:href>
+        </c:calendar-home-set>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+</d:multistatus>
+''', 207);
+        }
+
+        return http.Response('''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:ical="http://apple.com/ns/ical/">
+  <d:response>
+    <d:href>/calendars/demo/</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:resourcetype><d:collection /></d:resourcetype>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/calendars/demo/tasks/</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:displayname>Tasks</d:displayname>
+        <d:resourcetype><d:collection /><c:calendar /></d:resourcetype>
+        <c:supported-calendar-component-set>
+          <c:comp name="VTODO" />
+        </c:supported-calendar-component-set>
+        <cs:getctag>abc</cs:getctag>
+        <ical:calendar-color>#3d5a47ff</ical:calendar-color>
+        <d:sync-token>sync-1</d:sync-token>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/calendars/demo/events/</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:displayname>Calendar</d:displayname>
+        <d:resourcetype><d:collection /><c:calendar /></d:resourcetype>
+        <c:supported-calendar-component-set>
+          <c:comp name="VEVENT" />
+        </c:supported-calendar-component-set>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+</d:multistatus>
+''', 207);
+      }),
+    );
+
+    final result = await service.discoverTaskCollections(
+      accountId: 'account-1',
+      serverUrl: Uri.parse('https://example.com/caldav/'),
+      principalUrl: Uri.parse('https://example.com/principals/users/demo/'),
+      username: 'demo',
+      password: 'secret',
+    );
+
+    expect(requests, hasLength(2));
+    expect(requests.first.headers['depth'], '0');
+    expect(requests.last.headers['depth'], '1');
+
+    final success = result as Success<CalDavTaskCollectionDiscoveryResult>;
+    final collections = success.value.collections;
+    expect(
+      success.value.homeSetUrl,
+      Uri.parse('https://example.com/calendars/demo/'),
+    );
+    expect(collections, hasLength(1));
+    expect(collections.single.displayName, 'Tasks');
+    expect(
+      collections.single.collectionUrl,
+      Uri.parse('https://example.com/calendars/demo/tasks/'),
+    );
+    expect(collections.single.ctag, 'abc');
+    expect(collections.single.syncToken, 'sync-1');
+    expect(collections.single.calendarColorHex, '#3D5A47');
+  });
+
+  test('loads vtodo tasks from discovered collections', () async {
+    late http.Request capturedRequest;
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        capturedRequest = request;
+        return http.Response('''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response>
+    <d:href>/calendars/demo/tasks/task-1.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"etag-1"</d:getetag>
+        <c:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:task-1
+SUMMARY:Review CalDAV sync
+DESCRIPTION:Check list discovery\\nand vTODO parsing
+STATUS:COMPLETED
+DUE:20260623T090000Z
+COMPLETED:20260622T120000Z
+CREATED:20260620T100000Z
+LAST-MODIFIED:20260622T130000Z
+RRULE:FREQ=WEEKLY
+PRIORITY:1
+BEGIN:VALARM
+TRIGGER;VALUE=DATE-TIME:20260623T083000Z
+ACTION:DISPLAY
+DESCRIPTION:Reminder
+END:VALARM
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+</d:multistatus>
+''', 207);
+      }),
+    );
+
+    final result = await service.loadTasks(
+      accountId: 'account-1',
+      collections: [
+        TaskCollection(
+          collectionId: 'collection-1',
+          accountId: 'account-1',
+          displayName: 'Tasks',
+          collectionUrl: Uri.parse('https://example.com/calendars/demo/tasks/'),
+        ),
+      ],
+      username: 'demo',
+      password: 'secret',
+    );
+
+    expect(capturedRequest.method, 'REPORT');
+    expect(capturedRequest.headers['depth'], '1');
+    expect(capturedRequest.body, contains('calendar-query'));
+    expect(capturedRequest.body, contains('VTODO'));
+
+    final success = result as Success;
+    final tasks = success.value;
+    expect(tasks, hasLength(1));
+    expect(tasks.single.uid, 'task-1');
+    expect(tasks.single.title, 'Review CalDAV sync');
+    expect(tasks.single.description, 'Check list discovery\nand vTODO parsing');
+    expect(tasks.single.status, TaskStatus.completed);
+    expect(tasks.single.dueAt, DateTime.utc(2026, 6, 23, 9));
+    expect(tasks.single.completedAt, DateTime.utc(2026, 6, 22, 12));
+    expect(tasks.single.createdAt, DateTime.utc(2026, 6, 20, 10));
+    expect(tasks.single.updatedAt, DateTime.utc(2026, 6, 22, 13));
+    expect(tasks.single.reminderAt, DateTime.utc(2026, 6, 23, 8, 30));
+    expect(tasks.single.recurrenceRule, 'FREQ=WEEKLY');
+    expect(tasks.single.priority, 1);
+    expect(tasks.single.etag, '"etag-1"');
+    expect(
+      tasks.single.remoteUri,
+      Uri.parse('https://example.com/calendars/demo/tasks/task-1.ics'),
+    );
+  });
+
+  test('parses timezone and floating vtodo due date-times', () async {
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        return http.Response('''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response>
+    <d:href>/calendars/demo/tasks/beach.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"etag-beach"</d:getetag>
+        <c:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:beach
+SUMMARY:Go to Beach
+DUE;TZID=Australia/Perth:20260627T080000
+CREATED:20260620T100000Z
+LAST-MODIFIED:20260622T130000Z
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/calendars/demo/tasks/floating.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"etag-floating"</d:getetag>
+        <c:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:floating
+SUMMARY:Floating local task
+DUE:20260627T080000
+CREATED:20260620T100000Z
+LAST-MODIFIED:20260622T130000Z
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+</d:multistatus>
+''', 207);
+      }),
+    );
+
+    final result = await service.loadTasks(
+      accountId: 'account-1',
+      collections: [
+        TaskCollection(
+          collectionId: 'collection-1',
+          accountId: 'account-1',
+          displayName: 'Tasks',
+          collectionUrl: Uri.parse('https://example.com/calendars/demo/tasks/'),
+        ),
+      ],
+      username: 'demo',
+      password: 'secret',
+    );
+
+    final tasks = (result as Success<List<Task>>).value;
+    final beach = tasks.singleWhere((task) => task.uid == 'beach');
+    final floating = tasks.singleWhere((task) => task.uid == 'floating');
+
+    expect(beach.dueAt, DateTime.utc(2026, 6, 27));
+    expect(floating.dueAt, DateTime(2026, 6, 27, 8).toUtc());
+  });
+
+  test('creates vtodo tasks with safe PUT serialization', () async {
+    late http.Request capturedRequest;
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        capturedRequest = request;
+        return http.Response('', 201, headers: {'etag': '"etag-created"'});
+      }),
+      localTimeZoneId: 'Australia/Perth',
+    );
+    final now = DateTime.utc(2026, 6, 23, 10);
+
+    final result = await service.createTask(
+      task: Task(
+        localId: 'local-1',
+        accountId: 'account-1',
+        collectionId: 'collection-1',
+        uid: 'task-1',
+        title: 'Draft roadmap',
+        description: 'Line one\nLine two',
+        status: TaskStatus.needsAction,
+        dueAt: DateTime.utc(2026, 6, 24, 14),
+        reminderAt: DateTime.utc(2026, 6, 24, 9),
+        recurrenceRule: 'FREQ=WEEKLY',
+        priority: 1,
+        createdAt: now,
+        updatedAt: now,
+        syncStatus: TaskSyncStatus.pendingCreate,
+      ),
+      collection: TaskCollection(
+        collectionId: 'collection-1',
+        accountId: 'account-1',
+        displayName: 'Tasks',
+        collectionUrl: Uri.parse('https://example.com/calendars/demo/tasks/'),
+      ),
+      username: 'demo',
+      password: 'secret',
+    );
+
+    expect(capturedRequest.method, 'PUT');
+    expect(capturedRequest.url.path, '/calendars/demo/tasks/task-1.ics');
+    expect(capturedRequest.headers['if-none-match'], '*');
+    expect(capturedRequest.headers['content-type'], contains('text/calendar'));
+    expect(capturedRequest.body, contains('BEGIN:VTODO'));
+    expect(capturedRequest.body, contains('UID:task-1'));
+    expect(capturedRequest.body, contains('SUMMARY:Draft roadmap'));
+    expect(capturedRequest.body, contains(r'DESCRIPTION:Line one\nLine two'));
+    expect(
+      capturedRequest.body,
+      contains('DUE;TZID=Australia/Perth:20260624T220000'),
+    );
+    expect(capturedRequest.body, contains('RRULE:FREQ=WEEKLY'));
+    expect(capturedRequest.body, contains('PRIORITY:1'));
+    expect(capturedRequest.body, contains('BEGIN:VALARM'));
+    expect(
+      capturedRequest.body,
+      contains('TRIGGER;TZID=Australia/Perth;VALUE=DATE-TIME:20260624T170000'),
+    );
+    expect(
+      capturedRequest.body,
+      isNot(contains('TRIGGER;VALUE=DATE-TIME:20260624T090000Z')),
+    );
+
+    final success = result as Success<Task>;
+    expect(success.value.syncStatus, TaskSyncStatus.synced);
+    expect(success.value.etag, '"etag-created"');
+    expect(
+      success.value.remoteUri,
+      Uri.parse('https://example.com/calendars/demo/tasks/task-1.ics'),
+    );
+  });
+
+  test(
+    'serializes date-only due dates without adding a timezone time',
+    () async {
+      late http.Request capturedRequest;
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          capturedRequest = request;
+          return http.Response('', 201, headers: {'etag': '"etag-created"'});
+        }),
+        localTimeZoneId: 'Australia/Perth',
+      );
+      final now = DateTime.utc(2026, 6, 23, 10);
+
+      await service.createTask(
+        task: Task(
+          localId: 'local-1',
+          accountId: 'account-1',
+          collectionId: 'collection-1',
+          uid: 'task-date-only',
+          title: 'Sort donated books',
+          status: TaskStatus.needsAction,
+          dueAt: DateTime.utc(2026, 7, 3),
+          createdAt: now,
+          updatedAt: now,
+          syncStatus: TaskSyncStatus.pendingCreate,
+        ),
+        collection: TaskCollection(
+          collectionId: 'collection-1',
+          accountId: 'account-1',
+          displayName: 'Tasks',
+          collectionUrl: Uri.parse('https://example.com/calendars/demo/tasks/'),
+        ),
+        username: 'demo',
+        password: 'secret',
+      );
+
+      expect(capturedRequest.body, contains('DUE;VALUE=DATE:20260703'));
+      expect(capturedRequest.body, isNot(contains('DUE:20260703T000000Z')));
+    },
+  );
+
+  test('updates vtodo tasks with etag precondition', () async {
+    late http.Request capturedRequest;
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        capturedRequest = request;
+        return http.Response('', 204, headers: {'etag': '"etag-2"'});
+      }),
+    );
+    final now = DateTime.utc(2026, 6, 23, 10);
+
+    final result = await service.updateTask(
+      task: Task(
+        localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
+        accountId: 'account-1',
+        collectionId: 'collection-1',
+        remoteUri: Uri.parse(
+          'https://example.com/calendars/demo/tasks/task-1.ics',
+        ),
+        uid: 'task-1',
+        etag: '"etag-1"',
+        title: 'Updated roadmap',
+        status: TaskStatus.completed,
+        completedAt: DateTime.utc(2026, 6, 23, 11),
+        createdAt: now,
+        updatedAt: now,
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      ),
+      username: 'demo',
+      password: 'secret',
+    );
+
+    expect(capturedRequest.method, 'PUT');
+    expect(capturedRequest.headers['if-match'], '"etag-1"');
+    expect(capturedRequest.body, contains('STATUS:COMPLETED'));
+    expect(capturedRequest.body, contains('COMPLETED:20260623T110000Z'));
+
+    final success = result as Success<Task>;
+    expect(success.value.syncStatus, TaskSyncStatus.synced);
+    expect(success.value.etag, '"etag-2"');
+  });
+
+  Task etagTestTask(DateTime now) => Task(
+    localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
+    accountId: 'account-1',
+    collectionId: 'collection-1',
+    remoteUri: Uri.parse('https://example.com/calendars/demo/tasks/task-1.ics'),
+    uid: 'task-1',
+    etag: '"etag-1"',
+    title: 'Updated roadmap',
+    status: TaskStatus.needsAction,
+    createdAt: now,
+    updatedAt: now,
+    syncStatus: TaskSyncStatus.pendingUpdate,
+  );
+
+  test(
+    'asks the server for the new ETag when a PUT does not return one',
+    () async {
+      final methods = <String>[];
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          methods.add(request.method);
+          if (request.method == 'PUT') {
+            return http.Response('', 204);
+          }
+          return http.Response('''
+<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>/calendars/demo/tasks/task-1.ics</d:href>
+    <d:propstat>
+      <d:prop><d:getetag>"etag-2"</d:getetag></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>
+''', 207);
+        }),
+      );
+
+      final result = await service.updateTask(
+        task: etagTestTask(DateTime.utc(2026, 6, 23, 10)),
+        username: 'demo',
+        password: 'secret',
+      );
+
+      expect(methods, ['PUT', 'PROPFIND']);
+      expect((result as Success<Task>).value.etag, '"etag-2"');
+    },
+  );
+
+  test('forgets the stale ETag instead of keeping it when none can be found', () async {
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        return request.method == 'PUT'
+            ? http.Response('', 204)
+            : http.Response('', 405);
+      }),
+    );
+
+    final result = await service.updateTask(
+      task: etagTestTask(DateTime.utc(2026, 6, 23, 10)),
+      username: 'demo',
+      password: 'secret',
+    );
+
+    // The old ETag no longer matches the server; sending it as If-Match on the
+    // next edit would be rejected as a conflict.
+    expect((result as Success<Task>).value.etag, isNull);
+  });
+
+  test(
+    'describes etag conflicts without asking the user to sync again',
+    () async {
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          return http.Response('', 412);
+        }),
+      );
+      final now = DateTime.utc(2026, 6, 23, 10);
+
+      final result = await service.updateTask(
+        task: Task(
+          localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
+          accountId: 'account-1',
+          collectionId: 'collection-1',
+          remoteUri: Uri.parse(
+            'https://example.com/calendars/demo/tasks/task-1.ics',
+          ),
+          uid: 'task-1',
+          etag: '"etag-1"',
+          title: 'Updated roadmap',
+          status: TaskStatus.needsAction,
+          createdAt: now,
+          updatedAt: now,
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        ),
+        username: 'demo',
+        password: 'secret',
+      );
+
+      final failure = result as Failure<Task>;
+      expect(failure.error.message, isNot(contains('Sync again')));
+      expect(failure.error.message, contains('Review the latest version'));
+    },
+  );
+
+  test('deletes vtodo tasks with etag precondition', () async {
+    late http.Request capturedRequest;
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        capturedRequest = request;
+        return http.Response('', 204);
+      }),
+    );
+    final now = DateTime.utc(2026, 6, 23, 10);
+
+    final result = await service.deleteTask(
+      task: Task(
+        localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
+        accountId: 'account-1',
+        collectionId: 'collection-1',
+        remoteUri: Uri.parse(
+          'https://example.com/calendars/demo/tasks/task-1.ics',
+        ),
+        uid: 'task-1',
+        etag: '"etag-1"',
+        title: 'Delete me',
+        status: TaskStatus.needsAction,
+        createdAt: now,
+        updatedAt: now,
+        syncStatus: TaskSyncStatus.pendingDelete,
+      ),
+      username: 'demo',
+      password: 'secret',
+    );
+
+    expect(result, isA<Success<void>>());
+    expect(capturedRequest.method, 'DELETE');
+    expect(capturedRequest.headers['if-match'], '"etag-1"');
+  });
+}

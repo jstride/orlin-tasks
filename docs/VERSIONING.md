@@ -1,0 +1,60 @@
+# Versioning
+
+Orlin Tasks uses the Flutter version field in `pubspec.yaml`:
+
+```yaml
+version: 0.1.0+1
+```
+
+The part before `+` is the user-visible version name. The part after `+` is the
+build number.
+
+## Version Names
+
+Use semantic versioning for production releases:
+
+- `MAJOR` for incompatible product or data changes.
+- `MINOR` for user-visible features that remain compatible.
+- `PATCH` for fixes and small improvements.
+
+While version 1 is not stable, use `0.x.y` versions. The first stable release
+should be `1.0.0`.
+
+## Build Numbers
+
+Build numbers must increase for promoted release builds. Use GitHub run numbers
+for automated builds when practical, but keep production build numbers monotonic.
+
+Examples:
+
+- `0.1.0+42`
+- `0.2.0+87`
+- `1.0.0+120`
+
+## Prerelease Channels
+
+Use Git tags and GitHub prereleases for non-production channels:
+
+- `alpha/0.2.0+45`
+- `beta/0.2.0+60`
+- `v0.2.0` for production
+
+Daily builds can use generated artifact names that include the date, commit SHA
+and GitHub run number. They do not need production-style tags.
+
+## Release Notes
+
+Release notes should describe user-visible changes, sync/storage changes and
+known issues. Security-sensitive fixes should be described clearly without
+exposing exploit details.
+
+## Version Updates
+
+When preparing a production release:
+
+1. Update `pubspec.yaml`.
+2. Update release notes.
+3. Run analyze, tests and release builds.
+4. Tag the release as `vX.Y.Z`.
+5. Publish the GitHub Release.
+

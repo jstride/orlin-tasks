@@ -1,0 +1,14 @@
+# Normalize repository text files to LF so Flutter/Dart tooling works in WSL,
+# Windows and CI without shell scripts picking up CRLF endings.
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.storyboard text eol=lf
+*.xcuserstate binary

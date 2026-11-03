@@ -1,0 +1,8 @@
+# Project-specific Codex configuration.
+# Keep this repo privacy/security focused.
+
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+
+[project]
+name = "orlin_tasks"

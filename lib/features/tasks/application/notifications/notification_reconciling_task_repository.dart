@@ -1,0 +1,188 @@
+import 'package:orlin_tasks/core/result/result.dart';
+import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_service.dart';
+import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
+
+class NotificationReconcilingTaskRepository
+    implements TaskRepository, TaskCollectionRemover {
+  const NotificationReconcilingTaskRepository({
+    required this.delegate,
+    required this.notificationService,
+  });
+
+  final TaskRepository delegate;
+  final TaskNotificationService notificationService;
+
+  @override
+  Stream<List<Task>> watchTasks() {
+    return delegate.watchTasks();
+  }
+
+  @override
+  Future<Result<List<Task>>> loadTasks() {
+    return delegate.loadTasks();
+  }
+
+  @override
+  Future<Result<List<Task>>> loadPendingSyncTasks() {
+    return delegate.loadPendingSyncTasks();
+  }
+
+  @override
+  Future<Result<List<TaskCollection>>> loadPendingSyncCollections() {
+    return delegate.loadPendingSyncCollections();
+  }
+
+  @override
+  Future<Result<List<TaskCollection>>> loadTaskCollections(String accountId) {
+    return delegate.loadTaskCollections(accountId);
+  }
+
+  @override
+  Future<Result<void>> saveRemoteSnapshot({
+    required List<TaskCollection> collections,
+    required List<Task> tasks,
+  }) async {
+    final beforeResult = await delegate.loadTasks();
+    final beforeTasks = beforeResult is Success<List<Task>>
+        ? beforeResult.value
+        : const <Task>[];
+    final result = await delegate.saveRemoteSnapshot(
+      collections: collections,
+      tasks: tasks,
+    );
+    if (result case Failure()) {
+      return result;
+    }
+    final afterResult = await delegate.loadTasks();
+    if (afterResult case Failure(:final error)) {
+      return Failure(error);
+    }
+    final afterTasks = (afterResult as Success<List<Task>>).value;
+    final beforeTasksById = {
+      for (final task in beforeTasks) task.localId: task,
+    };
+    final afterTasksById = {for (final task in afterTasks) task.localId: task};
+    for (final beforeTask in beforeTasks) {
+      if (!afterTasksById.containsKey(beforeTask.localId)) {
+        await notificationService.cancelForTask(
+          beforeTask,
+          showUserFeedback: false,
+        );
+      }
+    }
+    final tasksToReconcile = afterTasks.where((task) {
+      return _notificationStateChanged(beforeTasksById[task.localId], task);
+    });
+    await notificationService.reconcileTasksWithFeedback(
+      tasksToReconcile,
+      showUserFeedback: false,
+    );
+    return result;
+  }
+
+  @override
+  Future<Result<TaskCollection>> saveTaskCollection(TaskCollection collection) {
+    return delegate.saveTaskCollection(collection);
+  }
+
+  @override
+  Future<Result<Task>> createTask(Task task) async {
+    final result = await delegate.createTask(task);
+    if (result case Success(value: final savedTask)) {
+      await notificationService.reconcileTaskWithFeedback(
+        savedTask,
+        showUserFeedback: false,
+      );
+    }
+    return result;
+  }
+
+  @override
+  Future<Result<Task>> updateTask(Task task) async {
+    final result = await delegate.updateTask(task);
+    if (result case Success(value: final savedTask)) {
+      await notificationService.reconcileTaskWithFeedback(
+        savedTask,
+        showUserFeedback: false,
+      );
+    }
+    return result;
+  }
+
+  @override
+  Future<Result<void>> deleteTask(String localId) async {
+    final existingTask = await _loadTask(localId);
+    final result = await delegate.deleteTask(localId);
+    if (result case Failure()) {
+      return result;
+    }
+    if (existingTask != null) {
+      await notificationService.cancelForTask(
+        existingTask,
+        showUserFeedback: false,
+      );
+    }
+    return result;
+  }
+
+  @override
+  Future<Result<void>> removeTask(String localId) async {
+    final existingTask = await _loadTask(localId);
+    final result = await delegate.removeTask(localId);
+    if (result case Failure()) {
+      return result;
+    }
+    if (existingTask != null) {
+      await notificationService.cancelForTask(
+        existingTask,
+        showUserFeedback: false,
+      );
+    }
+    return result;
+  }
+
+  @override
+  Future<Result<void>> removeTaskCollection(String collectionId) async {
+    final Object source = delegate;
+    if (source is! TaskCollectionRemover) {
+      return const Success(null);
+    }
+    final tasksResult = await delegate.loadTasks();
+    final removedTasks = tasksResult is Success<List<Task>>
+        ? tasksResult.value.where((task) => task.collectionId == collectionId)
+        : const <Task>[];
+    final result = await source.removeTaskCollection(collectionId);
+    if (result case Failure()) {
+      return result;
+    }
+    for (final task in removedTasks.toList(growable: false)) {
+      await notificationService.cancelForTask(task, showUserFeedback: false);
+    }
+    return result;
+  }
+
+  Future<Task?> _loadTask(String localId) async {
+    final tasksResult = await delegate.loadTasks();
+    if (tasksResult case Success(value: final tasks)) {
+      for (final task in tasks) {
+        if (task.localId == localId) {
+          return task;
+        }
+      }
+    }
+    return null;
+  }
+
+  bool _notificationStateChanged(Task? beforeTask, Task afterTask) {
+    if (beforeTask == null) {
+      return true;
+    }
+    return beforeTask.title != afterTask.title ||
+        beforeTask.status != afterTask.status ||
+        beforeTask.dueAt != afterTask.dueAt ||
+        beforeTask.reminderAt != afterTask.reminderAt ||
+        beforeTask.completedAt != afterTask.completedAt;
+  }
+}

@@ -1,0 +1,118 @@
+# Flutter / Dart
+
+.dart_tool/
+.packages
+.pub/
+.pub-cache/
+.pub-preload-cache/
+.flutter-plugins
+.flutter-plugins-dependencies
+devtools_options.yaml
+build/
+coverage/
+**/doc/api/
+
+# Generated Flutter plugin files
+
+**/generated_plugin_registrant.dart
+**/android/**/GeneratedPluginRegistrant.java
+**/ios/Runner/GeneratedPluginRegistrant.*
+**/windows/flutter/generated_plugin_registrant.cc
+**/windows/flutter/generated_plugin_registrant.h
+**/windows/flutter/generated_plugins.cmake
+
+# Android
+
+.gradle/
+**/android/local.properties
+**/android/key.properties
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+*.jks
+*.keystore
+
+# iOS
+
+**/ios/Pods/
+**/ios/.symlinks/
+**/ios/Flutter/ephemeral/
+**/ios/Flutter/.last_build_id
+**/ios/**/xcuserdata/
+
+# Out-of-scope desktop platforms
+
+/linux/
+
+# Build outputs
+
+*.apk
+*.aab
+*.ipa
+app.*.symbols
+app.*.map.json
+
+# IDE
+
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Swift / native tooling
+
+.build/
+.buildlog/
+.swiftpm/
+.svn/
+migrate_working_dir/
+
+# Secrets / certificates
+
+.env
+.env.*
+!.env.credentials.example
+!.env.credentials.testing.example
+*.pem
+*.key
+*.p12
+*.mobileprovision
+
+# Logs
+
+*.log
+
+# OS files
+
+.DS_Store
+Thumbs.db
+
+# Python (if scripts are added later)
+
+*.pyc
+__pycache__/
+
+# Temporary files
+
+*.swp
+*.tmp
+*.temp
+.history/
+.atom/
+
+# Local testing / debug artifacts
+
+test-output/
+debug-output/
+test/fixtures/*.local.json
+
+# Do NOT ignore
+
+!.codex/
+!.github/
+failingtests

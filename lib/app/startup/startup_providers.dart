@@ -1,0 +1,146 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orlin_tasks/core/result/result.dart';
+import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
+import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
+
+final configuredAccountProvider = FutureProvider<Result<CalDavAccount?>>((
+  ref,
+) async {
+  final repository = await ref.watch(accountRepositoryProvider.future);
+  return repository.loadConfiguredAccount();
+});
+
+final configuredAccountsProvider = FutureProvider<Result<List<CalDavAccount>>>((
+  ref,
+) async {
+  final repository = await ref.watch(accountRepositoryProvider.future);
+  return repository.loadAccounts();
+});
+
+final cachedTaskChangesProvider = StreamProvider<List<Task>>((ref) async* {
+  final repository = await ref.watch(taskRepositoryProvider.future);
+  yield* repository.watchTasks();
+});
+
+final syncStatusProvider = NotifierProvider<SyncStatusController, SyncState>(
+  SyncStatusController.new,
+);
+
+class SyncStatusController extends Notifier<SyncState> {
+  @override
+  SyncState build() => const NeverSyncedSyncState();
+
+  void setState(SyncState nextState) {
+    state = nextState;
+  }
+}
+
+sealed class SyncState {
+  const SyncState({this.lastSyncedAt});
+
+  final DateTime? lastSyncedAt;
+}
+
+class NeverSyncedSyncState extends SyncState {
+  const NeverSyncedSyncState();
+}
+
+class SyncedSyncState extends SyncState {
+  const SyncedSyncState({required DateTime lastSyncedAt})
+    : super(lastSyncedAt: lastSyncedAt);
+}
+
+class SyncingSyncState extends SyncState {
+  const SyncingSyncState({super.lastSyncedAt});
+}
+
+class OfflineSyncState extends SyncState {
+  const OfflineSyncState({required this.queuedCount, super.lastSyncedAt});
+
+  final int queuedCount;
+}
+
+class FailedSyncState extends SyncState {
+  const FailedSyncState({
+    required this.reason,
+    required this.isPersistent,
+    super.lastSyncedAt,
+  });
+
+  final String reason;
+  final bool isPersistent;
+}
+
+final cachedHomeDataProvider = FutureProvider.family<CachedHomeData, String>((
+  ref,
+  accountId,
+) async {
+  final repository = await ref.watch(taskRepositoryProvider.future);
+  final taskChanges = ref.watch(cachedTaskChangesProvider);
+  final collectionsResult = await repository.loadTaskCollections(accountId);
+  final Result<List<Task>> tasksResult = switch (taskChanges) {
+    AsyncData(:final value) => Success<List<Task>>(value),
+    AsyncError(:final error) => throw error,
+    _ => await repository.loadTasks(),
+  };
+
+  return switch ((collectionsResult, tasksResult)) {
+    (Success(value: final collections), Success(value: final tasks)) =>
+      CachedHomeData(collections: collections, tasks: tasks),
+    (Failure(:final error), _) => throw error,
+    (_, Failure(:final error)) => throw error,
+  };
+});
+
+final cachedAccountsHomeDataProvider =
+    FutureProvider.family<CachedHomeData, List<CalDavAccount>>((
+      ref,
+      accounts,
+    ) async {
+      final repository = await ref.watch(taskRepositoryProvider.future);
+      final taskChanges = ref.watch(cachedTaskChangesProvider);
+      final enabledAccounts = accounts
+          .where((account) => account.isEnabled)
+          .toList(growable: false);
+      final collections = <TaskCollection>[];
+
+      for (final account in enabledAccounts) {
+        final collectionsResult = await repository.loadTaskCollections(
+          account.accountId,
+        );
+        switch (collectionsResult) {
+          case Success(value: final accountCollections):
+            collections.addAll(accountCollections);
+          case Failure(:final error):
+            throw error;
+        }
+      }
+
+      final Result<List<Task>> tasksResult = switch (taskChanges) {
+        AsyncData(:final value) => Success<List<Task>>(value),
+        AsyncError(:final error) => throw error,
+        _ => await repository.loadTasks(),
+      };
+      return switch (tasksResult) {
+        Success(value: final tasks) => CachedHomeData(
+          collections: collections,
+          tasks: tasks
+              .where(
+                (task) => enabledAccounts.any(
+                  (account) => account.accountId == task.accountId,
+                ),
+              )
+              .toList(growable: false),
+        ),
+        Failure(:final error) => throw error,
+      };
+    });
+
+class CachedHomeData {
+  const CachedHomeData({required this.collections, required this.tasks});
+
+  final List<TaskCollection> collections;
+  final List<Task> tasks;
+}

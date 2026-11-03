@@ -1,0 +1,1549 @@
+import 'dart:convert';
+import 'dart:isolate';
+
+import 'package:http/http.dart' as http;
+import 'package:orlin_tasks/core/errors/app_error.dart';
+import 'package:orlin_tasks/core/logging/app_logger.dart';
+import 'package:orlin_tasks/core/result/result.dart';
+import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
+import 'package:xml/xml.dart';
+
+abstract interface class CalDavDiscoveryService {
+  Future<Result<CalDavDiscoveryResult>> validateAccount({
+    required Uri serverUrl,
+    required String username,
+    required String password,
+  });
+
+  Future<Result<CalDavTaskCollectionDiscoveryResult>> discoverTaskCollections({
+    required String accountId,
+    required Uri serverUrl,
+    required Uri? principalUrl,
+    required String username,
+    required String password,
+  });
+
+  Future<Result<List<Task>>> loadTasks({
+    required String accountId,
+    required List<TaskCollection> collections,
+    required String username,
+    required String password,
+  });
+
+  Future<Result<Task>> createTask({
+    required Task task,
+    required TaskCollection collection,
+    required String username,
+    required String password,
+  });
+
+  Future<Result<Task>> updateTask({
+    required Task task,
+    required String username,
+    required String password,
+  });
+
+  Future<Result<void>> deleteTask({
+    required Task task,
+    required String username,
+    required String password,
+  });
+
+  Future<Result<TaskCollection>> updateTaskCollection({
+    required TaskCollection collection,
+    required String username,
+    required String password,
+  });
+}
+
+class CalDavDiscoveryResult {
+  const CalDavDiscoveryResult({
+    required this.serverUrl,
+    this.principalUrl,
+    this.homeSetUrl,
+  });
+
+  final Uri serverUrl;
+  final Uri? principalUrl;
+  final Uri? homeSetUrl;
+}
+
+class CalDavTaskCollectionDiscoveryResult {
+  const CalDavTaskCollectionDiscoveryResult({
+    required this.homeSetUrl,
+    required this.collections,
+  });
+
+  final Uri homeSetUrl;
+  final List<TaskCollection> collections;
+}
+
+class _ICalendarProperty {
+  const _ICalendarProperty({required this.value, required this.parameters});
+
+  final String value;
+  final Map<String, String> parameters;
+
+  String? parameter(String name) {
+    return parameters[name.toUpperCase()];
+  }
+}
+
+class _CalDavTaskParseRequest {
+  const _CalDavTaskParseRequest({
+    required this.accountId,
+    required this.collectionId,
+    required this.collectionUrl,
+    required this.responseBody,
+  });
+
+  final String accountId;
+  final String collectionId;
+  final String collectionUrl;
+  final String responseBody;
+}
+
+var _parserTimezoneDataInitialized = false;
+
+List<Task> _parseCalDavTasksFromCalendarQuery(_CalDavTaskParseRequest request) {
+  final collectionUrl = Uri.parse(request.collectionUrl);
+  final document = XmlDocument.parse(request.responseBody);
+  final tasks = <Task>[];
+  final syncedAt = DateTime.now().toUtc();
+
+  for (final response in _parseCalDavResponseElements(document)) {
+    final href = _parseCalDavFirstDescendantText(response, 'href');
+    final calendarData = _parseCalDavFirstDescendantText(
+      response,
+      'calendar-data',
+    );
+    if (href == null ||
+        href.isEmpty ||
+        calendarData == null ||
+        calendarData.isEmpty) {
+      continue;
+    }
+
+    final remoteUri = collectionUrl.resolve(href);
+    final properties = _parseCalDavVtodoProperties(calendarData);
+    if (properties.isEmpty) {
+      continue;
+    }
+
+    final uid = properties['UID']?.value ?? remoteUri.toString();
+    final createdAt =
+        _parseCalDavICalendarDate(properties['CREATED']) ??
+        _parseCalDavICalendarDate(properties['DTSTAMP']) ??
+        syncedAt;
+    final updatedAt =
+        _parseCalDavICalendarDate(properties['LAST-MODIFIED']) ?? createdAt;
+    final summary = properties['SUMMARY']?.value;
+    final title = summary?.trim().isNotEmpty == true
+        ? summary!.trim()
+        : 'Untitled task';
+
+    tasks.add(
+      Task(
+        localId: remoteUri.toString(),
+        accountId: request.accountId,
+        collectionId: request.collectionId,
+        remoteUri: remoteUri,
+        uid: uid,
+        etag: _parseCalDavFirstDescendantText(response, 'getetag'),
+        title: title,
+        description: properties['DESCRIPTION']?.value,
+        status: _parseCalDavTaskStatus(properties['STATUS']?.value),
+        dueAt: _parseCalDavICalendarDate(properties['DUE']),
+        reminderAt: _parseCalDavICalendarDate(properties['TRIGGER']),
+        recurrenceRule: properties['RRULE']?.value,
+        priority: _parseCalDavPriority(properties['PRIORITY']?.value),
+        completedAt: _parseCalDavICalendarDate(properties['COMPLETED']),
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+        lastSyncedAt: syncedAt,
+        syncStatus: TaskSyncStatus.synced,
+      ),
+    );
+  }
+
+  return tasks;
+}
+
+Iterable<XmlElement> _parseCalDavResponseElements(XmlDocument document) {
+  return document.descendants.whereType<XmlElement>().where(
+    (element) => element.name.local == 'response',
+  );
+}
+
+String? _parseCalDavFirstDescendantText(XmlElement element, String localName) {
+  for (final descendant in element.descendants.whereType<XmlElement>()) {
+    if (descendant.name.local == localName) {
+      final text = descendant.innerText.trim();
+      return text.isEmpty ? null : text;
+    }
+  }
+  return null;
+}
+
+Map<String, _ICalendarProperty> _parseCalDavVtodoProperties(
+  String calendarData,
+) {
+  final lines = _parseCalDavUnfoldICalendarLines(calendarData);
+  final properties = <String, _ICalendarProperty>{};
+  var inTodo = false;
+  var inAlarm = false;
+
+  for (final line in lines) {
+    final upperLine = line.toUpperCase();
+    if (upperLine == 'BEGIN:VTODO') {
+      inTodo = true;
+      continue;
+    }
+    if (upperLine == 'END:VTODO') {
+      break;
+    }
+    if (!inTodo) {
+      continue;
+    }
+    if (upperLine == 'BEGIN:VALARM') {
+      inAlarm = true;
+      continue;
+    }
+    if (upperLine == 'END:VALARM') {
+      inAlarm = false;
+      continue;
+    }
+
+    final separatorIndex = line.indexOf(':');
+    if (separatorIndex <= 0) {
+      continue;
+    }
+
+    final rawName = line.substring(0, separatorIndex);
+    final propertyNameParts = rawName.split(';');
+    final name = propertyNameParts.first.toUpperCase();
+    final parameters = <String, String>{};
+    for (final parameter in propertyNameParts.skip(1)) {
+      final parameterSeparatorIndex = parameter.indexOf('=');
+      if (parameterSeparatorIndex <= 0) {
+        continue;
+      }
+      final parameterName = parameter
+          .substring(0, parameterSeparatorIndex)
+          .toUpperCase();
+      var parameterValue = parameter.substring(parameterSeparatorIndex + 1);
+      if (parameterValue.length >= 2 &&
+          parameterValue.startsWith('"') &&
+          parameterValue.endsWith('"')) {
+        parameterValue = parameterValue.substring(1, parameterValue.length - 1);
+      }
+      parameters[parameterName] = parameterValue;
+    }
+    final value = line.substring(separatorIndex + 1);
+    if (inAlarm && name != 'TRIGGER') {
+      continue;
+    }
+    properties[name] = _ICalendarProperty(
+      value: _parseCalDavUnescapeICalendarText(value),
+      parameters: parameters,
+    );
+  }
+
+  return properties;
+}
+
+List<String> _parseCalDavUnfoldICalendarLines(String calendarData) {
+  final rawLines = calendarData
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n')
+      .split('\n');
+  final lines = <String>[];
+
+  for (final rawLine in rawLines) {
+    if (rawLine.startsWith(' ') || rawLine.startsWith('\t')) {
+      if (lines.isNotEmpty) {
+        lines[lines.length - 1] = '${lines.last}${rawLine.substring(1)}';
+      }
+      continue;
+    }
+    lines.add(rawLine);
+  }
+
+  return lines;
+}
+
+String _parseCalDavUnescapeICalendarText(String value) {
+  return value
+      .replaceAll(r'\n', '\n')
+      .replaceAll(r'\N', '\n')
+      .replaceAll(r'\,', ',')
+      .replaceAll(r'\;', ';')
+      .replaceAll(r'\\', r'\');
+}
+
+DateTime? _parseCalDavICalendarDate(_ICalendarProperty? property) {
+  final value = property?.value;
+  if (value == null || value.isEmpty) {
+    return null;
+  }
+
+  final isUtc = value.endsWith('Z');
+  final normalized = isUtc ? value.substring(0, value.length - 1) : value;
+  if (normalized.length == 8) {
+    final year = int.parse(normalized.substring(0, 4));
+    final month = int.parse(normalized.substring(4, 6));
+    final day = int.parse(normalized.substring(6, 8));
+    return DateTime.utc(year, month, day);
+  }
+
+  if (normalized.length >= 15 && normalized[8] == 'T') {
+    final year = int.parse(normalized.substring(0, 4));
+    final month = int.parse(normalized.substring(4, 6));
+    final day = int.parse(normalized.substring(6, 8));
+    final hour = int.parse(normalized.substring(9, 11));
+    final minute = int.parse(normalized.substring(11, 13));
+    final second = int.parse(normalized.substring(13, 15));
+    if (isUtc) {
+      return DateTime.utc(year, month, day, hour, minute, second);
+    }
+
+    final timeZoneId = property?.parameter('TZID');
+    if (timeZoneId != null && timeZoneId.trim().isNotEmpty) {
+      return _parseCalDavDateTimeInTimeZone(
+            timeZoneId: timeZoneId,
+            year: year,
+            month: month,
+            day: day,
+            hour: hour,
+            minute: minute,
+            second: second,
+          ) ??
+          DateTime(year, month, day, hour, minute, second).toUtc();
+    }
+
+    return DateTime(year, month, day, hour, minute, second).toUtc();
+  }
+
+  return DateTime.tryParse(value)?.toUtc();
+}
+
+DateTime? _parseCalDavDateTimeInTimeZone({
+  required String timeZoneId,
+  required int year,
+  required int month,
+  required int day,
+  required int hour,
+  required int minute,
+  required int second,
+}) {
+  try {
+    _parseCalDavEnsureTimezoneDataInitialized();
+    final location = tz.getLocation(
+      _parseCalDavCanonicalTimeZoneId(timeZoneId),
+    );
+    final utc = tz.TZDateTime(
+      location,
+      year,
+      month,
+      day,
+      hour,
+      minute,
+      second,
+    ).toUtc();
+    return DateTime.fromMicrosecondsSinceEpoch(
+      utc.microsecondsSinceEpoch,
+      isUtc: true,
+    );
+  } on Object {
+    return null;
+  }
+}
+
+void _parseCalDavEnsureTimezoneDataInitialized() {
+  if (_parserTimezoneDataInitialized) {
+    return;
+  }
+  tz_data.initializeTimeZones();
+  _parserTimezoneDataInitialized = true;
+}
+
+String _parseCalDavCanonicalTimeZoneId(String timeZoneId) {
+  return switch (timeZoneId.trim()) {
+    'AWST' || 'W. Australia Standard Time' => 'Australia/Perth',
+    _ => timeZoneId.trim(),
+  };
+}
+
+TaskStatus _parseCalDavTaskStatus(String? value) {
+  return switch (value?.toUpperCase()) {
+    'COMPLETED' => TaskStatus.completed,
+    'IN-PROCESS' => TaskStatus.inProcess,
+    'CANCELLED' => TaskStatus.cancelled,
+    _ => TaskStatus.needsAction,
+  };
+}
+
+int? _parseCalDavPriority(String? value) {
+  if (value == null || value.isEmpty) {
+    return null;
+  }
+  final priority = int.tryParse(value);
+  if (priority == null || priority < 0 || priority > 9) {
+    return null;
+  }
+  return priority;
+}
+
+class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
+  factory HttpCalDavDiscoveryService({
+    required http.Client client,
+    String? localTimeZoneId,
+  }) {
+    return HttpCalDavDiscoveryService._(client, localTimeZoneId);
+  }
+
+  const HttpCalDavDiscoveryService._(this._client, this._localTimeZoneId);
+
+  final http.Client _client;
+  final String? _localTimeZoneId;
+  static final _log = appLogger('caldav');
+  static var _timezoneDataInitialized = false;
+
+  @override
+  Future<Result<CalDavDiscoveryResult>> validateAccount({
+    required Uri serverUrl,
+    required String username,
+    required String password,
+  }) async {
+    try {
+      final response = await _propfind(
+        serverUrl: serverUrl,
+        username: username,
+        password: password,
+      );
+
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        return const Failure(
+          AppError(
+            code: AppErrorCode.authenticationFailed,
+            message: 'The CalDAV username or password was not accepted.',
+          ),
+        );
+      }
+
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        return const Failure(
+          AppError(
+            code: AppErrorCode.unsupportedServer,
+            message: 'The server URL does not look like a CalDAV endpoint.',
+          ),
+        );
+      }
+
+      if (response.statusCode >= 500) {
+        return const Failure(
+          AppError(
+            code: AppErrorCode.serverUnavailable,
+            message: 'The CalDAV server is unavailable.',
+          ),
+        );
+      }
+
+      if (response.statusCode != 207) {
+        return Failure(
+          AppError(
+            code: AppErrorCode.unsupportedServer,
+            message:
+                'Expected a CalDAV multi-status response, '
+                'but the server returned HTTP ${response.statusCode}.',
+          ),
+        );
+      }
+
+      return Success(
+        CalDavDiscoveryResult(
+          serverUrl: serverUrl,
+          principalUrl: _principalUrl(serverUrl, response.body),
+        ),
+      );
+    } on FormatException catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.unsupportedServer,
+          message: 'The CalDAV server returned malformed XML.',
+          cause: error,
+        ),
+      );
+    } on http.ClientException catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.serverUnavailable,
+          message: 'Could not reach the CalDAV server.',
+          cause: error,
+        ),
+      );
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.unknown,
+          message: 'CalDAV validation failed.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<Result<CalDavTaskCollectionDiscoveryResult>> discoverTaskCollections({
+    required String accountId,
+    required Uri serverUrl,
+    required Uri? principalUrl,
+    required String username,
+    required String password,
+  }) async {
+    try {
+      final principalResponse = await _propfind(
+        serverUrl: principalUrl ?? serverUrl,
+        username: username,
+        password: password,
+        body: '''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop>
+    <c:calendar-home-set />
+  </d:prop>
+</d:propfind>
+''',
+      );
+
+      final principalFailure = _failureForResponse(
+        principalResponse,
+        unsupportedMessage: 'The CalDAV principal could not be queried.',
+      );
+      if (principalFailure != null) {
+        return Failure(principalFailure);
+      }
+
+      final homeSetUrl =
+          _calendarHomeSetUrl(
+            principalUrl ?? serverUrl,
+            principalResponse.body,
+          ) ??
+          serverUrl;
+
+      final collectionsResponse = await _propfind(
+        serverUrl: homeSetUrl,
+        username: username,
+        password: password,
+        depth: '1',
+        body: '''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:ical="http://apple.com/ns/ical/">
+  <d:prop>
+    <d:displayname />
+    <d:resourcetype />
+    <c:supported-calendar-component-set />
+    <ical:calendar-color />
+    <cs:getctag />
+    <d:sync-token />
+  </d:prop>
+</d:propfind>
+''',
+      );
+
+      final collectionsFailure = _failureForResponse(
+        collectionsResponse,
+        unsupportedMessage: 'The CalDAV task lists could not be queried.',
+      );
+      if (collectionsFailure != null) {
+        return Failure(collectionsFailure);
+      }
+
+      final collections = _taskCollections(
+        accountId: accountId,
+        homeSetUrl: homeSetUrl,
+        responseBody: collectionsResponse.body,
+      );
+      if (collections.isEmpty) {
+        return const Failure(
+          AppError(
+            code: AppErrorCode.taskCollectionNotFound,
+            message: 'No CalDAV task lists were found for this account.',
+          ),
+        );
+      }
+
+      return Success(
+        CalDavTaskCollectionDiscoveryResult(
+          homeSetUrl: homeSetUrl,
+          collections: collections,
+        ),
+      );
+    } on FormatException catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.unsupportedServer,
+          message: 'The CalDAV server returned malformed XML.',
+          cause: error,
+        ),
+      );
+    } on http.ClientException catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.serverUnavailable,
+          message: 'Could not reach the CalDAV server.',
+          cause: error,
+        ),
+      );
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.unknown,
+          message: 'CalDAV task list discovery failed.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<Result<List<Task>>> loadTasks({
+    required String accountId,
+    required List<TaskCollection> collections,
+    required String username,
+    required String password,
+  }) async {
+    try {
+      final tasks = <Task>[];
+
+      for (final collection in collections) {
+        final response = await _calendarQuery(
+          collectionUrl: collection.collectionUrl,
+          username: username,
+          password: password,
+        );
+
+        final failure = _failureForResponse(
+          response,
+          unsupportedMessage:
+              'Tasks could not be loaded from ${collection.displayName}.',
+        );
+        if (failure != null) {
+          return Failure(failure);
+        }
+
+        tasks.addAll(
+          await _tasksFromCalendarQuery(
+            accountId: accountId,
+            collection: collection,
+            responseBody: response.body,
+          ),
+        );
+      }
+
+      return Success(tasks);
+    } on FormatException catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.unsupportedServer,
+          message: 'The CalDAV server returned malformed task data.',
+          cause: error,
+        ),
+      );
+    } on http.ClientException catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.serverUnavailable,
+          message: 'Could not reach the CalDAV server.',
+          cause: error,
+        ),
+      );
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.unknown,
+          message: 'CalDAV task loading failed.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<Result<Task>> createTask({
+    required Task task,
+    required TaskCollection collection,
+    required String username,
+    required String password,
+  }) async {
+    final remoteUri = collection.collectionUrl.resolve(
+      '${Uri.encodeComponent(task.uid)}.ics',
+    );
+    try {
+      final response = await _putTask(
+        task: task.copyWith(remoteUri: remoteUri),
+        remoteUri: remoteUri,
+        username: username,
+        password: password,
+        ifNoneMatch: true,
+      );
+
+      final failure = _failureForWriteResponse(
+        response,
+        unsupportedMessage: 'The task could not be created.',
+      );
+      if (failure != null) {
+        return Failure(failure);
+      }
+
+      final now = DateTime.now().toUtc();
+      return Success(
+        task.copyWith(
+          localId: remoteUri.toString(),
+          remoteUri: remoteUri,
+          etag:
+              response.headers['etag'] ??
+              await _fetchEtag(
+                remoteUri: remoteUri,
+                username: username,
+                password: password,
+              ),
+          updatedAt: now,
+          lastSyncedAt: now,
+          syncStatus: TaskSyncStatus.synced,
+        ),
+      );
+    } on http.ClientException catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.serverUnavailable,
+          message: 'Could not reach the CalDAV server.',
+          cause: error,
+        ),
+      );
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.unknown,
+          message: 'CalDAV task creation failed.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<Result<Task>> updateTask({
+    required Task task,
+    required String username,
+    required String password,
+  }) async {
+    final remoteUri = task.remoteUri;
+    if (remoteUri == null) {
+      return const Failure(
+        AppError(
+          code: AppErrorCode.validationFailed,
+          message: 'The task has no remote CalDAV object to update.',
+        ),
+      );
+    }
+
+    try {
+      final response = await _putTask(
+        task: task,
+        remoteUri: remoteUri,
+        username: username,
+        password: password,
+        etag: task.etag,
+      );
+
+      final failure = _failureForWriteResponse(
+        response,
+        unsupportedMessage: 'The task could not be updated.',
+      );
+      if (failure != null) {
+        return Failure(failure);
+      }
+
+      // A successful PUT replaces the object, so the ETag we sent is stale by
+      // definition. Some servers do not return the new one: ask for it, and if
+      // that fails too, forget the old one rather than send a certain-to-fail
+      // If-Match on the next edit (which would look like a server conflict).
+      final newEtag =
+          response.headers['etag'] ??
+          await _fetchEtag(
+            remoteUri: remoteUri,
+            username: username,
+            password: password,
+          );
+      final now = DateTime.now().toUtc();
+      return Success(
+        task.copyWith(
+          etag: newEtag,
+          clearEtag: newEtag == null,
+          updatedAt: now,
+          lastSyncedAt: now,
+          syncStatus: TaskSyncStatus.synced,
+        ),
+      );
+    } on http.ClientException catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.serverUnavailable,
+          message: 'Could not reach the CalDAV server.',
+          cause: error,
+        ),
+      );
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.unknown,
+          message: 'CalDAV task update failed.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<Result<void>> deleteTask({
+    required Task task,
+    required String username,
+    required String password,
+  }) async {
+    final remoteUri = task.remoteUri;
+    if (remoteUri == null) {
+      return const Success(null);
+    }
+
+    try {
+      final response = await _deleteTask(
+        remoteUri: remoteUri,
+        username: username,
+        password: password,
+        etag: task.etag,
+      );
+
+      if (response.statusCode == 404 || response.statusCode == 410) {
+        return const Success(null);
+      }
+
+      final failure = _failureForWriteResponse(
+        response,
+        unsupportedMessage: 'The task could not be deleted.',
+      );
+      if (failure != null) {
+        return Failure(failure);
+      }
+
+      return const Success(null);
+    } on http.ClientException catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.serverUnavailable,
+          message: 'Could not reach the CalDAV server.',
+          cause: error,
+        ),
+      );
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.unknown,
+          message: 'CalDAV task deletion failed.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<Result<TaskCollection>> updateTaskCollection({
+    required TaskCollection collection,
+    required String username,
+    required String password,
+  }) async {
+    try {
+      final response = await _proppatchCollection(
+        collection: collection,
+        username: username,
+        password: password,
+      );
+
+      final failure = _failureForWriteResponse(
+        response,
+        unsupportedMessage: 'The task list could not be updated.',
+      );
+      if (failure != null) {
+        return Failure(failure);
+      }
+
+      return Success(
+        collection.copyWith(
+          metadataSyncStatus: TaskCollectionMetadataSyncStatus.synced,
+        ),
+      );
+    } on http.ClientException catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.serverUnavailable,
+          message: 'Could not reach the CalDAV server.',
+          cause: error,
+        ),
+      );
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.unknown,
+          message: 'CalDAV task list update failed.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  Future<http.Response> _propfind({
+    required Uri serverUrl,
+    required String username,
+    required String password,
+    String depth = '0',
+    String? body,
+  }) async {
+    final request = http.Request('PROPFIND', serverUrl)
+      ..headers.addAll({
+        'authorization': _basicAuthHeader(username, password),
+        'content-type': 'application/xml; charset=utf-8',
+        'depth': depth,
+      })
+      ..body =
+          body ??
+          '''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:propfind xmlns:d="DAV:">
+  <d:prop>
+    <d:current-user-principal />
+    <d:resourcetype />
+  </d:prop>
+</d:propfind>
+''';
+
+    return _send(request);
+  }
+
+  Future<http.Response> _proppatchCollection({
+    required TaskCollection collection,
+    required String username,
+    required String password,
+  }) async {
+    final calendarColor = collection.calendarColorHex;
+    final colorProperty = calendarColor == null || calendarColor.isEmpty
+        ? ''
+        : '<ical:calendar-color>${_escapeXmlText(calendarColor)}</ical:calendar-color>';
+    final request = http.Request('PROPPATCH', collection.collectionUrl)
+      ..headers.addAll({
+        'authorization': _basicAuthHeader(username, password),
+        'content-type': 'application/xml; charset=utf-8',
+      })
+      ..body =
+          '''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:propertyupdate xmlns:d="DAV:" xmlns:ical="http://apple.com/ns/ical/">
+  <d:set>
+    <d:prop>
+      <d:displayname>${_escapeXmlText(collection.displayName)}</d:displayname>
+      $colorProperty
+    </d:prop>
+  </d:set>
+</d:propertyupdate>
+''';
+
+    return _send(request);
+  }
+
+  Future<http.Response> _calendarQuery({
+    required Uri collectionUrl,
+    required String username,
+    required String password,
+  }) async {
+    final request = http.Request('REPORT', collectionUrl)
+      ..headers.addAll({
+        'authorization': _basicAuthHeader(username, password),
+        'content-type': 'application/xml; charset=utf-8',
+        'depth': '1',
+      })
+      ..body = '''
+<?xml version="1.0" encoding="utf-8" ?>
+<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:prop>
+    <d:getetag />
+    <c:calendar-data />
+  </d:prop>
+  <c:filter>
+    <c:comp-filter name="VCALENDAR">
+      <c:comp-filter name="VTODO" />
+    </c:comp-filter>
+  </c:filter>
+</c:calendar-query>
+''';
+
+    return _send(request);
+  }
+
+  Future<http.Response> _putTask({
+    required Task task,
+    required Uri remoteUri,
+    required String username,
+    required String password,
+    String? etag,
+    bool ifNoneMatch = false,
+  }) async {
+    final request = http.Request('PUT', remoteUri)
+      ..headers.addAll({
+        'authorization': _basicAuthHeader(username, password),
+        'content-type': 'text/calendar; charset=utf-8',
+      })
+      ..body = _serializeTask(task);
+
+    if (ifNoneMatch) {
+      request.headers['if-none-match'] = '*';
+    } else if (etag != null && etag.isNotEmpty) {
+      request.headers['if-match'] = etag;
+    }
+
+    return _send(request);
+  }
+
+  /// The current ETag of one object, or null when the server will not say.
+  Future<String?> _fetchEtag({
+    required Uri remoteUri,
+    required String username,
+    required String password,
+  }) async {
+    try {
+      final request = http.Request('PROPFIND', remoteUri)
+        ..headers.addAll({
+          'authorization': _basicAuthHeader(username, password),
+          'content-type': 'application/xml; charset=utf-8',
+          'depth': '0',
+        })
+        ..body = '''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:propfind xmlns:d="DAV:">
+  <d:prop><d:getetag /></d:prop>
+</d:propfind>
+''';
+      final response = await _send(request);
+      if (response.statusCode != 207) {
+        return null;
+      }
+      for (final element in _parseCalDavResponseElements(
+        XmlDocument.parse(response.body),
+      )) {
+        final etag = _parseCalDavFirstDescendantText(element, 'getetag');
+        if (etag != null && etag.isNotEmpty) {
+          return etag;
+        }
+      }
+    } on Object {
+      // Best effort: the caller falls back to "no ETag".
+    }
+    return null;
+  }
+
+  Future<http.Response> _deleteTask({
+    required Uri remoteUri,
+    required String username,
+    required String password,
+    String? etag,
+  }) async {
+    final request = http.Request('DELETE', remoteUri)
+      ..headers.addAll({'authorization': _basicAuthHeader(username, password)});
+    if (etag != null && etag.isNotEmpty) {
+      request.headers['if-match'] = etag;
+    }
+
+    return _send(request);
+  }
+
+  Future<http.Response> _send(http.Request request) async {
+    final stopwatch = Stopwatch()..start();
+    _log.info(
+      'Remote CalDAV ${request.method} ${safeUriForLog(request.url)} started',
+    );
+    try {
+      final streamedResponse = await _client.send(request);
+      final response = await http.Response.fromStream(streamedResponse);
+      stopwatch.stop();
+      final message =
+          'Remote CalDAV ${request.method} ${safeUriForLog(request.url)} '
+          'status=${response.statusCode} duration=${stopwatch.elapsedMilliseconds}ms';
+      if (response.statusCode >= 400) {
+        _log.warning(message);
+        final bodySnippet = _responseSnippet(response.body);
+        if (bodySnippet != null) {
+          _log.warning(
+            'Remote CalDAV ${request.method} ${safeUriForLog(request.url)} '
+            'response=$bodySnippet',
+          );
+        }
+      } else {
+        _log.info(message);
+      }
+      return response;
+    } on Object catch (error, stackTrace) {
+      stopwatch.stop();
+      _log.severe(
+        'Remote CalDAV ${request.method} ${safeUriForLog(request.url)} failed '
+        'duration=${stopwatch.elapsedMilliseconds}ms',
+        error,
+        stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  String _basicAuthHeader(String username, String password) {
+    final credentials = base64Encode(utf8.encode('$username:$password'));
+    return 'Basic $credentials';
+  }
+
+  String? _responseSnippet(String body) {
+    final normalized = body.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (normalized.isEmpty) {
+      return null;
+    }
+    return redactLogText(
+      normalized.length <= 240
+          ? normalized
+          : '${normalized.substring(0, 240)}...',
+    );
+  }
+
+  Uri? _principalUrl(Uri serverUrl, String responseBody) {
+    final document = XmlDocument.parse(responseBody);
+
+    for (final element in document.descendants.whereType<XmlElement>()) {
+      if (element.name.local != 'current-user-principal') {
+        continue;
+      }
+
+      for (final child in element.descendants.whereType<XmlElement>()) {
+        if (child.name.local != 'href') {
+          continue;
+        }
+
+        final href = child.innerText.trim();
+        if (href.isNotEmpty) {
+          return serverUrl.resolve(href);
+        }
+      }
+    }
+
+    return null;
+  }
+
+  Uri? _calendarHomeSetUrl(Uri baseUrl, String responseBody) {
+    final document = XmlDocument.parse(responseBody);
+
+    for (final element in document.descendants.whereType<XmlElement>()) {
+      if (element.name.local != 'calendar-home-set') {
+        continue;
+      }
+
+      for (final child in element.descendants.whereType<XmlElement>()) {
+        if (child.name.local != 'href') {
+          continue;
+        }
+
+        final href = child.innerText.trim();
+        if (href.isNotEmpty) {
+          return baseUrl.resolve(href);
+        }
+      }
+    }
+
+    return null;
+  }
+
+  List<TaskCollection> _taskCollections({
+    required String accountId,
+    required Uri homeSetUrl,
+    required String responseBody,
+  }) {
+    final document = XmlDocument.parse(responseBody);
+    final collections = <TaskCollection>[];
+
+    for (final response in _responseElements(document)) {
+      final href = _firstDescendantText(response, 'href');
+      if (href == null || href.isEmpty) {
+        continue;
+      }
+
+      final collectionUrl = homeSetUrl.resolve(href);
+      if (collectionUrl == homeSetUrl) {
+        continue;
+      }
+
+      if (!_isCalendarCollection(response) || !_supportsTasks(response)) {
+        continue;
+      }
+
+      final displayName =
+          _firstDescendantText(response, 'displayname') ??
+          _lastNonEmptyPathSegment(collectionUrl) ??
+          'Tasks';
+
+      collections.add(
+        TaskCollection(
+          collectionId: collectionUrl.toString(),
+          accountId: accountId,
+          displayName: displayName,
+          collectionUrl: collectionUrl,
+          calendarColorHex: _normalizedCalendarColor(
+            _firstDescendantText(response, 'calendar-color'),
+          ),
+          syncToken: _firstDescendantText(response, 'sync-token'),
+          ctag: _firstDescendantText(response, 'getctag'),
+        ),
+      );
+    }
+
+    return collections;
+  }
+
+  Future<List<Task>> _tasksFromCalendarQuery({
+    required String accountId,
+    required TaskCollection collection,
+    required String responseBody,
+  }) async {
+    final request = _CalDavTaskParseRequest(
+      accountId: accountId,
+      collectionId: collection.collectionId,
+      collectionUrl: collection.collectionUrl.toString(),
+      responseBody: responseBody,
+    );
+    return Isolate.run(() => _parseCalDavTasksFromCalendarQuery(request));
+  }
+
+  Iterable<XmlElement> _responseElements(XmlDocument document) {
+    return document.descendants.whereType<XmlElement>().where(
+      (element) => element.name.local == 'response',
+    );
+  }
+
+  String? _firstDescendantText(XmlElement element, String localName) {
+    for (final descendant in element.descendants.whereType<XmlElement>()) {
+      if (descendant.name.local == localName) {
+        final text = descendant.innerText.trim();
+        return text.isEmpty ? null : text;
+      }
+    }
+    return null;
+  }
+
+  String? _lastNonEmptyPathSegment(Uri uri) {
+    for (final segment in uri.pathSegments.reversed) {
+      if (segment.isNotEmpty) {
+        return segment;
+      }
+    }
+    return null;
+  }
+
+  String? _normalizedCalendarColor(String? value) {
+    if (value == null) {
+      return null;
+    }
+    final match = RegExp(r'^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$')
+        .firstMatch(value.trim());
+    if (match == null) {
+      return null;
+    }
+    return '#${match.group(1)!.toUpperCase()}';
+  }
+
+  bool _isCalendarCollection(XmlElement response) {
+    return response.descendants.whereType<XmlElement>().any(
+      (element) => element.name.local == 'calendar',
+    );
+  }
+
+  bool _supportsTasks(XmlElement response) {
+    final supportedComponents = response.descendants
+        .whereType<XmlElement>()
+        .where((element) => element.name.local == 'comp');
+    if (supportedComponents.isEmpty) {
+      return true;
+    }
+
+    return supportedComponents.any(
+      (element) => element.getAttribute('name')?.toUpperCase() == 'VTODO',
+    );
+  }
+
+  String _serializeTask(Task task) {
+    final now = DateTime.now().toUtc();
+    final lines = <String>[
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Orlin//Orlin Tasks//EN',
+      'BEGIN:VTODO',
+      'UID:${_escapeICalendarText(task.uid)}',
+      'DTSTAMP:${_formatICalendarDateTime(now)}',
+      'CREATED:${_formatICalendarDateTime(task.createdAt)}',
+      'LAST-MODIFIED:${_formatICalendarDateTime(task.updatedAt)}',
+      'SUMMARY:${_escapeICalendarText(task.title)}',
+      if (task.description != null && task.description!.isNotEmpty)
+        'DESCRIPTION:${_escapeICalendarText(task.description!)}',
+      'STATUS:${_statusValue(task.status)}',
+      if (task.dueAt != null) _formatDueProperty(task.dueAt!),
+      if (task.completedAt != null)
+        'COMPLETED:${_formatICalendarDateTime(task.completedAt!)}',
+      if (task.recurrenceRule != null && task.recurrenceRule!.isNotEmpty)
+        'RRULE:${task.recurrenceRule}',
+      if (task.priority != null) 'PRIORITY:${task.priority}',
+      if (task.reminderAt != null) ...[
+        'BEGIN:VALARM',
+        'ACTION:DISPLAY',
+        'DESCRIPTION:${_escapeICalendarText(task.title)}',
+        _formatReminderTrigger(task.reminderAt!),
+        'END:VALARM',
+      ],
+      'END:VTODO',
+      'END:VCALENDAR',
+    ];
+
+    return '${lines.map(_foldICalendarLine).join('\r\n')}\r\n';
+  }
+
+  String _foldICalendarLine(String line) {
+    const maxLength = 75;
+    if (line.length <= maxLength) {
+      return line;
+    }
+
+    final buffer = StringBuffer();
+    var remaining = line;
+    while (remaining.length > maxLength) {
+      buffer
+        ..write(remaining.substring(0, maxLength))
+        ..write('\r\n ');
+      remaining = remaining.substring(maxLength);
+    }
+    buffer.write(remaining);
+    return buffer.toString();
+  }
+
+  String _escapeICalendarText(String value) {
+    return value
+        .replaceAll(r'\', r'\\')
+        .replaceAll('\n', r'\n')
+        .replaceAll(',', r'\,')
+        .replaceAll(';', r'\;');
+  }
+
+  String _escapeXmlText(String value) {
+    return value
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&apos;');
+  }
+
+  String _formatICalendarDateTime(DateTime value) {
+    final utc = value.toUtc();
+    return '${utc.year.toString().padLeft(4, '0')}'
+        '${utc.month.toString().padLeft(2, '0')}'
+        '${utc.day.toString().padLeft(2, '0')}T'
+        '${utc.hour.toString().padLeft(2, '0')}'
+        '${utc.minute.toString().padLeft(2, '0')}'
+        '${utc.second.toString().padLeft(2, '0')}Z';
+  }
+
+  String _formatDueProperty(DateTime value) {
+    if (_looksLikeDateOnly(value)) {
+      final utc = value.toUtc();
+      return 'DUE;VALUE=DATE:'
+          '${utc.year.toString().padLeft(4, '0')}'
+          '${utc.month.toString().padLeft(2, '0')}'
+          '${utc.day.toString().padLeft(2, '0')}';
+    }
+
+    final timeZoneId = _resolvedLocalTimeZoneId;
+    if (timeZoneId == null) {
+      return 'DUE:${_formatICalendarDateTime(value)}';
+    }
+
+    final local = _dateTimeInResolvedTimeZone(value, timeZoneId);
+    return 'DUE;TZID=$timeZoneId:${_formatFloatingICalendarDateTime(local)}';
+  }
+
+  String _formatReminderTrigger(DateTime value) {
+    final timeZoneId = _resolvedLocalTimeZoneId;
+    if (timeZoneId == null) {
+      return 'TRIGGER;VALUE=DATE-TIME:${_formatICalendarDateTime(value)}';
+    }
+
+    final local = _dateTimeInResolvedTimeZone(value, timeZoneId);
+    return 'TRIGGER;TZID=$timeZoneId;VALUE=DATE-TIME:'
+        '${_formatFloatingICalendarDateTime(local)}';
+  }
+
+  DateTime _dateTimeInResolvedTimeZone(DateTime value, String timeZoneId) {
+    try {
+      _ensureTimezoneDataInitialized();
+      final location = tz.getLocation(timeZoneId);
+      final localized = tz.TZDateTime.from(value.toUtc(), location);
+      return DateTime(
+        localized.year,
+        localized.month,
+        localized.day,
+        localized.hour,
+        localized.minute,
+        localized.second,
+      );
+    } on Object {
+      _log.warning(
+        'Unsupported local timezone "$timeZoneId"; serializing reminder as '
+        'floating host-local time.',
+      );
+      return value.toLocal();
+    }
+  }
+
+  String _formatFloatingICalendarDateTime(DateTime value) {
+    return '${value.year.toString().padLeft(4, '0')}'
+        '${value.month.toString().padLeft(2, '0')}'
+        '${value.day.toString().padLeft(2, '0')}T'
+        '${value.hour.toString().padLeft(2, '0')}'
+        '${value.minute.toString().padLeft(2, '0')}'
+        '${value.second.toString().padLeft(2, '0')}';
+  }
+
+  bool _looksLikeDateOnly(DateTime value) {
+    final utc = value.toUtc();
+    return utc.hour == 0 &&
+        utc.minute == 0 &&
+        utc.second == 0 &&
+        utc.millisecond == 0 &&
+        utc.microsecond == 0;
+  }
+
+  String? get _resolvedLocalTimeZoneId {
+    final configured = _localTimeZoneId?.trim();
+    final source = configured == null || configured.isEmpty
+        ? DateTime.now().timeZoneName
+        : configured;
+    final canonical = _canonicalTimeZoneId(source);
+    if (canonical == 'UTC' || canonical == 'Etc/UTC') {
+      return null;
+    }
+    return canonical;
+  }
+
+  void _ensureTimezoneDataInitialized() {
+    if (_timezoneDataInitialized) {
+      return;
+    }
+    tz_data.initializeTimeZones();
+    _timezoneDataInitialized = true;
+  }
+
+  String _canonicalTimeZoneId(String timeZoneId) {
+    return switch (timeZoneId.trim()) {
+      'AWST' || 'W. Australia Standard Time' => 'Australia/Perth',
+      _ => timeZoneId.trim(),
+    };
+  }
+
+  String _statusValue(TaskStatus status) {
+    return switch (status) {
+      TaskStatus.needsAction => 'NEEDS-ACTION',
+      TaskStatus.inProcess => 'IN-PROCESS',
+      TaskStatus.completed => 'COMPLETED',
+      TaskStatus.cancelled => 'CANCELLED',
+    };
+  }
+
+  AppError? _failureForResponse(
+    http.Response response, {
+    required String unsupportedMessage,
+  }) {
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      return const AppError(
+        code: AppErrorCode.authenticationFailed,
+        message: 'The CalDAV username or password was not accepted.',
+      );
+    }
+
+    if (response.statusCode >= 500) {
+      return const AppError(
+        code: AppErrorCode.serverUnavailable,
+        message: 'The CalDAV server is unavailable.',
+      );
+    }
+
+    if (response.statusCode != 207) {
+      return AppError(
+        code: AppErrorCode.unsupportedServer,
+        message:
+            '$unsupportedMessage HTTP ${response.statusCode} was returned.',
+      );
+    }
+
+    return null;
+  }
+
+  AppError? _failureForWriteResponse(
+    http.Response response, {
+    required String unsupportedMessage,
+  }) {
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      return const AppError(
+        code: AppErrorCode.authenticationFailed,
+        message: 'The CalDAV username or password was not accepted.',
+      );
+    }
+
+    if (response.statusCode == 409 || response.statusCode == 412) {
+      return const AppError(
+        code: AppErrorCode.syncConflict,
+        message:
+            'The task changed on the server. Review the latest version and '
+            'try your change again.',
+      );
+    }
+
+    if (response.statusCode >= 500) {
+      return const AppError(
+        code: AppErrorCode.serverUnavailable,
+        message: 'The CalDAV server is unavailable.',
+      );
+    }
+
+    // Not found / method not allowed / gone on a write: the list (or the task)
+    // is no longer there to take the change. Not transient, so retrying every
+    // sync cannot help — callers must set it aside rather than keep failing.
+    if (response.statusCode == 404 ||
+        response.statusCode == 405 ||
+        response.statusCode == 410) {
+      return const AppError(
+        code: AppErrorCode.taskCollectionNotFound,
+        message: 'The server no longer accepts changes to this list.',
+      );
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return AppError(
+        code: AppErrorCode.unsupportedServer,
+        message:
+            '$unsupportedMessage HTTP ${response.statusCode} was returned.',
+      );
+    }
+
+    return null;
+  }
+}

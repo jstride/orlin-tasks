@@ -1,0 +1,715 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orlin_tasks/core/result/result.dart';
+import 'package:orlin_tasks/features/account_setup/data/sqlite_account_repository.dart';
+import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
+import 'package:orlin_tasks/features/tasks/data/sqlite_task_repository.dart';
+import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
+
+void main() {
+  late AppDatabase database;
+  late SqliteAccountRepository accountRepository;
+  late SqliteTaskRepository taskRepository;
+
+  setUp(() {
+    database = AppDatabase.inMemory();
+    accountRepository = SqliteAccountRepository(database: database);
+    taskRepository = SqliteTaskRepository(database: database);
+  });
+
+  tearDown(() {
+    database.close();
+  });
+
+  Future<void> saveAccount() async {
+    final now = DateTime.utc(2026, 6, 23);
+    final result = await accountRepository.saveAccount(
+      CalDavAccount(
+        accountId: 'account-1',
+        displayName: 'demo',
+        serverUrl: Uri.parse('https://example.com/caldav/'),
+        principalUrl: Uri.parse('https://example.com/principals/demo/'),
+        homeSetUrl: Uri.parse('https://example.com/calendars/demo/'),
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    expect(result, isA<Success<void>>());
+  }
+
+  TaskCollection collection() {
+    return TaskCollection(
+      collectionId: 'collection-1',
+      accountId: 'account-1',
+      displayName: 'Tasks',
+      collectionUrl: Uri.parse('https://example.com/calendars/demo/tasks/'),
+      calendarColorHex: '#3D5A47',
+      syncToken: 'sync-1',
+      ctag: 'ctag-1',
+      lastSyncedAt: DateTime.utc(2026, 6, 23, 9),
+    );
+  }
+
+  Task task({
+    required String localId,
+    required String uid,
+    required String title,
+    DateTime? dueAt,
+    int? manualOrder,
+  }) {
+    final now = DateTime.utc(2026, 6, 23, 9);
+    return Task(
+      localId: localId,
+      accountId: 'account-1',
+      collectionId: 'collection-1',
+      remoteUri: Uri.parse(localId),
+      uid: uid,
+      etag: '"etag-$uid"',
+      title: title,
+      description: 'Stored locally',
+      status: TaskStatus.needsAction,
+      dueAt: dueAt,
+      createdAt: now,
+      updatedAt: now,
+      lastSyncedAt: now,
+      syncStatus: TaskSyncStatus.synced,
+      manualOrder: manualOrder,
+    );
+  }
+
+  test('bulk task update commits atomically and emits once', () async {
+    await saveAccount();
+    final first = task(localId: 'task-1.ics', uid: 'task-1', title: 'First');
+    final second = task(localId: 'task-2.ics', uid: 'task-2', title: 'Second');
+    await taskRepository.saveRemoteSnapshot(
+      collections: [collection()],
+      tasks: [first, second],
+    );
+    final emissions = <List<Task>>[];
+    final subscription = taskRepository.watchTasks().listen(emissions.add);
+    addTearDown(subscription.cancel);
+    await Future<void>.delayed(Duration.zero);
+    emissions.clear();
+
+    final result = await taskRepository.updateTasks([
+      first.copyWith(priority: 1, syncStatus: TaskSyncStatus.pendingUpdate),
+      second.copyWith(priority: 1, syncStatus: TaskSyncStatus.pendingUpdate),
+    ]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(result, isA<Success<List<Task>>>());
+    expect(emissions, hasLength(1));
+    expect(emissions.single, hasLength(2));
+    expect(emissions.single.every((task) => task.priority == 1), isTrue);
+  });
+
+  test('stores account metadata without credentials', () async {
+    final now = DateTime.utc(2026, 6, 23, 9);
+    final account = CalDavAccount(
+      accountId: 'account-1',
+      displayName: 'demo',
+      serverUrl: Uri.parse('https://example.com/caldav/'),
+      principalUrl: Uri.parse('https://example.com/principals/demo/'),
+      homeSetUrl: Uri.parse('https://example.com/calendars/demo/'),
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    final saveResult = await accountRepository.saveAccount(account);
+    expect(saveResult, isA<Success<void>>());
+
+    final loadResult = await accountRepository.loadConfiguredAccount();
+    final loaded = (loadResult as Success<CalDavAccount?>).value;
+
+    expect(loaded, isNotNull);
+    expect(loaded!.accountId, 'account-1');
+    expect(loaded.serverUrl, account.serverUrl);
+    expect(loaded.principalUrl, account.principalUrl);
+    expect(loaded.homeSetUrl, account.homeSetUrl);
+
+    final columns = database.raw.select('PRAGMA table_info(accounts)');
+    expect(columns.map((row) => row['name']), isNot(contains('password')));
+  });
+
+  test('loads multiple accounts and can pause an account', () async {
+    final now = DateTime.utc(2026, 6, 23, 9);
+    final firstAccount = CalDavAccount(
+      accountId: 'account-1',
+      displayName: 'demo',
+      serverUrl: Uri.parse('https://example.com/caldav/'),
+      createdAt: now,
+      updatedAt: now,
+    );
+    final secondAccount = CalDavAccount(
+      accountId: 'account-2',
+      displayName: 'work',
+      serverUrl: Uri.parse('https://work.example.com/caldav/'),
+      createdAt: now.add(const Duration(minutes: 1)),
+      updatedAt: now.add(const Duration(minutes: 1)),
+    );
+
+    expect(
+      await accountRepository.saveAccount(firstAccount),
+      isA<Success<void>>(),
+    );
+    expect(
+      await accountRepository.saveAccount(secondAccount),
+      isA<Success<void>>(),
+    );
+
+    final accountsResult = await accountRepository.loadAccounts();
+    final accounts = (accountsResult as Success<List<CalDavAccount>>).value;
+    expect(accounts.map((account) => account.accountId), [
+      'account-1',
+      'account-2',
+    ]);
+    expect(accounts.every((account) => account.isEnabled), isTrue);
+
+    final pauseResult = await accountRepository.setAccountEnabled(
+      accountId: 'account-1',
+      isEnabled: false,
+    );
+    expect(pauseResult, isA<Success<void>>());
+
+    final configuredResult = await accountRepository.loadConfiguredAccount();
+    final configured = (configuredResult as Success<CalDavAccount?>).value;
+    expect(configured?.accountId, 'account-2');
+
+    final allAccountsResult = await accountRepository.loadAccounts();
+    final allAccounts =
+        (allAccountsResult as Success<List<CalDavAccount>>).value;
+    expect(
+      allAccounts
+          .singleWhere((account) => account.accountId == 'account-1')
+          .isEnabled,
+      isFalse,
+    );
+  });
+
+  test('updates account connection metadata', () async {
+    final createdAt = DateTime.utc(2026, 6, 23, 9);
+    final updatedAt = DateTime.utc(2026, 6, 24, 9);
+    await accountRepository.saveAccount(
+      CalDavAccount(
+        accountId: 'account-1',
+        displayName: 'demo',
+        serverUrl: Uri.parse('https://old.example.com/caldav/'),
+        createdAt: createdAt,
+        updatedAt: createdAt,
+      ),
+    );
+
+    final updateResult = await accountRepository.updateAccountConnection(
+      CalDavAccount(
+        accountId: 'account-1',
+        displayName: 'demo',
+        serverUrl: Uri.parse('https://new.example.com/caldav/'),
+        principalUrl: Uri.parse('https://new.example.com/principals/demo/'),
+        homeSetUrl: Uri.parse('https://new.example.com/calendars/demo/'),
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+      ),
+    );
+    expect(updateResult, isA<Success<void>>());
+
+    final accountsResult = await accountRepository.loadAccounts();
+    final account =
+        (accountsResult as Success<List<CalDavAccount>>).value.single;
+    expect(account.serverUrl, Uri.parse('https://new.example.com/caldav/'));
+    expect(
+      account.principalUrl,
+      Uri.parse('https://new.example.com/principals/demo/'),
+    );
+    expect(account.createdAt, createdAt);
+    expect(account.updatedAt, updatedAt);
+  });
+
+  test(
+    'clearing an account removes its cached collections and tasks',
+    () async {
+      await saveAccount();
+      final taskCollection = collection();
+      final cachedTask = task(
+        localId: 'remote-1',
+        uid: 'task-1',
+        title: 'Cached task',
+      );
+      await taskRepository.saveRemoteSnapshot(
+        collections: [taskCollection],
+        tasks: [cachedTask],
+      );
+
+      final clearResult = await accountRepository.clearAccount('account-1');
+      expect(clearResult, isA<Success<void>>());
+
+      final accountsResult = await accountRepository.loadAccounts();
+      expect((accountsResult as Success<List<CalDavAccount>>).value, isEmpty);
+      final collectionsResult = await taskRepository.loadTaskCollections(
+        'account-1',
+      );
+      expect(
+        (collectionsResult as Success<List<TaskCollection>>).value,
+        isEmpty,
+      );
+      final tasksResult = await taskRepository.loadTasks();
+      expect((tasksResult as Success<List<Task>>).value, isEmpty);
+    },
+  );
+
+  test('stores and reloads task collections and tasks', () async {
+    await saveAccount();
+
+    final taskCollection = collection();
+    final dueAt = DateTime.utc(2026, 6, 24, 10);
+    final cachedTask = task(
+      localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
+      uid: 'task-1',
+      title: 'Review local cache',
+      dueAt: dueAt,
+      manualOrder: 7,
+    );
+
+    final saveResult = await taskRepository.saveRemoteSnapshot(
+      collections: [taskCollection],
+      tasks: [cachedTask],
+    );
+    expect(saveResult, isA<Success<void>>());
+
+    final collectionsResult = await taskRepository.loadTaskCollections(
+      'account-1',
+    );
+    final collections =
+        (collectionsResult as Success<List<TaskCollection>>).value;
+    expect(collections, hasLength(1));
+    expect(collections.single.displayName, 'Tasks');
+    expect(collections.single.calendarColorHex, '#3D5A47');
+
+    final tasksResult = await taskRepository.loadTasks();
+    final tasks = (tasksResult as Success<List<Task>>).value;
+    expect(tasks, hasLength(1));
+    expect(tasks.single.title, 'Review local cache');
+    expect(tasks.single.dueAt, dueAt);
+    expect(tasks.single.syncStatus, TaskSyncStatus.synced);
+    expect(tasks.single.manualOrder, 7);
+  });
+
+  test('stores and reloads task collection colour metadata', () async {
+    await saveAccount();
+
+    final taskCollection = collection().copyWith(
+      displayName: 'Personal',
+      calendarColorHex: '#8DD7A5',
+      colorSelection: const TaskCollectionPaletteColor('green'),
+      metadataSyncStatus: TaskCollectionMetadataSyncStatus.pendingUpdate,
+    );
+
+    final saveResult = await taskRepository.saveTaskCollection(taskCollection);
+    expect(saveResult, isA<Success<TaskCollection>>());
+
+    final collectionsResult = await taskRepository.loadTaskCollections(
+      'account-1',
+    );
+    final collections =
+        (collectionsResult as Success<List<TaskCollection>>).value;
+    final savedCollection = collections.single;
+    expect(savedCollection.displayName, 'Personal');
+    expect(savedCollection.calendarColorHex, '#8DD7A5');
+    expect(savedCollection.colorSelection, isA<TaskCollectionPaletteColor>());
+    expect(
+      (savedCollection.colorSelection! as TaskCollectionPaletteColor)
+          .paletteKey,
+      'green',
+    );
+    expect(
+      savedCollection.metadataSyncStatus,
+      TaskCollectionMetadataSyncStatus.pendingUpdate,
+    );
+
+    final pendingResult = await taskRepository.loadPendingSyncCollections();
+    final pending = (pendingResult as Success<List<TaskCollection>>).value;
+    expect(pending.single.collectionId, taskCollection.collectionId);
+
+    final customSave = await taskRepository.saveTaskCollection(
+      taskCollection.copyWith(
+        colorSelection: const TaskCollectionCustomColor(212),
+      ),
+    );
+    expect(customSave, isA<Success<TaskCollection>>());
+    final customCollectionsResult = await taskRepository.loadTaskCollections(
+      'account-1',
+    );
+    final customCollection =
+        (customCollectionsResult as Success<List<TaskCollection>>).value.single;
+    expect(customCollection.colorSelection, isA<TaskCollectionCustomColor>());
+    expect(
+      (customCollection.colorSelection! as TaskCollectionCustomColor).hue,
+      212,
+    );
+  });
+
+  test('remote snapshot removes stale synced tasks', () async {
+    await saveAccount();
+
+    final taskCollection = collection();
+    await taskRepository.saveRemoteSnapshot(
+      collections: [taskCollection],
+      tasks: [
+        task(localId: 'remote-1', uid: 'task-1', title: 'Keep me'),
+        task(localId: 'remote-2', uid: 'task-2', title: 'Remove me'),
+      ],
+    );
+
+    await taskRepository.saveRemoteSnapshot(
+      collections: [taskCollection],
+      tasks: [task(localId: 'remote-1', uid: 'task-1', title: 'Keep me')],
+    );
+
+    final tasksResult = await taskRepository.loadTasks();
+    final tasks = (tasksResult as Success<List<Task>>).value;
+
+    expect(tasks, hasLength(1));
+    expect(tasks.single.uid, 'task-1');
+  });
+
+  test(
+    'remote snapshot replaces a task flagged for review with the server copy',
+    () async {
+      await saveAccount();
+      final taskCollection = collection();
+      final original = task(localId: 'remote-1', uid: 'task-1', title: 'Old');
+      await taskRepository.saveRemoteSnapshot(
+        collections: [taskCollection],
+        tasks: [original],
+      );
+      await taskRepository.updateTask(
+        original.copyWith(syncStatus: TaskSyncStatus.syncConflict),
+      );
+
+      await taskRepository.saveRemoteSnapshot(
+        collections: [taskCollection],
+        tasks: [task(localId: 'remote-1', uid: 'task-1', title: 'Server copy')],
+      );
+
+      final saved = (await taskRepository.loadTasks() as Success<List<Task>>)
+          .value
+          .single;
+      expect(saved.title, 'Server copy');
+      expect(saved.syncStatus, TaskSyncStatus.synced);
+    },
+  );
+
+  test(
+    'remote snapshot still keeps a task with changes waiting to sync',
+    () async {
+      await saveAccount();
+      final taskCollection = collection();
+      final original = task(localId: 'remote-1', uid: 'task-1', title: 'Old');
+      await taskRepository.saveRemoteSnapshot(
+        collections: [taskCollection],
+        tasks: [original],
+      );
+      await taskRepository.updateTask(
+        original.copyWith(
+          title: 'Local edit',
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        ),
+      );
+
+      await taskRepository.saveRemoteSnapshot(
+        collections: [taskCollection],
+        tasks: [task(localId: 'remote-1', uid: 'task-1', title: 'Server copy')],
+      );
+
+      final saved = (await taskRepository.loadTasks() as Success<List<Task>>)
+          .value
+          .single;
+      expect(saved.title, 'Local edit');
+      expect(saved.syncStatus, TaskSyncStatus.pendingUpdate);
+    },
+  );
+
+  test('remote snapshot rekeys a created task when the server href uses different encoding', () async {
+    await saveAccount();
+
+    final work = collection().copyWith(
+      collectionId: 'https://example.com/dav/user@example.com/work/',
+      collectionUrl: Uri.parse(
+        'https://example.com/dav/user@example.com/work/',
+      ),
+    );
+    const uid = 'orlin-account-1-created@local';
+    const createdLocalId =
+        'https://example.com/dav/user@example.com/work/'
+        'orlin-account-1-created%40local.ics';
+    const refreshedLocalId =
+        'https://example.com/dav/user%40example.com/work/'
+        'orlin-account-1-created%40local.ics';
+    final createdAt = DateTime.utc(2026, 7, 20, 12, 57, 48);
+
+    await taskRepository.saveRemoteSnapshot(
+      collections: [work],
+      tasks: [
+        Task(
+          localId: createdLocalId,
+          accountId: 'account-1',
+          collectionId: work.collectionId,
+          remoteUri: Uri.parse(createdLocalId),
+          uid: uid,
+          etag: '"etag-1"',
+          title: 'Set up session',
+          status: TaskStatus.needsAction,
+          createdAt: createdAt,
+          updatedAt: createdAt,
+          lastSyncedAt: createdAt,
+          syncStatus: TaskSyncStatus.synced,
+        ),
+      ],
+    );
+
+    await taskRepository.saveRemoteSnapshot(
+      collections: [work],
+      tasks: [
+        Task(
+          localId: refreshedLocalId,
+          accountId: 'account-1',
+          collectionId: work.collectionId,
+          remoteUri: Uri.parse(refreshedLocalId),
+          uid: uid,
+          etag: '"etag-1"',
+          title: 'Set up session',
+          status: TaskStatus.needsAction,
+          createdAt: createdAt,
+          updatedAt: createdAt,
+          lastSyncedAt: createdAt.add(const Duration(minutes: 1)),
+          syncStatus: TaskSyncStatus.synced,
+        ),
+      ],
+    );
+
+    final tasksResult = await taskRepository.loadTasks();
+    final tasks = (tasksResult as Success<List<Task>>).value;
+
+    expect(tasks, hasLength(1));
+    expect(tasks.single.localId, refreshedLocalId);
+    expect(tasks.single.remoteUri, Uri.parse(refreshedLocalId));
+    expect(tasks.single.collectionId, work.collectionId);
+    expect(tasks.single.uid, uid);
+  });
+
+  test(
+    'remote snapshot keeps newer local synced task over older remote copy',
+    () async {
+      await saveAccount();
+
+      final taskCollection = collection();
+      final originalUpdatedAt = DateTime.utc(2026, 6, 23, 9);
+      final localUpdatedAt = DateTime.utc(2026, 6, 23, 10);
+      final remoteStaleUpdatedAt = DateTime.utc(2026, 6, 23, 9, 30);
+      const localId = 'https://example.com/calendars/demo/tasks/task-1.ics';
+
+      await taskRepository.saveRemoteSnapshot(
+        collections: [taskCollection],
+        tasks: [
+          Task(
+            localId: localId,
+            accountId: 'account-1',
+            collectionId: 'collection-1',
+            remoteUri: Uri.parse(localId),
+            uid: 'task-1',
+            etag: '"etag-1"',
+            title: 'Premium Bonds',
+            status: TaskStatus.needsAction,
+            createdAt: originalUpdatedAt,
+            updatedAt: originalUpdatedAt,
+            lastSyncedAt: originalUpdatedAt,
+            syncStatus: TaskSyncStatus.synced,
+          ),
+        ],
+      );
+
+      await taskRepository.updateTask(
+        Task(
+          localId: localId,
+          accountId: 'account-1',
+          collectionId: 'collection-1',
+          remoteUri: Uri.parse(localId),
+          uid: 'task-1',
+          etag: '"etag-2"',
+          title: 'Premium Bonds',
+          status: TaskStatus.completed,
+          completedAt: localUpdatedAt,
+          createdAt: originalUpdatedAt,
+          updatedAt: localUpdatedAt,
+          lastSyncedAt: localUpdatedAt,
+          syncStatus: TaskSyncStatus.synced,
+        ),
+      );
+
+      await taskRepository.saveRemoteSnapshot(
+        collections: [taskCollection],
+        tasks: [
+          Task(
+            localId: localId,
+            accountId: 'account-1',
+            collectionId: 'collection-1',
+            remoteUri: Uri.parse(localId),
+            uid: 'task-1',
+            etag: '"etag-1"',
+            title: 'Premium Bonds',
+            status: TaskStatus.needsAction,
+            createdAt: originalUpdatedAt,
+            updatedAt: remoteStaleUpdatedAt,
+            lastSyncedAt: DateTime.utc(2026, 6, 23, 10, 1),
+            syncStatus: TaskSyncStatus.synced,
+          ),
+        ],
+      );
+
+      final tasksResult = await taskRepository.loadTasks();
+      final tasks = (tasksResult as Success<List<Task>>).value;
+
+      expect(tasks, hasLength(1));
+      expect(tasks.single.status, TaskStatus.completed);
+      expect(tasks.single.completedAt, localUpdatedAt);
+      expect(tasks.single.updatedAt, localUpdatedAt);
+      expect(tasks.single.etag, '"etag-2"');
+    },
+  );
+
+  test(
+    'remote snapshot skips unchanged synced task rows when etag matches',
+    () async {
+      await saveAccount();
+
+      final taskCollection = collection();
+      const localId = 'https://example.com/calendars/demo/tasks/task-1.ics';
+      final originalSyncedAt = DateTime.utc(2026, 6, 23, 9);
+      final originalUpdatedAt = DateTime.utc(2026, 6, 23, 8, 30);
+
+      await taskRepository.saveRemoteSnapshot(
+        collections: [taskCollection],
+        tasks: [
+          Task(
+            localId: localId,
+            accountId: 'account-1',
+            collectionId: 'collection-1',
+            remoteUri: Uri.parse(localId),
+            uid: 'task-1',
+            etag: '"etag-1"',
+            title: 'Keep row',
+            status: TaskStatus.needsAction,
+            createdAt: originalUpdatedAt,
+            updatedAt: originalUpdatedAt,
+            lastSyncedAt: originalSyncedAt,
+            syncStatus: TaskSyncStatus.synced,
+          ),
+        ],
+      );
+
+      final firstRow = database.raw.select(
+        'SELECT updated_at, last_synced_at FROM tasks WHERE local_id = ?',
+        [localId],
+      ).single;
+
+      await taskRepository.saveRemoteSnapshot(
+        collections: [
+          TaskCollection(
+            collectionId: taskCollection.collectionId,
+            accountId: taskCollection.accountId,
+            displayName: taskCollection.displayName,
+            collectionUrl: taskCollection.collectionUrl,
+            calendarColorHex: taskCollection.calendarColorHex,
+            ctag: 'ctag-2',
+            syncToken: 'sync-2',
+            lastSyncedAt: DateTime.utc(2026, 6, 23, 10),
+          ),
+        ],
+        tasks: [
+          Task(
+            localId: localId,
+            accountId: 'account-1',
+            collectionId: 'collection-1',
+            remoteUri: Uri.parse(localId),
+            uid: 'task-1',
+            etag: '"etag-1"',
+            title: 'Keep row',
+            status: TaskStatus.needsAction,
+            createdAt: originalUpdatedAt,
+            updatedAt: DateTime.utc(2026, 6, 23, 9, 45),
+            lastSyncedAt: DateTime.utc(2026, 6, 23, 10),
+            syncStatus: TaskSyncStatus.synced,
+          ),
+        ],
+      );
+
+      final secondRow = database.raw.select(
+        'SELECT updated_at, last_synced_at FROM tasks WHERE local_id = ?',
+        [localId],
+      ).single;
+
+      expect(secondRow['updated_at'], firstRow['updated_at']);
+      expect(secondRow['last_synced_at'], firstRow['last_synced_at']);
+    },
+  );
+
+  test('delete hides synced tasks and queues remote deletion', () async {
+    await saveAccount();
+
+    final taskCollection = collection();
+    final cachedTask = task(
+      localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
+      uid: 'task-1',
+      title: 'Delete remotely',
+    );
+    await taskRepository.saveRemoteSnapshot(
+      collections: [taskCollection],
+      tasks: [cachedTask],
+    );
+
+    final deleteResult = await taskRepository.deleteTask(cachedTask.localId);
+    expect(deleteResult, isA<Success<void>>());
+
+    final visibleTasksResult = await taskRepository.loadTasks();
+    final visibleTasks = (visibleTasksResult as Success<List<Task>>).value;
+    expect(visibleTasks, isEmpty);
+
+    final rows = database.raw.select(
+      'SELECT sync_status FROM tasks WHERE local_id = ?',
+      [cachedTask.localId],
+    );
+    expect(rows.single['sync_status'], TaskSyncStatus.pendingDelete.name);
+  });
+
+  test('delete removes unsynced pending creates', () async {
+    await saveAccount();
+
+    final taskCollection = collection();
+    await taskRepository.saveRemoteSnapshot(
+      collections: [taskCollection],
+      tasks: const [],
+    );
+    final now = DateTime.utc(2026, 6, 23, 10);
+    final cachedTask = Task(
+      localId: 'local-1',
+      accountId: 'account-1',
+      collectionId: 'collection-1',
+      uid: 'local-1',
+      title: 'Draft only',
+      status: TaskStatus.needsAction,
+      createdAt: now,
+      updatedAt: now,
+      syncStatus: TaskSyncStatus.pendingCreate,
+    );
+    await taskRepository.createTask(cachedTask);
+
+    final deleteResult = await taskRepository.deleteTask(cachedTask.localId);
+    expect(deleteResult, isA<Success<void>>());
+
+    final rows = database.raw.select(
+      'SELECT sync_status FROM tasks WHERE local_id = ?',
+      [cachedTask.localId],
+    );
+    expect(rows, isEmpty);
+  });
+}
