@@ -32,6 +32,8 @@ Primary documentation:
 - `docs/GIT.md` describes branch, commit and release tag workflow.
 - `docs/VERSIONING.md` describes version names, build numbers and release tags.
 - `docs/WINGET.md` tracks Windows package publication requirements.
+- `docs/STORE-RELEASE-CHECKLIST.md` separates automated release gates from the
+  account, signing, device and store tasks the publisher must complete.
 - `TODO.md` tracks the current milestone.
 
 Supported version 1 platforms:
@@ -236,10 +238,11 @@ flutter build windows --release
 The release bundle is written to:
 
 ```text
-build\windows\x64\runner\Release\
+build\windows\<x64|arm64>\runner\Release\
 ```
 
-Distribute the whole `Release` directory, not only `orlin_tasks.exe`. The bundle
+Distribute the whole architecture-specific `Release` directory, not only
+`orlin_tasks.exe`. The bundle
 must include `orlin_tasks.exe`, `flutter_windows.dll`, `data\`,
 `flutter_secure_storage_windows_plugin.dll` and `sqlite3.dll`. The `data` directory
 contains the AOT library, ICU data and Flutter assets, including bundled fonts and

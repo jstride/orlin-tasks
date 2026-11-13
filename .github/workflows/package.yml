@@ -1,0 +1,150 @@
+name: Package rehearsal
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.7
+
+jobs:
+  android:
+    name: Android release rehearsal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Create disposable CI signing key
+        shell: bash
+        run: |
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/ci-upload.jks" \
+            -storepass ci-password -keypass ci-password -alias ci-upload \
+            -keyalg RSA -keysize 2048 -validity 2 \
+            -dname "CN=Orlin CI, O=Sindorin, C=AU"
+          printf '%s\n' \
+            'storePassword=ci-password' \
+            'keyPassword=ci-password' \
+            'keyAlias=ci-upload' \
+            "storeFile=$RUNNER_TEMP/ci-upload.jks" > android/key.properties
+      - run: flutter pub get
+      - run: flutter build apk --release --split-per-abi
+      - run: flutter build appbundle --release
+      - name: Upload Android rehearsal packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-rehearsal
+          path: |
+            build/app/outputs/flutter-apk/*-release.apk
+            build/app/outputs/bundle/release/*.aab
+          retention-days: 7
+          if-no-files-found: error
+
+  windows:
+    name: Windows ${{ matrix.arch }} release rehearsal
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Verify and archive bundle
+        shell: pwsh
+        run: >-
+          ./tool/release/package_windows.ps1
+          -Architecture '${{ matrix.arch }}'
+          -Version 'rehearsal-${{ github.run_number }}'
+          -OutputDirectory '${{ runner.temp }}/packages'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-${{ matrix.arch }}-rehearsal
+          path: ${{ runner.temp }}/packages/*
+          retention-days: 7
+          if-no-files-found: error
+
+  macos:
+    name: macOS ${{ matrix.arch }} release rehearsal
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            binary_arch: arm64
+          - arch: x64
+            runner: macos-15-intel
+            binary_arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: Verify architecture and archive app
+        shell: bash
+        run: |
+          app='build/macos/Build/Products/Release/orlin tasks.app'
+          test -d "$app"
+          file "$app/Contents/MacOS/orlin tasks" | tee architecture.txt
+          grep -q '${{ matrix.binary_arch }}' architecture.txt
+          ditto -c -k --sequesterRsrc --keepParent "$app" \
+            "$RUNNER_TEMP/orlin-tasks-rehearsal-macos-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos-${{ matrix.arch }}-rehearsal
+          path: ${{ runner.temp }}/orlin-tasks-rehearsal-macos-${{ matrix.arch }}.zip
+          retention-days: 7
+          if-no-files-found: error
+
+  ios:
+    name: iOS unsigned archive rehearsal
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: Archive unsigned verification app
+        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app "$RUNNER_TEMP/orlin-tasks-ios-unsigned.zip"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ios-unsigned-rehearsal
+          path: ${{ runner.temp }}/orlin-tasks-ios-unsigned.zip
+          retention-days: 7
+          if-no-files-found: error
+
