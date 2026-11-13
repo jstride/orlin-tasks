@@ -12,6 +12,8 @@ permissions:
 
 env:
   FLUTTER_VERSION: 3.47.7
+  # Keep release preflight consistent with the integration-test fixture zone.
+  TZ: Australia/Perth
 
 jobs:
   preflight:

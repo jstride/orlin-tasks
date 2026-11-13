@@ -21,6 +21,14 @@ void main() {
     }
   });
 
+  test('Linux validation declares the integration fixture timezone', () {
+    expect(read('.github/workflows/ci.yml'), contains('TZ: Australia/Perth'));
+    expect(
+      read('.github/workflows/release.yml'),
+      contains('TZ: Australia/Perth'),
+    );
+  });
+
   test('package and release workflows cover both Windows architectures', () {
     for (final path in [
       '.github/workflows/package.yml',
