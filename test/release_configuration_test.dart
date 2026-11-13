@@ -39,7 +39,40 @@ void main() {
       expect(workflow, contains('windows-11-arm'), reason: path);
       expect(workflow, contains('arch: x64'), reason: path);
       expect(workflow, contains('arch: arm64'), reason: path);
+      expect(workflow, contains('architecture: x64'), reason: path);
+      expect(
+        workflow,
+        contains('Force ARM64 Dart SDK and engine'),
+        reason: path,
+      );
     }
+  });
+
+  test('release builds include required platform compatibility settings', () {
+    final gradle = read('android/app/build.gradle.kts');
+    expect(gradle, contains('isCoreLibraryDesugaringEnabled = true'));
+    expect(gradle, contains('coreLibraryDesugaring('));
+
+    final cmake = read('windows/CMakeLists.txt');
+    expect(
+      cmake,
+      contains('_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNING'),
+    );
+  });
+
+  test('project is licensed under MPL 2.0', () {
+    expect(read('LICENSE'), startsWith('Mozilla Public License Version 2.0'));
+    expect(read('README.md'), contains('Mozilla Public License 2.0'));
+    expect(read('pubspec.yaml'), contains('- LICENSE'));
+    expect(read('lib/main.dart'), contains('_registerAppLicense()'));
+    expect(
+      read('lib/app/startup/startup_content.dart'),
+      contains('https://github.com/jstride/orlin-tasks'),
+    );
+    expect(
+      read('docs/STORE-RELEASE-CHECKLIST.md'),
+      isNot(contains('currently AGPL-3.0')),
+    );
   });
 
   test('package and release workflows cover Apple Silicon and Intel macOS', () {
@@ -70,4 +103,3 @@ void main() {
     expect(checklist, contains('macOS direct and Mac App Store'));
   });
 }
-

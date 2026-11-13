@@ -86,3 +86,10 @@ A pull request should include:
 - Screenshots for meaningful UI changes.
 - Test evidence.
 - Documentation updates when behaviour, workflows or architecture change.
+
+## Licence of Contributions
+
+Unless explicitly agreed otherwise before submission, contributions are
+provided under the Mozilla Public License 2.0, the same licence that governs
+the project. Contributors must have the right to submit their work and must
+preserve applicable third-party copyright and licence notices.

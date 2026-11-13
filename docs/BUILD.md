@@ -21,6 +21,18 @@ All workflows pin Flutter 3.47.7 and GitHub Actions by commit SHA. Dependency
 resolution must not modify `pubspec.lock`. Pull-request jobs never receive
 release credentials.
 
+Flutter does not publish a complete Windows ARM64 SDK archive. The Windows ARM
+job therefore installs the official x64 archive under emulation, removes its
+Dart architecture stamp and lets Flutter fetch the native ARM64 Dart SDK and
+engine before building. Keep the x64 and ARM64 Flutter caches separate.
+
+Android enables core-library desugaring because scheduled notifications require
+it. Windows temporarily defines
+`_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNING` because the notification
+plugin still uses C++/WinRT's experimental coroutine compatibility headers and
+Visual Studio 18 otherwise treats their deprecation as an error. Remove that
+definition when the pinned plugin no longer includes those headers.
+
 ## Local Cleanup Script
 
 Use `dev_scripts/windows/clean_validate_run.ps1` or
