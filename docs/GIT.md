@@ -64,6 +64,10 @@ Use tags to drive release channels:
 
 Production tags must match `pubspec.yaml` version names.
 
+Tag workflows build from the tagged commit. `alpha` is intended for internal
+validation; `beta` and `prod` GitHub environments require human approval before
+signing or publishing. Release tags are never created by the workflow itself.
+
 ## Protected History
 
 Protect `main` and production release branches. Do not force-push shared branches
@@ -71,3 +75,7 @@ unless everyone working on the branch has agreed.
 
 Release tags should be immutable. If a release build is wrong, create a new patch
 version rather than moving an existing production tag.
+
+Pull-request workflows have read-only repository access and receive no signing
+credentials. Do not add release secrets to plaintext variables, workflow files,
+local credential examples or issue comments.

@@ -8,8 +8,8 @@ through winget.
 Before submitting to winget:
 
 - Publish a production GitHub Release for a `vX.Y.Z` tag.
-- Attach a Windows release archive containing the full Flutter `Release`
-  directory.
+- Attach SignPath-signed Windows release archives containing the full Flutter
+  `Release` directory for x64 and ARM64.
 - Include checksums for release artifacts.
 - Confirm the executable icon, SQLite DLL and secure-storage plugin DLL are
   present in the archive.
@@ -39,7 +39,7 @@ The winget manifest needs:
 - Download URL for the release artifact.
 - SHA256 hash of the artifact.
 - Installer type.
-- Architecture, initially `x64` for Windows desktop builds.
+- Nested installer entries for `x64` and `arm64`.
 - License metadata.
 - Tags such as `tasks`, `caldav`, `productivity` and `privacy`.
 
@@ -59,7 +59,13 @@ Do not submit alpha, beta or daily builds to winget.
 
 ## Signing
 
-Unsigned builds may trigger Windows trust warnings. Before broad distribution,
-document and configure code signing through the protected production release
-environment.
+GitHub/winget artifacts use SignPath Foundation Authenticode signing and must be
+timestamped and verified before release. Microsoft Store MSIX submissions follow
+a separate path and are re-signed by Microsoft after certification. Unsigned
+package-rehearsal artifacts are never eligible for winget submission.
+
+The first manifest is submitted manually after both architecture packages have
+been installed and verified. Later updates may be automated with a fine-grained
+token or GitHub App limited to Orlin's winget fork; release workflows must not
+receive broad access to the maintainer's other repositories.
 

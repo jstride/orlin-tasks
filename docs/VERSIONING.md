@@ -22,8 +22,11 @@ should be `1.0.0`.
 
 ## Build Numbers
 
-Build numbers must increase for promoted release builds. Use GitHub run numbers
-for automated builds when practical, but keep production build numbers monotonic.
+Build numbers must increase for promoted release builds. Tagged automation uses
+the GitHub run number as Flutter's `--build-number`; the value in `pubspec.yaml`
+remains the local/default build number. Never rerun an already uploaded Apple or
+Google build with a reused build number: create a new workflow run or increment
+the source version.
 
 Examples:
 
@@ -56,5 +59,7 @@ When preparing a production release:
 2. Update release notes.
 3. Run analyze, tests and release builds.
 4. Tag the release as `vX.Y.Z`.
-5. Publish the GitHub Release.
+5. Approve the protected production environment after reviewing the exact commit.
+6. Verify store uploads, signed artifacts, checksums and provenance.
+7. Publish or promote the store releases after their test tracks pass.
 
