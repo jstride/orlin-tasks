@@ -10,13 +10,17 @@ void main() {
     final launchBackgroundV21 = File(
       'android/app/src/main/res/drawable-v21/launch_background.xml',
     ).readAsStringSync();
+    final colors = File(
+      'android/app/src/main/res/values/colors.xml',
+    ).readAsStringSync();
     final styles = File('android/app/src/main/res/values/styles.xml')
         .readAsStringSync();
     final nightStyles = File('android/app/src/main/res/values-night/styles.xml')
         .readAsStringSync();
 
-    expect(launchBackground, contains('#0F1512'));
-    expect(launchBackgroundV21, contains('#0F1512'));
+    expect(launchBackground, contains('@color/launch_background'));
+    expect(launchBackgroundV21, contains('@color/launch_background'));
+    expect(colors, contains('<color name="launch_background">#0F1512</color>'));
     expect(launchBackgroundV21, isNot(contains('?android:colorBackground')));
     expect(styles, contains('<item name="android:windowBackground">#0F1512'));
     expect(

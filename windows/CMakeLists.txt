@@ -36,7 +36,7 @@ add_definitions(-DUNICODE -D_UNICODE)
 # experimental coroutine compatibility headers. Visual Studio 18 promotes the
 # deprecation diagnostic to an error, so retain compatibility until the
 # plugin moves fully to the standard C++20 coroutine headers.
-add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNING)
+add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 
 # Compilation settings that should be applied to most targets.
 #

@@ -139,7 +139,10 @@ jobs:
           if ($env:PROCESSOR_ARCHITECTURE -ne 'ARM64') {
             throw "Expected a native ARM64 runner, got $env:PROCESSOR_ARCHITECTURE"
           }
-          $flutterRoot = "${{ steps.flutter.outputs['CACHE-PATH'] }}"
+          $flutterRoot = $env:FLUTTER_ROOT
+          if (-not $flutterRoot -or -not (Test-Path -LiteralPath "$flutterRoot\bin\internal\update_dart_sdk.ps1")) {
+            throw "Flutter SDK root is invalid: $flutterRoot"
+          }
           Remove-Item -LiteralPath "$flutterRoot\bin\cache\engine-dart-sdk.stamp" -Force -ErrorAction SilentlyContinue
           & "$flutterRoot\bin\internal\update_dart_sdk.ps1"
           if ($LASTEXITCODE -ne 0) { throw 'ARM64 Dart SDK update failed' }

@@ -45,6 +45,12 @@ void main() {
         contains('Force ARM64 Dart SDK and engine'),
         reason: path,
       );
+      expect(workflow, contains(r'$env:FLUTTER_ROOT'), reason: path);
+      expect(
+        workflow,
+        isNot(contains("steps.flutter.outputs['CACHE-PATH']")),
+        reason: path,
+      );
     }
   });
 
@@ -56,7 +62,7 @@ void main() {
     final cmake = read('windows/CMakeLists.txt');
     expect(
       cmake,
-      contains('_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNING'),
+      contains('_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS'),
     );
   });
 
