@@ -28,7 +28,7 @@ engine before building. Keep the x64 and ARM64 Flutter caches separate.
 
 Android enables core-library desugaring because scheduled notifications require
 it. Windows temporarily defines
-`_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNING` because the notification
+`_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` because the notification
 plugin still uses C++/WinRT's experimental coroutine compatibility headers and
 Visual Studio 18 otherwise treats their deprecation as an error. Remove that
 definition when the pinned plugin no longer includes those headers.
