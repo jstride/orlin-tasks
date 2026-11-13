@@ -19,6 +19,14 @@ The app does not include telemetry, analytics, advertising SDKs or proprietary c
 sync. User data should only leave the device through the CalDAV accounts configured
 by the user.
 
+## Licence
+
+Orlin Tasks is open-source software licensed under the
+[Mozilla Public License 2.0](LICENSE). Official signed builds may be sold through
+app stores; recipients retain the MPL rights to the corresponding source code.
+The MPL does not grant rights to the Orlin or Sindorin names, logos or other
+project branding.
+
 ## Development
 
 Primary documentation:

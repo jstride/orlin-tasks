@@ -43,7 +43,7 @@ jobs:
       - run: flutter build apk --release --split-per-abi
       - run: flutter build appbundle --release
       - name: Upload Android rehearsal packages
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: android-rehearsal
           path: |
@@ -66,11 +66,35 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - id: flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
+          # Flutter publishes an x64 Windows SDK archive. On the native ARM64
+          # runner it is installed under emulation, then converted below.
+          architecture: x64
           cache: true
+          cache-key: flutter-windows-${{ matrix.arch }}-${{ env.FLUTTER_VERSION }}
+      - name: Force ARM64 Dart SDK and engine
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'ARM64') {
+            throw "Expected a native ARM64 runner, got $env:PROCESSOR_ARCHITECTURE"
+          }
+          $flutterRoot = "${{ steps.flutter.outputs['CACHE-PATH'] }}"
+          Remove-Item -LiteralPath "$flutterRoot\bin\cache\engine-dart-sdk.stamp" -Force -ErrorAction SilentlyContinue
+          & "$flutterRoot\bin\internal\update_dart_sdk.ps1"
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64 Dart SDK update failed' }
+          $dartVersion = & "$flutterRoot\bin\dart.bat" --version 2>&1 | Out-String
+          Write-Host $dartVersion
+          if ($dartVersion -notmatch 'windows_arm64') {
+            throw "Expected an ARM64 Dart SDK, got: $dartVersion"
+          }
+          & "$flutterRoot\bin\flutter.bat" precache --windows
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64 Flutter engine precache failed' }
       - run: flutter pub get
       - run: flutter build windows --release
       - name: Verify and archive bundle
@@ -80,7 +104,7 @@ jobs:
           -Architecture '${{ matrix.arch }}'
           -Version 'rehearsal-${{ github.run_number }}'
           -OutputDirectory '${{ runner.temp }}/packages'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows-${{ matrix.arch }}-rehearsal
           path: ${{ runner.temp }}/packages/*
@@ -119,7 +143,7 @@ jobs:
           grep -q '${{ matrix.binary_arch }}' architecture.txt
           ditto -c -k --sequesterRsrc --keepParent "$app" \
             "$RUNNER_TEMP/orlin-tasks-rehearsal-macos-${{ matrix.arch }}.zip"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: macos-${{ matrix.arch }}-rehearsal
           path: ${{ runner.temp }}/orlin-tasks-rehearsal-macos-${{ matrix.arch }}.zip
@@ -141,7 +165,7 @@ jobs:
       - run: flutter build ios --release --no-codesign
       - name: Archive unsigned verification app
         run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app "$RUNNER_TEMP/orlin-tasks-ios-unsigned.zip"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ios-unsigned-rehearsal
           path: ${{ runner.temp }}/orlin-tasks-ios-unsigned.zip

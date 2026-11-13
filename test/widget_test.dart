@@ -2095,6 +2095,8 @@ void main() {
     );
     expect(find.text('Legal'), findsOneWidget);
     expect(find.text('Privacy policy'), findsOneWidget);
+    expect(find.text('Source code'), findsOneWidget);
+    expect(find.text('github.com/jstride/orlin-tasks'), findsOneWidget);
     expect(find.text('Open-source licenses'), findsOneWidget);
     expect(find.bySemanticsLabel('orlin mark'), findsOneWidget);
     // The selected Settings cog trims its weight with GRAD -25 (same size).

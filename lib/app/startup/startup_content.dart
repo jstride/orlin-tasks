@@ -13409,6 +13409,29 @@ class _AboutSettingsContent extends ConsumerWidget {
               ),
               Divider(height: 1, color: colorScheme.outlineVariant),
               _ResponsiveActionRow(
+                tooltip: 'Copy source repository URL',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Source code'),
+                  subtitle: const Text('github.com/jstride/orlin-tasks'),
+                  trailing: const Icon(Symbols.content_copy),
+                  onTap: () async {
+                    await Clipboard.setData(
+                      const ClipboardData(
+                        text: 'https://github.com/jstride/orlin-tasks',
+                      ),
+                    );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Source repository URL copied'),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              Divider(height: 1, color: colorScheme.outlineVariant),
+              _ResponsiveActionRow(
                 tooltip: 'Open open-source licenses',
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,

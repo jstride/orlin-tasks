@@ -11,10 +11,10 @@ Never paste a secret, certificate or recovery code into this file or an issue.
       public.** Use GitHub secret scanning plus an independent history scanner;
       remove exposed material from history and rotate it before changing
       visibility.
-- [ ] **[Maintainer] Confirm the source licence before accepting outside
-      contributions.** The repository is currently AGPL-3.0. Review whether the
-      client should instead use MPL-2.0 for simpler App Store distribution. A
-      relicence requires permission from every copyright holder.
+- [x] **[Maintainer] Use MPL-2.0 for source and official paid store builds.** Preserve
+      recipients' access to the corresponding tagged source and do not use a
+      proprietary commercial dual licence. Confirm ownership of all existing
+      contributions before accepting outside contributions.
 - [ ] **[Maintainer] Confirm Sindorin's legal publisher identity.** Record the legal
       entity name, D-U-N-S number, registered address, domain email, public
       website, support address and the person authorised to accept store terms.
