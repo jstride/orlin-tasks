@@ -54,6 +54,22 @@ void main() {
     }
   });
 
+  test('production releases generate WinGet manifests for GitHub ZIPs', () {
+    final workflow = read('.github/workflows/release.yml');
+    final generator = read('tool/release/generate_winget_manifests.ps1');
+
+    expect(workflow, contains('name: Generate WinGet manifests'));
+    expect(workflow, contains('WINDOWS_PUBLISHER_NAME'));
+    expect(workflow, contains('release-winget'));
+    expect(workflow, contains('needs: [preflight, android, windows, winget,'));
+    expect(generator, contains("InstallerType: zip"));
+    expect(generator, contains('NestedInstallerType: portable'));
+    expect(generator, contains('PortableCommandAlias: orlin-tasks'));
+    expect(generator, contains('Architecture: x64'));
+    expect(generator, contains('Architecture: arm64'));
+    expect(generator, contains('releases/download/\$Tag'));
+  });
+
   test('release builds include required platform compatibility settings', () {
     final gradle = read('android/app/build.gradle.kts');
     expect(gradle, contains('isCoreLibraryDesugaringEnabled = true'));
@@ -64,6 +80,13 @@ void main() {
       cmake,
       contains('_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS'),
     );
+  });
+
+  test('Windows binary metadata is suitable for signing policy checks', () {
+    final resources = read('windows/runner/Runner.rc');
+    expect(resources, contains('VALUE "CompanyName", "Sindorin"'));
+    expect(resources, contains('VALUE "ProductName", "Orlin Tasks"'));
+    expect(resources, contains('VALUE "FileDescription", "Orlin Tasks"'));
   });
 
   test('project is licensed under MPL 2.0', () {

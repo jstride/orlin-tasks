@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.sindorin.orlin.tasks" "\0"
-            VALUE "FileDescription", "orlin tasks" "\0"
+            VALUE "CompanyName", "Sindorin" "\0"
+            VALUE "FileDescription", "Orlin Tasks" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "com.sindorin.orlin.tasks" "\0"
+            VALUE "InternalName", "OrlinTasks" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 Sindorin. All rights reserved." "\0"
             VALUE "OriginalFilename", "orlin_tasks.exe" "\0"
-            VALUE "ProductName", "orlin tasks" "\0"
+            VALUE "ProductName", "Orlin Tasks" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

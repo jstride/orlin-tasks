@@ -166,6 +166,7 @@ jobs:
           path: build/windows/${{ matrix.arch }}/runner/Release
           retention-days: 1
           if-no-files-found: error
+
       - name: Sign Windows bundle through SignPath
         uses: signpath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092 # v3
         with:
@@ -195,6 +196,57 @@ jobs:
         with:
           name: release-windows-${{ matrix.arch }}
           path: ${{ runner.temp }}/packages/*
+          retention-days: 14
+          if-no-files-found: error
+
+  winget:
+    name: Generate WinGet manifests
+    needs: [preflight, windows]
+    runs-on: windows-2025
+    environment: ${{ needs.preflight.outputs.channel }}
+    steps:
+      - if: needs.preflight.outputs.channel == 'prod'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - if: needs.preflight.outputs.channel == 'prod'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: release-windows-*
+          path: ${{ runner.temp }}/windows
+          merge-multiple: true
+      - name: Generate manifests for signed GitHub Release ZIPs
+        if: needs.preflight.outputs.channel == 'prod'
+        shell: pwsh
+        env:
+          WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
+          WINGET_PACKAGE_ID: ${{ vars.WINGET_PACKAGE_ID }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_PUBLISHER_NAME)) {
+            throw 'WINDOWS_PUBLISHER_NAME is required in the prod environment'
+          }
+          $packageId = $env:WINGET_PACKAGE_ID
+          if ([string]::IsNullOrWhiteSpace($packageId)) {
+            $packageId = 'Sindorin.OrlinTasks'
+          }
+          $x64Candidates = @(Get-ChildItem -LiteralPath '${{ runner.temp }}/windows' -Filter '*-windows-x64-portable.zip')
+          $arm64Candidates = @(Get-ChildItem -LiteralPath '${{ runner.temp }}/windows' -Filter '*-windows-arm64-portable.zip')
+          if ($x64Candidates.Count -ne 1) { throw "Expected one x64 archive, found $($x64Candidates.Count)" }
+          if ($arm64Candidates.Count -ne 1) { throw "Expected one ARM64 archive, found $($arm64Candidates.Count)" }
+          ./tool/release/generate_winget_manifests.ps1 `
+            -Version '${{ needs.preflight.outputs.version }}' `
+            -Tag '${{ github.ref_name }}' `
+            -Publisher $env:WINDOWS_PUBLISHER_NAME `
+            -PackageIdentifier $packageId `
+            -X64Archive $x64Candidates[0].FullName `
+            -Arm64Archive $arm64Candidates[0].FullName `
+            -OutputDirectory '${{ runner.temp }}/winget'
+      - if: needs.preflight.outputs.channel != 'prod'
+        run: echo "WinGet manifests are generated for production releases only."
+      - if: needs.preflight.outputs.channel == 'prod'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-winget
+          path: ${{ runner.temp }}/winget/*.yaml
           retention-days: 14
           if-no-files-found: error
 
@@ -347,7 +399,7 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    needs: [preflight, android, windows, macos, ios]
+    needs: [preflight, android, windows, winget, macos, ios]
     runs-on: ubuntu-24.04
     environment: ${{ needs.preflight.outputs.channel }}
     permissions:
@@ -376,5 +428,6 @@ jobs:
         run: |
           args=(--verify-tag --generate-notes)
           [[ "$PRERELEASE" == true ]] && args+=(--prerelease)
+          args+=(--notes "Code signing policy: https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/CODE-SIGNING-POLICY.md")
           gh release create "$GITHUB_REF_NAME" "${args[@]}" dist/*
 
