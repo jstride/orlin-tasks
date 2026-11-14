@@ -93,7 +93,7 @@ void main() {
     }
   });
 
-  test('windows keeps the production app id title and icon resource', () {
+  test('windows keeps production publisher title and icon metadata', () {
     final runnerRc = File('windows/runner/Runner.rc').readAsStringSync();
     final runnerCmake = File('windows/runner/CMakeLists.txt')
         .readAsStringSync();
@@ -103,10 +103,10 @@ void main() {
       'lib/infrastructure/notifications/flutter_local_task_notification_gateway.dart',
     ).readAsStringSync();
 
-    expect(runnerRc, contains('VALUE "CompanyName", "$appId"'));
-    expect(runnerRc, contains('VALUE "InternalName", "$appId"'));
-    expect(runnerRc, contains('VALUE "FileDescription", "orlin tasks"'));
-    expect(runnerRc, contains('VALUE "ProductName", "orlin tasks"'));
+    expect(runnerRc, contains('VALUE "CompanyName", "Sindorin"'));
+    expect(runnerRc, contains('VALUE "InternalName", "OrlinTasks"'));
+    expect(runnerRc, contains('VALUE "FileDescription", "Orlin Tasks"'));
+    expect(runnerRc, contains('VALUE "ProductName", "Orlin Tasks"'));
     expect(
       runnerRc,
       contains(
