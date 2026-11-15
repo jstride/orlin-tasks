@@ -149,15 +149,18 @@ Never paste a secret, certificate or recovery code into this file or an issue.
 - [x] **[Maintainer]** Use a Microsoft Partner Center **Company** account for
       `Sindorin Pty Ltd`. Microsoft does not support converting an Individual
       account to Company later.
-- [ ] **[Maintainer]** Create the Microsoft Partner Center Company account and reserve
+- [x] **[Maintainer]** Create the Microsoft Partner Center Company account and reserve
       the Orlin Tasks product name. Store developer registration currently has
       no registration fee. Follow Microsoft's
       [developer-account guidance](https://learn.microsoft.com/windows/apps/publish/partner-center/partner-center-developer-account).
-- [ ] **[Maintainer]** Record the exact Store identity name, publisher ID, publisher
-      display name and product ID as protected GitHub variables.
-- [ ] **[Maintainer]** Produce the Microsoft Store logo set and add an MSIX manifest
-      using the reserved identity. Do not guess or publish placeholder identity
-      values.
+- [x] **[Maintainer]** Record the exact Store package values:
+  - Identity name: `SindorinPtyLtd.orlintasks`
+  - Publisher ID: `CN=07E61984-67E2-4A2A-9A9D-E32162EA87DA`
+  - Publisher display name: `Sindorin Pty Ltd`
+- [ ] **[Maintainer]** Record the Partner Center Product ID in the release records. It
+      is not required in `AppxManifest.xml`.
+- [x] **[Automation]** Generate the Microsoft Store logo set, x64/ARM64 MSIX
+      packages and combined bundle using the reserved identity.
 - [ ] **[Maintainer]** Apply to SignPath Foundation after the public repository and an
       initial release exist. Accept that SignPath Foundation is the certificate
       publisher for its free OSS signing programme and confirm the project still
@@ -174,9 +177,9 @@ Never paste a secret, certificate or recovery code into this file or an issue.
   - `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`
 - [ ] **[Automation]** Refuse a Windows production release unless SignPath
       returns valid, timestamped signatures.
-- [ ] **[Maintainer]** Submit x64 and ARM64 MSIX packages to Microsoft Store; Store MSIX
-      submissions are re-signed by Microsoft and do not need the SignPath
-      certificate.
+- [ ] **[Maintainer]** Submit the combined x64 and ARM64 MSIX bundle to Microsoft
+      Store; Store MSIX submissions are re-signed by Microsoft and do not need
+      the SignPath certificate.
 - [ ] **[Maintainer]** Test Store install/update/uninstall and native notification
       activation separately on x64 and Windows-on-ARM hardware.
 
