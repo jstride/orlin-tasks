@@ -15,9 +15,10 @@ Never paste a secret, certificate or recovery code into this file or an issue.
       recipients' access to the corresponding tagged source and do not use a
       proprietary commercial dual licence. Confirm ownership of all existing
       contributions before accepting outside contributions.
-- [ ] **[Maintainer] Confirm Sindorin's legal publisher identity.** Record the legal
-      entity name, D-U-N-S number, registered address, domain email, public
-      website, support address and the person authorised to accept store terms.
+- [x] **[Maintainer] Confirm the legal publisher name:** `Sindorin Pty Ltd`.
+- [ ] **[Maintainer] Record the remaining publisher details:** D-U-N-S number,
+      registered address, domain email, public website, support address and the
+      person authorised to accept store terms.
 - [ ] **[Maintainer] Publish a full privacy policy at a stable HTTPS URL.** Reconcile
       it with the short in-app policy. It must cover local SQLite data, OS secure
       credential storage, user-selected CalDAV servers, notifications, local
@@ -145,11 +146,10 @@ Never paste a secret, certificate or recovery code into this file or an issue.
 
 ## Windows Store and direct signing
 
-- [ ] **[Maintainer]** Choose the Microsoft Partner Center account type before
-      registration. Use Company only if the release should be published under a
-      registered legal or trade name; Microsoft does not support converting an
-      Individual account to Company later.
-- [ ] **[Maintainer]** Create the chosen Microsoft Partner Center account and reserve
+- [x] **[Maintainer]** Use a Microsoft Partner Center **Company** account for
+      `Sindorin Pty Ltd`. Microsoft does not support converting an Individual
+      account to Company later.
+- [ ] **[Maintainer]** Create the Microsoft Partner Center Company account and reserve
       the Orlin Tasks product name. Store developer registration currently has
       no registration fee. Follow Microsoft's
       [developer-account guidance](https://learn.microsoft.com/windows/apps/publish/partner-center/partner-center-developer-account).
@@ -184,12 +184,13 @@ Never paste a secret, certificate or recovery code into this file or an issue.
 
 - [ ] **[Maintainer]** Complete the first trusted GitHub or Microsoft Store release
       before creating a manifest.
-- [ ] **[Maintainer]** Reserve the stable package identifier `Sindorin.OrlinTasks` and
-      confirm the publisher text matches the signed package metadata.
+- [x] **[Maintainer]** Use the stable package identifier `Sindorin.OrlinTasks` and the
+      publisher text `Sindorin Pty Ltd`; the executable CompanyName uses the
+      same legal publisher name.
 - [x] **[Automation]** Generate one manifest version containing x64 and ARM64
       portable ZIP entries, GitHub Release URLs and SHA-256 hashes.
-- [ ] **[Maintainer]** Add `WINDOWS_PUBLISHER_NAME` to the protected `prod`
-      environment. Optionally override the planned `Sindorin.OrlinTasks`
+- [ ] **[Maintainer]** Add `WINDOWS_PUBLISHER_NAME=Sindorin Pty Ltd` to the protected
+      `prod` environment. Optionally override the planned `Sindorin.OrlinTasks`
       identifier with `WINGET_PACKAGE_ID` before the first public release.
 - [ ] **[Maintainer]** Validate locally with the current winget tooling and submit the
       first `microsoft/winget-pkgs` pull request manually.

@@ -26,9 +26,9 @@ Before submitting to winget:
   present in the archive.
 - Make the source repository and GitHub Release public so WinGet validation can
   download both archives.
-- Set the protected `prod` environment variable `WINDOWS_PUBLISHER_NAME` to the
-  final public publisher text. Optionally set `WINGET_PACKAGE_ID`; otherwise the
-  release workflow uses `Sindorin.OrlinTasks`.
+- Set the protected `prod` environment variable `WINDOWS_PUBLISHER_NAME` to
+  `Sindorin Pty Ltd`. Optionally set `WINGET_PACKAGE_ID`; otherwise the release
+  workflow uses `Sindorin.OrlinTasks`.
 
 ## Package Identity
 
@@ -36,7 +36,7 @@ Choose stable package metadata before first submission:
 
 - Package identifier, currently planned as `Sindorin.OrlinTasks`.
 - Package name, for example `Orlin Tasks`.
-- Publisher name.
+- Publisher name, `Sindorin Pty Ltd`.
 - Description focused on privacy-first CalDAV tasks.
 - Project URL and license URL.
 - Release notes URL.

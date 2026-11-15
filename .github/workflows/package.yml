@@ -33,7 +33,7 @@ jobs:
           keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/ci-upload.jks" \
             -storepass ci-password -keypass ci-password -alias ci-upload \
             -keyalg RSA -keysize 2048 -validity 2 \
-            -dname "CN=Orlin CI, O=Sindorin, C=AU"
+            -dname "CN=Orlin CI, O=Sindorin Pty Ltd, C=AU"
           printf '%s\n' \
             'storePassword=ci-password' \
             'keyPassword=ci-password' \
