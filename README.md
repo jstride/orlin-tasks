@@ -40,6 +40,7 @@ Primary documentation:
 - `docs/GIT.md` describes branch, commit and release tag workflow.
 - `docs/VERSIONING.md` describes version names, build numbers and release tags.
 - `docs/WINGET.md` tracks Windows package publication requirements.
+- `docs/CODE-SIGNING-POLICY.md` records the Windows signing controls and roles.
 - `docs/STORE-RELEASE-CHECKLIST.md` separates automated release gates from the
   account, signing, device and store tasks the publisher must complete.
 - `TODO.md` tracks the current milestone.

@@ -145,8 +145,14 @@ Never paste a secret, certificate or recovery code into this file or an issue.
 
 ## Windows Store and direct signing
 
-- [ ] **[Maintainer]** Create the Microsoft Partner Center organization account and
-      reserve `Sindorin.OrlinTasks`.
+- [ ] **[Maintainer]** Choose the Microsoft Partner Center account type before
+      registration. Use Company only if the release should be published under a
+      registered legal or trade name; Microsoft does not support converting an
+      Individual account to Company later.
+- [ ] **[Maintainer]** Create the chosen Microsoft Partner Center account and reserve
+      the Orlin Tasks product name. Store developer registration currently has
+      no registration fee. Follow Microsoft's
+      [developer-account guidance](https://learn.microsoft.com/windows/apps/publish/partner-center/partner-center-developer-account).
 - [ ] **[Maintainer]** Record the exact Store identity name, publisher ID, publisher
       display name and product ID as protected GitHub variables.
 - [ ] **[Maintainer]** Produce the Microsoft Store logo set and add an MSIX manifest
@@ -154,7 +160,10 @@ Never paste a secret, certificate or recovery code into this file or an issue.
       values.
 - [ ] **[Maintainer]** Apply to SignPath Foundation after the public repository and an
       initial release exist. Accept that SignPath Foundation is the certificate
-      publisher for its free OSS signing programme.
+      publisher for its free OSS signing programme and confirm the project still
+      meets the [Foundation conditions](https://signpath.org/terms).
+- [x] **[Automation]** Publish a code signing policy describing roles, privacy,
+      origin verification and the exact project-owned executable that is signed.
 - [ ] **[Maintainer]** Configure the SignPath artifact rule to Authenticode-sign
       `orlin_tasks.exe` inside the uploaded bundle without re-signing Flutter or
       third-party DLLs.
@@ -177,8 +186,11 @@ Never paste a secret, certificate or recovery code into this file or an issue.
       before creating a manifest.
 - [ ] **[Maintainer]** Reserve the stable package identifier `Sindorin.OrlinTasks` and
       confirm the publisher text matches the signed package metadata.
-- [ ] **[Automation]** Generate one manifest version containing x64 and ARM64
-      installer entries, release URLs and SHA-256 hashes.
+- [x] **[Automation]** Generate one manifest version containing x64 and ARM64
+      portable ZIP entries, GitHub Release URLs and SHA-256 hashes.
+- [ ] **[Maintainer]** Add `WINDOWS_PUBLISHER_NAME` to the protected `prod`
+      environment. Optionally override the planned `Sindorin.OrlinTasks`
+      identifier with `WINGET_PACKAGE_ID` before the first public release.
 - [ ] **[Maintainer]** Validate locally with the current winget tooling and submit the
       first `microsoft/winget-pkgs` pull request manually.
 - [ ] **[Maintainer]** After the first manifest is accepted, add a fine-grained token or
