@@ -7767,84 +7767,78 @@ class _TodayHome extends StatelessWidget {
     final listPane = Material(
       key: const ValueKey('today-list-pane'),
       color: colorScheme.surface,
-      child: DecoratedBox(
-        key: const ValueKey('today-list-pane-frame'),
-        decoration: BoxDecoration(
-          border: hasDetailPane
-              ? Border(right: BorderSide(color: colorScheme.outlineVariant))
-              : null,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: kAppHorizontalContentMargin,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  todayHeader,
-                  const SizedBox(height: 16),
-                  if (accounts.length > 1) ...[
-                    _AccountFilterChips(
-                      accounts: accounts,
-                      selectedAccountId: selectedAccountId,
-                      onChanged: onAccountFilterChanged,
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  _TodayCollectionChipRow(
-                    chips: chipData,
-                    onAllSelected: onAllListsSelected,
-                    onCollectionToggled: onChipFilterToggled,
-                  ),
-                  const SizedBox(height: 24),
-                ],
-              ),
+      // No border on the trailing edge: the side sheet is separated by its
+      // tonal fill and rounded leading corners, never a divider.
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: kAppHorizontalContentMargin,
             ),
-            Expanded(
-              child: ListView(
-                key: const PageStorageKey<String>('today-task-list-scroll'),
-                padding: const EdgeInsets.fromLTRB(
-                  kAppHorizontalContentMargin,
-                  0,
-                  kAppHorizontalContentMargin,
-                  32,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                todayHeader,
+                const SizedBox(height: 16),
+                if (accounts.length > 1) ...[
+                  _AccountFilterChips(
+                    accounts: accounts,
+                    selectedAccountId: selectedAccountId,
+                    onChanged: onAccountFilterChanged,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                _TodayCollectionChipRow(
+                  chips: chipData,
+                  onAllSelected: onAllListsSelected,
+                  onCollectionToggled: onChipFilterToggled,
                 ),
-                children: [
-                  _TodayAnimatedTaskGroups(
-                    overdueTasks: overdueTasks,
-                    morningTasks: morningTasks,
-                    laterTasks: laterTasks,
-                    afternoonTasks: afternoonTasks,
-                    eveningTasks: eveningTasks,
-                    anytimeTasks: anytimeTasks,
-                    completedTasks: completedTasks,
-                    showCompleted: preferences.showCompleted,
-                    isEmptyFilteredResult: isEmptyFilteredResult,
-                    selectedCollections: selectedCollections,
-                    hasIncompleteUndatedTasks: hasIncompleteUndatedTasks,
-                    collectionNames: collectionNames,
-                    accountNames: accountNames,
-                    collectionColors: collectionColors,
-                    showAccountName: accounts.length > 1,
-                    showCollectionIdentity: selectedCollections.length != 1,
-                    selectedTaskId: selectedTask?.localId,
-                    anchorGroup: hasDetailPane ? selectedTaskGroup : null,
-                    pendingTaskCompletionStates: pendingTaskCompletionStates,
-                    departingTaskIds: departingTaskIds,
-                    dateTimeFormatter: dateTimeFormatter,
-                    onTaskSelected: (task) => _selectTask(context, task),
-                    onTaskCompletionToggled: onTaskCompletionToggled,
-                    onClearFilter: onListFilterCleared,
-                    onBrowseLists: onBrowseLists,
-                  ),
-                ],
-              ),
+                const SizedBox(height: 24),
+              ],
             ),
-          ],
-        ),
+          ),
+          Expanded(
+            child: ListView(
+              key: const PageStorageKey<String>('today-task-list-scroll'),
+              padding: const EdgeInsets.fromLTRB(
+                kAppHorizontalContentMargin,
+                0,
+                kAppHorizontalContentMargin,
+                32,
+              ),
+              children: [
+                _TodayAnimatedTaskGroups(
+                  overdueTasks: overdueTasks,
+                  morningTasks: morningTasks,
+                  laterTasks: laterTasks,
+                  afternoonTasks: afternoonTasks,
+                  eveningTasks: eveningTasks,
+                  anytimeTasks: anytimeTasks,
+                  completedTasks: completedTasks,
+                  showCompleted: preferences.showCompleted,
+                  isEmptyFilteredResult: isEmptyFilteredResult,
+                  selectedCollections: selectedCollections,
+                  hasIncompleteUndatedTasks: hasIncompleteUndatedTasks,
+                  collectionNames: collectionNames,
+                  accountNames: accountNames,
+                  collectionColors: collectionColors,
+                  showAccountName: accounts.length > 1,
+                  showCollectionIdentity: selectedCollections.length != 1,
+                  selectedTaskId: selectedTask?.localId,
+                  anchorGroup: hasDetailPane ? selectedTaskGroup : null,
+                  pendingTaskCompletionStates: pendingTaskCompletionStates,
+                  departingTaskIds: departingTaskIds,
+                  dateTimeFormatter: dateTimeFormatter,
+                  onTaskSelected: (task) => _selectTask(context, task),
+                  onTaskCompletionToggled: onTaskCompletionToggled,
+                  onClearFilter: onListFilterCleared,
+                  onBrowseLists: onBrowseLists,
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
 
@@ -9639,165 +9633,159 @@ class _ListsHome extends StatelessWidget {
     final listPane = Material(
       key: const ValueKey('lists-list-pane'),
       color: colorScheme.surface,
-      child: DecoratedBox(
-        key: const ValueKey('lists-list-pane-frame'),
-        decoration: BoxDecoration(
-          border: hasDetailPane
-              ? Border(right: BorderSide(color: colorScheme.outlineVariant))
-              : null,
+      // No border on the trailing edge: the side sheet is separated by its
+      // tonal fill and rounded leading corners, never a divider.
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(
+          hasDetailPane ? 32 : kAppHorizontalContentMargin,
+          0,
+          kAppHorizontalContentMargin,
+          32,
         ),
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            hasDetailPane ? 32 : kAppHorizontalContentMargin,
-            0,
-            kAppHorizontalContentMargin,
-            32,
-          ),
-          children: [
-            _PageHeader(
-              title: Text(
-                'Your lists',
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
-              supporting: Text(
-                '${collections.length} '
-                'list${collections.length == 1 ? '' : 's'}',
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(color: colorScheme.onSurfaceVariant),
-              ),
+        children: [
+          _PageHeader(
+            title: Text(
+              'Your lists',
+              style: Theme.of(context).textTheme.headlineMedium,
             ),
-            const SizedBox(height: 24),
-            if (accounts.length > 1) ...[
-              _AccountFilterChips(
-                accounts: accounts,
-                selectedAccountId: selectedAccountId,
-                onChanged: onAccountFilterChanged,
-              ),
-              const SizedBox(height: 18),
-            ],
-            const _ListsSectionLabel(label: 'SMART LISTS'),
-            const SizedBox(height: 10),
-            _SmartListsRows(
-              tasks: tasks,
-              dateTimeFormatter: dateTimeFormatter,
-              selectedSmartListType: selectedSmartListType,
-              onSmartListSelected: handleSmartListSelected,
-              isFramed: false,
+            supporting: Text(
+              '${collections.length} '
+              'list${collections.length == 1 ? '' : 's'}',
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
+            ),
+          ),
+          const SizedBox(height: 24),
+          if (accounts.length > 1) ...[
+            _AccountFilterChips(
+              accounts: accounts,
+              selectedAccountId: selectedAccountId,
+              onChanged: onAccountFilterChanged,
             ),
             const SizedBox(height: 18),
-            Divider(
-              color: Theme.of(context).colorScheme.outlineVariant,
-              height: 1,
+          ],
+          const _ListsSectionLabel(label: 'SMART LISTS'),
+          const SizedBox(height: 10),
+          _SmartListsRows(
+            tasks: tasks,
+            dateTimeFormatter: dateTimeFormatter,
+            selectedSmartListType: selectedSmartListType,
+            onSmartListSelected: handleSmartListSelected,
+            isFramed: false,
+          ),
+          const SizedBox(height: 18),
+          Divider(
+            color: Theme.of(context).colorScheme.outlineVariant,
+            height: 1,
+          ),
+          const SizedBox(height: 12),
+          const _ListsSectionLabel(label: 'YOUR LISTS'),
+          const SizedBox(height: 10),
+          if (collections.isEmpty)
+            Text(
+              'No task lists yet. Sync to load your lists.',
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
+            )
+          else
+            ...collections.indexed.map((indexed) {
+              final collection = indexed.$2;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 7),
+                child: _CollectionCard(
+                  collection: collection,
+                  accountName: accountNames[collection.accountId],
+                  showAccountName: accounts.length > 1,
+                  taskCount: _activeTaskCountFor(collection),
+                  isSelected:
+                      selectedCollection?.collectionId ==
+                      collection.collectionId,
+                  muteToTheme: calendarColorPreferences.muteToTheme,
+                  fallbackIndex: indexed.$1,
+                  onPressed: () => handleCollectionSelected(collection),
+                ),
+              );
+            }),
+          const SizedBox(height: 10),
+          const _NewListRow(),
+          if (!hasDetailPane && selectedCollection != null) ...[
+            const SizedBox(height: 16),
+            Text(
+              'Tasks in ${selectedCollection.displayName}',
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
-            const SizedBox(height: 12),
-            const _ListsSectionLabel(label: 'YOUR LISTS'),
             const SizedBox(height: 10),
-            if (collections.isEmpty)
+            if (previewTasks.isEmpty)
               Text(
-                'No task lists yet. Sync to load your lists.',
+                'No tasks in this list yet.',
                 style: Theme.of(context).textTheme.bodyMedium
                     ?.copyWith(color: colorScheme.onSurfaceVariant),
               )
             else
-              ...collections.indexed.map((indexed) {
-                final collection = indexed.$2;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 7),
-                  child: _CollectionCard(
-                    collection: collection,
-                    accountName: accountNames[collection.accountId],
-                    showAccountName: accounts.length > 1,
-                    taskCount: _activeTaskCountFor(collection),
-                    isSelected:
-                        selectedCollection?.collectionId ==
-                        collection.collectionId,
-                    muteToTheme: calendarColorPreferences.muteToTheme,
-                    fallbackIndex: indexed.$1,
-                    onPressed: () => handleCollectionSelected(collection),
+              ...previewTasks
+                  .take(6)
+                  .map(
+                    (task) => _TaskRow(
+                      task: task,
+                      collectionName:
+                          collectionNames[task.collectionId] ?? 'Tasks',
+                      accountName: accounts.length > 1
+                          ? accountNames[task.accountId]
+                          : null,
+                      collectionColor:
+                          collectionColors[task.collectionId] ??
+                          colorScheme.primary,
+                      showCollectionName: false,
+                      dateTimeFormatter: dateTimeFormatter,
+                      dueDateDisplay: _DueDateDisplay.relativeDateAndTime,
+                      isSelected: task.localId == selectedTask?.localId,
+                      onPressed: () => _selectTask(context, task),
+                      onToggleCompleted: () => onTaskCompletionToggled(task),
+                    ),
                   ),
-                );
-              }),
-            const SizedBox(height: 10),
-            const _NewListRow(),
-            if (!hasDetailPane && selectedCollection != null) ...[
-              const SizedBox(height: 16),
-              Text(
-                'Tasks in ${selectedCollection.displayName}',
-                style: Theme.of(context).textTheme.labelSmall
-                    ?.copyWith(color: colorScheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 10),
-              if (previewTasks.isEmpty)
-                Text(
-                  'No tasks in this list yet.',
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: colorScheme.onSurfaceVariant),
-                )
-              else
-                ...previewTasks
-                    .take(6)
-                    .map(
-                      (task) => _TaskRow(
-                        task: task,
-                        collectionName:
-                            collectionNames[task.collectionId] ?? 'Tasks',
-                        accountName: accounts.length > 1
-                            ? accountNames[task.accountId]
-                            : null,
-                        collectionColor:
-                            collectionColors[task.collectionId] ??
-                            colorScheme.primary,
-                        showCollectionName: false,
-                        dateTimeFormatter: dateTimeFormatter,
-                        dueDateDisplay: _DueDateDisplay.relativeDateAndTime,
-                        isSelected: task.localId == selectedTask?.localId,
-                        onPressed: () => _selectTask(context, task),
-                        onToggleCompleted: () => onTaskCompletionToggled(task),
-                      ),
-                    ),
-            ],
-            if (!hasDetailPane && selectedSmartListType != null) ...[
-              const SizedBox(height: 16),
-              Text(
-                'Tasks in ${_smartListTitle(selectedSmartListType!)}',
-                style: Theme.of(context).textTheme.labelSmall
-                    ?.copyWith(color: colorScheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 10),
-              if (activeSelectedSmartListTasks.isEmpty)
-                Text(
-                  _smartListEmptyMessage(selectedSmartListType!),
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: colorScheme.onSurfaceVariant),
-                )
-              else
-                ...activeSelectedSmartListTasks
-                    .take(6)
-                    .map(
-                      (task) => _TaskRow(
-                        task: task,
-                        collectionName:
-                            collectionNames[task.collectionId] ?? 'Tasks',
-                        accountName: accounts.length > 1
-                            ? accountNames[task.accountId]
-                            : null,
-                        collectionColor:
-                            collectionColors[task.collectionId] ??
-                            colorScheme.primary,
-                        showCollectionName: true,
-                        dateTimeFormatter: dateTimeFormatter,
-                        dueDateDisplay:
-                            selectedSmartListType == _SmartListType.overdue
-                            ? _DueDateDisplay.overdue
-                            : _DueDateDisplay.relativeDateAndTime,
-                        isSelected: task.localId == selectedTask?.localId,
-                        onPressed: () => _selectTask(context, task),
-                        onToggleCompleted: () => onTaskCompletionToggled(task),
-                      ),
-                    ),
-            ],
           ],
-        ),
+          if (!hasDetailPane && selectedSmartListType != null) ...[
+            const SizedBox(height: 16),
+            Text(
+              'Tasks in ${_smartListTitle(selectedSmartListType!)}',
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 10),
+            if (activeSelectedSmartListTasks.isEmpty)
+              Text(
+                _smartListEmptyMessage(selectedSmartListType!),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: colorScheme.onSurfaceVariant),
+              )
+            else
+              ...activeSelectedSmartListTasks
+                  .take(6)
+                  .map(
+                    (task) => _TaskRow(
+                      task: task,
+                      collectionName:
+                          collectionNames[task.collectionId] ?? 'Tasks',
+                      accountName: accounts.length > 1
+                          ? accountNames[task.accountId]
+                          : null,
+                      collectionColor:
+                          collectionColors[task.collectionId] ??
+                          colorScheme.primary,
+                      showCollectionName: true,
+                      dateTimeFormatter: dateTimeFormatter,
+                      dueDateDisplay:
+                          selectedSmartListType == _SmartListType.overdue
+                          ? _DueDateDisplay.overdue
+                          : _DueDateDisplay.relativeDateAndTime,
+                      isSelected: task.localId == selectedTask?.localId,
+                      onPressed: () => _selectTask(context, task),
+                      onToggleCompleted: () => onTaskCompletionToggled(task),
+                    ),
+                  ),
+          ],
+        ],
       ),
     );
 

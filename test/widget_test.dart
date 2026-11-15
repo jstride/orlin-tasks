@@ -3383,6 +3383,23 @@ void main() {
       ),
     );
     expect(tester.getRect(firstRow).right, lessThan(drawerRect.left));
+    // The list pane draws no straight vertical line against the sheet's
+    // rounded leading corners.
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('today-list-pane')),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).border is Border &&
+              !(widget.decoration as BoxDecoration).border!.isUniform &&
+              ((widget.decoration as BoxDecoration).border! as Border).right !=
+                  BorderSide.none,
+        ),
+      ),
+      findsNothing,
+    );
 
     final firstDivider = find.byKey(
       const ValueKey('task-row-divider-sticky-task-0'),
