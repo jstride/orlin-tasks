@@ -161,7 +161,9 @@ weight 500 / 400 / 500). Both default to Roboto in stock M3; orlin sets brand =
 **Roboto Flex** and keeps plain = **Roboto**. Roboto Flex is therefore only needed at
 weight 400 (the bundled static Regular covers it) and the 500-weight roles use the
 bundled Roboto Medium, so the app never asks for a Flex weight it doesn't ship.
-Roboto is Apache-2.0; Roboto Flex is SIL OFL 1.1 — both permit bundling.
+Roboto and Roboto Flex are licensed under SIL OFL 1.1, which permits bundling.
+Their copyright notices and licence texts are retained under
+`assets/fonts/licenses/` and registered with Flutter's licence registry.
 **Bundle the .ttf files as app assets** and register them under `fonts:` in `pubspec.yaml` — do **not** rely on
 the `google_fonts` package's default runtime fetch, which causes a first-frame
 fallback flash (if `google_fonts` is used at all, configure it to load from the

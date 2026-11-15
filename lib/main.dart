@@ -26,6 +26,18 @@ void _registerAppLicense() {
     final text = await rootBundle.loadString('LICENSE');
     yield LicenseEntryWithLineBreaks(const ['orlin tasks'], text);
   });
+  LicenseRegistry.addLicense(() async* {
+    final text = await rootBundle.loadString(
+      'assets/fonts/licenses/Roboto-OFL.txt',
+    );
+    yield LicenseEntryWithLineBreaks(const ['Roboto'], text);
+  });
+  LicenseRegistry.addLicense(() async* {
+    final text = await rootBundle.loadString(
+      'assets/fonts/licenses/RobotoFlex-OFL.txt',
+    );
+    yield LicenseEntryWithLineBreaks(const ['Roboto Flex'], text);
+  });
 }
 
 class WindowsStartupWarmUp extends StatefulWidget {

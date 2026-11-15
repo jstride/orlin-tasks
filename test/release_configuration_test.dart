@@ -140,6 +140,28 @@ void main() {
     );
   });
 
+  test('bundled fonts retain and expose their OFL licences', () {
+    const robotoLicense = 'assets/fonts/licenses/Roboto-OFL.txt';
+    const robotoFlexLicense = 'assets/fonts/licenses/RobotoFlex-OFL.txt';
+    final pubspec = read('pubspec.yaml');
+    final main = read('lib/main.dart');
+
+    expect(read(robotoLicense), startsWith('Copyright 2011'));
+    expect(read(robotoFlexLicense), startsWith('Copyright 2017'));
+    expect(read(robotoLicense), contains('SIL OPEN FONT LICENSE Version 1.1'));
+    expect(
+      read(robotoFlexLicense),
+      contains('SIL OPEN FONT LICENSE Version 1.1'),
+    );
+    expect(pubspec, contains('- $robotoLicense'));
+    expect(pubspec, contains('- $robotoFlexLicense'));
+    expect(main, contains("'$robotoLicense'"));
+    expect(main, contains("'$robotoFlexLicense'"));
+    expect(main, contains("const ['Roboto']"));
+    expect(main, contains("const ['Roboto Flex']"));
+    expect(read('THIRD_PARTY_NOTICES.md'), contains('Roboto Flex'));
+  });
+
   test('package and release workflows cover Apple Silicon and Intel macOS', () {
     for (final path in [
       '.github/workflows/package.yml',
