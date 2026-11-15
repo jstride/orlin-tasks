@@ -17,7 +17,12 @@ The package manifest contains the exact values from Partner Center:
 - Package identity name: `SindorinPtyLtd.orlintasks`
 - Publisher: `CN=07E61984-67E2-4A2A-9A9D-E32162EA87DA`
 - Publisher display name: `Sindorin Pty Ltd`
+- Partner Center Product ID: `9NLSV7L538R2`
 - Application ID: `OrlinTasks`
+
+After Microsoft publishes the product, its stable Store detail URL will use the
+Product ID: `https://apps.microsoft.com/detail/9NLSV7L538R2`. Do not advertise
+that URL until the listing is available to its intended audience.
 
 Do not replace the publisher with the SignPath Foundation certificate subject.
 The Store signs this package independently.

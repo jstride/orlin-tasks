@@ -165,6 +165,7 @@ void main() {
     expect(checklist, contains('SIGNPATH_API_TOKEN'));
     expect(checklist, contains('F-Droid and Obtainium'));
     expect(checklist, contains('Windows Store and direct signing'));
+    expect(checklist, contains('9NLSV7L538R2'));
     expect(checklist, contains('macOS direct and Mac App Store'));
   });
 }
