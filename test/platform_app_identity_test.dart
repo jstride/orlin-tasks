@@ -103,7 +103,7 @@ void main() {
       'lib/infrastructure/notifications/flutter_local_task_notification_gateway.dart',
     ).readAsStringSync();
 
-    expect(runnerRc, contains('VALUE "CompanyName", "Sindorin"'));
+    expect(runnerRc, contains('VALUE "CompanyName", "Sindorin Pty Ltd"'));
     expect(runnerRc, contains('VALUE "InternalName", "OrlinTasks"'));
     expect(runnerRc, contains('VALUE "FileDescription", "Orlin Tasks"'));
     expect(runnerRc, contains('VALUE "ProductName", "Orlin Tasks"'));
