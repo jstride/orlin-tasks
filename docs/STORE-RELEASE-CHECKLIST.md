@@ -157,8 +157,8 @@ Never paste a secret, certificate or recovery code into this file or an issue.
   - Identity name: `SindorinPtyLtd.orlintasks`
   - Publisher ID: `CN=07E61984-67E2-4A2A-9A9D-E32162EA87DA`
   - Publisher display name: `Sindorin Pty Ltd`
-- [ ] **[Maintainer]** Record the Partner Center Product ID in the release records. It
-      is not required in `AppxManifest.xml`.
+- [x] **[Maintainer]** Record Partner Center Product ID `9NLSV7L538R2` in the release
+      records. It is not required in `AppxManifest.xml`.
 - [x] **[Automation]** Generate the Microsoft Store logo set, x64/ARM64 MSIX
       packages and combined bundle using the reserved identity.
 - [ ] **[Maintainer]** Apply to SignPath Foundation after the public repository and an
