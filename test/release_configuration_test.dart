@@ -70,6 +70,42 @@ void main() {
     expect(generator, contains('releases/download/\$Tag'));
   });
 
+  test(
+    'Microsoft Store packages use the reserved identity and both architectures',
+    () {
+      final manifest = read('windows/store/AppxManifest.xml.in');
+      final packager = read('tool/release/package_windows_msix.ps1');
+      final bundler = read('tool/release/bundle_windows_msix.ps1');
+
+      expect(manifest, contains('Name="SindorinPtyLtd.orlintasks"'));
+      expect(
+        manifest,
+        contains('Publisher="CN=07E61984-67E2-4A2A-9A9D-E32162EA87DA"'),
+      );
+      expect(manifest, contains('<PublisherDisplayName>Sindorin Pty Ltd'));
+      expect(manifest, contains('Version="__STORE_VERSION__"'));
+      expect(manifest, contains('ProcessorArchitecture="__ARCHITECTURE__"'));
+      expect(manifest, contains('windows.toastNotificationActivation'));
+      expect(manifest, contains('9c7f3e0a-55be-4db2-a67a-9e70bb4af76d'));
+      expect(packager, contains("'x64', 'arm64'"));
+      expect(packager, contains(r'$Version-windows-$Architecture-store.msix'));
+      expect(bundler, contains('MakeAppx bundle failed'));
+
+      for (final path in [
+        '.github/workflows/package.yml',
+        '.github/workflows/release.yml',
+      ]) {
+        final workflow = read(path);
+        expect(workflow, contains('package_windows_msix.ps1'), reason: path);
+        expect(workflow, contains('bundle_windows_msix.ps1'), reason: path);
+      }
+      expect(
+        read('.github/workflows/release.yml'),
+        contains('name: store-windows-msixbundle'),
+      );
+    },
+  );
+
   test('release builds include required platform compatibility settings', () {
     final gradle = read('android/app/build.gradle.kts');
     expect(gradle, contains('isCoreLibraryDesugaringEnabled = true'));
@@ -84,10 +120,7 @@ void main() {
 
   test('Windows binary metadata is suitable for signing policy checks', () {
     final resources = read('windows/runner/Runner.rc');
-    expect(
-      resources,
-      contains('VALUE "CompanyName", "Sindorin Pty Ltd"'),
-    );
+    expect(resources, contains('VALUE "CompanyName", "Sindorin Pty Ltd"'));
     expect(resources, contains('VALUE "ProductName", "Orlin Tasks"'));
     expect(resources, contains('VALUE "FileDescription", "Orlin Tasks"'));
   });

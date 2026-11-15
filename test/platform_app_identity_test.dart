@@ -148,4 +148,18 @@ void main() {
     expect(runnerUtils, contains('PKEY_AppUserModel_ID'));
     expect(runnerUtils, contains('PKEY_AppUserModel_ToastActivatorCLSID'));
   });
+
+  test('windows Store manifest keeps Partner Center identity', () {
+    final manifest = File('windows/store/AppxManifest.xml.in')
+        .readAsStringSync();
+
+    expect(manifest, contains('Name="SindorinPtyLtd.orlintasks"'));
+    expect(
+      manifest,
+      contains('Publisher="CN=07E61984-67E2-4A2A-9A9D-E32162EA87DA"'),
+    );
+    expect(manifest, contains('<PublisherDisplayName>Sindorin Pty Ltd'));
+    expect(manifest, contains('Executable="orlin_tasks.exe"'));
+    expect(manifest, contains('Id="OrlinTasks"'));
+  });
 }

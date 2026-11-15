@@ -100,6 +100,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'ARM64 Flutter engine precache failed' }
       - run: flutter pub get
       - run: flutter build windows --release
+      - name: Package unsigned Microsoft Store MSIX
+        shell: pwsh
+        run: >-
+          ./tool/release/package_windows_msix.ps1
+          -Architecture '${{ matrix.arch }}'
+          -OutputDirectory '${{ runner.temp }}/store'
       - name: Verify and archive bundle
         shell: pwsh
         run: >-
@@ -111,6 +117,46 @@ jobs:
         with:
           name: windows-${{ matrix.arch }}-rehearsal
           path: ${{ runner.temp }}/packages/*
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload Microsoft Store rehearsal package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-store-${{ matrix.arch }}-rehearsal
+          path: ${{ runner.temp }}/store/*.msix
+          retention-days: 7
+          if-no-files-found: error
+
+  windows_store:
+    name: Windows Store MSIX bundle rehearsal
+    needs: windows
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: windows-store-*-rehearsal
+          path: ${{ runner.temp }}/store-input
+          merge-multiple: true
+      - name: Bundle x64 and ARM64 rehearsal packages
+        shell: pwsh
+        run: |
+          $versionLine = Get-Content -LiteralPath 'pubspec.yaml' | Select-String '^version: (\d+\.\d+\.\d+)\+\d+$'
+          if ($null -eq $versionLine) { throw 'Could not read version from pubspec.yaml' }
+          $version = $versionLine.Matches[0].Groups[1].Value
+          $x64 = @(Get-ChildItem -LiteralPath '${{ runner.temp }}/store-input' -Filter '*-windows-x64-store.msix')
+          $arm64 = @(Get-ChildItem -LiteralPath '${{ runner.temp }}/store-input' -Filter '*-windows-arm64-store.msix')
+          if ($x64.Count -ne 1) { throw "Expected one x64 Store MSIX, found $($x64.Count)" }
+          if ($arm64.Count -ne 1) { throw "Expected one ARM64 Store MSIX, found $($arm64.Count)" }
+          ./tool/release/bundle_windows_msix.ps1 `
+            -Version $version `
+            -X64Package $x64[0].FullName `
+            -Arm64Package $arm64[0].FullName `
+            -OutputDirectory '${{ runner.temp }}/store-output'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-store-bundle-rehearsal
+          path: ${{ runner.temp }}/store-output/*.msixbundle
           retention-days: 7
           if-no-files-found: error
 
