@@ -151,6 +151,11 @@ jobs:
           if ($dartVersion -notmatch 'windows_arm64') {
             throw "Expected an ARM64 Dart SDK, got: $dartVersion"
           }
+          # flutter-action installed an x64 SDK, including an x64
+          # flutter_tools.snapshot. Rebuild that snapshot with the native
+          # ARM64 Dart VM before invoking any Flutter command.
+          Remove-Item -LiteralPath "$flutterRoot\bin\cache\flutter_tools.snapshot" -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath "$flutterRoot\bin\cache\flutter_tools.stamp" -Force -ErrorAction SilentlyContinue
           & "$flutterRoot\bin\flutter.bat" precache --windows
           if ($LASTEXITCODE -ne 0) { throw 'ARM64 Flutter engine precache failed' }
       - run: flutter pub get

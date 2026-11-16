@@ -192,6 +192,13 @@ Production builds:
 GitHub Actions builds x64 on `windows-2025` and ARM64 on `windows-11-arm` with a
 pinned Flutter version. Each architecture job:
 
+- The Windows runner target requests C++20 so current C++/WinRT headers use the
+  standard `<coroutine>` implementation supported by current MSVC toolchains.
+- Flutter currently supplies the Windows SDK archive as x64. On the native
+  ARM64 runner the workflow installs the matching ARM64 Dart SDK, invalidates
+  the cached x64 Flutter tool snapshot, rebuilds it natively and then precaches
+  the ARM64 Windows engine.
+
 1. Check out the repository.
 2. Install or cache Flutter.
 3. Run `flutter pub get`.
