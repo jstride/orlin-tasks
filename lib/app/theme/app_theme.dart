@@ -4,7 +4,7 @@
 // one seed (#3D5A47). The dark ColorScheme is pinned to the curated values from
 // the design system; light is generated so it tracks M3 exactly.
 //
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Entry point: `MaterialApp(theme: OrlinTheme.light, darkTheme: OrlinTheme.dark, themeMode: ...)`.
 abstract final class OrlinTheme {

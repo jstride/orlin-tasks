@@ -12,7 +12,7 @@ void main() {
       '.github/workflows/release.yml',
     ]) {
       final workflow = read(path);
-      expect(workflow, contains('FLUTTER_VERSION: 3.47.7'), reason: path);
+      expect(workflow, contains('FLUTTER_VERSION: 3.50.0'), reason: path);
       expect(
         workflow,
         isNot(contains(RegExp(r'uses: [^\s]+@(v|main|master)\d*\s*$'))),
@@ -108,13 +108,19 @@ void main() {
 
   test('release builds include required platform compatibility settings', () {
     final gradle = read('android/app/build.gradle.kts');
+    final settings = read('android/settings.gradle.kts');
+    final wrapper = read('android/gradle/wrapper/gradle-wrapper.properties');
     expect(gradle, contains('isCoreLibraryDesugaringEnabled = true'));
     expect(gradle, contains('coreLibraryDesugaring('));
+    expect(gradle, contains('compileSdk = 37'));
+    expect(settings, contains('version "9.3.1"'));
+    expect(settings, contains('version "2.4.20"'));
+    expect(wrapper, contains('gradle-9.5.0-all.zip'));
 
     final cmake = read('windows/CMakeLists.txt');
     expect(
       cmake,
-      contains('_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS'),
+      isNot(contains('_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS')),
     );
   });
 

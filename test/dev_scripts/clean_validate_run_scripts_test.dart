@@ -88,8 +88,8 @@ void main() {
   test('pubspec requires the SDK the committed lockfile was resolved with', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
 
-    expect(pubspec, contains('sdk: ^3.13.0'));
-    expect(pubspec, contains('flutter: ">=3.47.0"'));
+    expect(pubspec, contains('sdk: ^3.14.0'));
+    expect(pubspec, contains('flutter: ">=3.50.0"'));
   });
 
   test('Bash clean validate script supports the macOS target', () {
