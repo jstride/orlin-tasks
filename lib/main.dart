@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orlin_tasks/app/brand/orlin_brand.dart';
 import 'package:orlin_tasks/app/orlin_app.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  _registerAppLicense();
   _ignoreBenignWindowsAltKeyAssertion();
 
   if (Platform.isWindows) {
@@ -16,6 +19,25 @@ void main() {
   }
 
   runApp(const ProviderScope(child: OrlinApp()));
+}
+
+void _registerAppLicense() {
+  LicenseRegistry.addLicense(() async* {
+    final text = await rootBundle.loadString('LICENSE');
+    yield LicenseEntryWithLineBreaks(const ['orlin tasks'], text);
+  });
+  LicenseRegistry.addLicense(() async* {
+    final text = await rootBundle.loadString(
+      'assets/fonts/licenses/Roboto-OFL.txt',
+    );
+    yield LicenseEntryWithLineBreaks(const ['Roboto'], text);
+  });
+  LicenseRegistry.addLicense(() async* {
+    final text = await rootBundle.loadString(
+      'assets/fonts/licenses/RobotoFlex-OFL.txt',
+    );
+    yield LicenseEntryWithLineBreaks(const ['Roboto Flex'], text);
+  });
 }
 
 class WindowsStartupWarmUp extends StatefulWidget {

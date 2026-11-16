@@ -36,6 +36,9 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - LICENSE
+    - assets/fonts/licenses/Roboto-OFL.txt
+    - assets/fonts/licenses/RobotoFlex-OFL.txt
     - assets/branding/orlin-icon.png
   fonts:
     - family: OrlinRoboto

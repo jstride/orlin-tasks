@@ -4,6 +4,35 @@ This document describes the intended release setup for Orlin Tasks. Version 1
 ships as a Flutter app for iOS, Android, Windows and macOS. Windows and macOS
 release packaging have different signing and distribution requirements.
 
+The manual account, signing and store work is tracked in
+`docs/STORE-RELEASE-CHECKLIST.md`. A green build is not evidence that a store
+account, signature, notarization or live installation has been verified.
+
+## Automated Workflows
+
+- `.github/workflows/ci.yml` runs analyze and tests for pull requests and `main`.
+- `.github/workflows/package.yml` performs short-lived package rehearsals without
+  production credentials. Android uses a disposable key and iOS is unsigned.
+- `.github/workflows/release.yml` runs only for release tags, uses protected
+  environments, requires production signing material and publishes only signed
+  or notarized public artifacts.
+
+All workflows pin Flutter 3.47.7 and GitHub Actions by commit SHA. Dependency
+resolution must not modify `pubspec.lock`. Pull-request jobs never receive
+release credentials.
+
+Flutter does not publish a complete Windows ARM64 SDK archive. The Windows ARM
+job therefore installs the official x64 archive under emulation, removes its
+Dart architecture stamp and lets Flutter fetch the native ARM64 Dart SDK and
+engine before building. Keep the x64 and ARM64 Flutter caches separate.
+
+Android enables core-library desugaring because scheduled notifications require
+it. Windows temporarily defines
+`_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` because the notification
+plugin still uses C++/WinRT's experimental coroutine compatibility headers and
+Visual Studio 18 otherwise treats their deprecation as an error. Remove that
+definition when the pinned plugin no longer includes those headers.
+
 ## Local Cleanup Script
 
 Use `dev_scripts/windows/clean_validate_run.ps1` or
@@ -58,7 +87,7 @@ flutter build windows --release
 The Windows release output is:
 
 ```text
-build\windows\x64\runner\Release\
+build\windows\<x64|arm64>\runner\Release\
 ```
 
 Release packaging must include the whole `Release` directory. Do not distribute
@@ -70,6 +99,8 @@ Required Windows bundle files:
 - `flutter_windows.dll`
 - `sqlite3.dll`
 - `flutter_secure_storage_windows_plugin.dll`
+- `dartjni.dll`
+- `flutter_local_notifications_windows.dll`
 - `data\app.so`
 - `data\icudtl.dat`
 - `data\flutter_assets\`
@@ -107,6 +138,10 @@ Local builds can use the signing configuration selected in Xcode. Public
 distribution requires an Apple Developer ID Application certificate, hardened
 runtime, notarization and stapling. Keep signing credentials outside the
 repository and configure them only in the protected release workflow.
+
+Version 1 produces separate ARM64 and Intel DMGs. The release workflow checks
+the Mach-O architecture before naming an artifact. Intel remains supported for
+v1 but is a compatibility target with a documented retirement checkpoint.
 
 ## GitHub Release Environments
 
@@ -155,8 +190,8 @@ Production builds:
 
 ## Windows Packaging
 
-For GitHub Actions, use a Windows runner and a pinned Flutter version. The
-workflow should:
+GitHub Actions builds x64 on `windows-2025` and ARM64 on `windows-11-arm` with a
+pinned Flutter version. Each architecture job:
 
 1. Check out the repository.
 2. Install or cache Flutter.
@@ -165,12 +200,14 @@ workflow should:
 5. Run `flutter test`.
 6. Run `flutter build windows --release`.
 7. Verify the required release bundle files exist.
-8. Archive the whole `build\windows\x64\runner\Release\` directory.
-9. Generate a checksum for the archive.
+8. Submit the whole bundle to SignPath and reject missing or invalid signatures.
+9. Archive the signed `build\windows\<architecture>\runner\Release\` directory.
+10. Generate a checksum for the archive.
 
-When code signing is introduced, keep signing isolated to release workflows and
-document the certificate storage and rotation process before enabling production
-signing.
+SignPath signing is isolated to protected release jobs. The free SignPath
+Foundation programme makes SignPath Foundation the certificate publisher. The
+Microsoft Store separately re-signs accepted Store MSIX packages. Direct public
+Windows artifacts must never be promoted from the unsigned rehearsal workflow.
 
 ### Windows Toast Verification
 

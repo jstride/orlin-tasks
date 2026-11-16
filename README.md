@@ -19,6 +19,14 @@ The app does not include telemetry, analytics, advertising SDKs or proprietary c
 sync. User data should only leave the device through the CalDAV accounts configured
 by the user.
 
+## Licence
+
+Orlin Tasks is open-source software licensed under the
+[Mozilla Public License 2.0](LICENSE). Official signed builds may be sold through
+app stores; recipients retain the MPL rights to the corresponding source code.
+The MPL does not grant rights to the Orlin or Sindorin names, logos or other
+project branding.
+
 ## Development
 
 Primary documentation:
@@ -32,6 +40,10 @@ Primary documentation:
 - `docs/GIT.md` describes branch, commit and release tag workflow.
 - `docs/VERSIONING.md` describes version names, build numbers and release tags.
 - `docs/WINGET.md` tracks Windows package publication requirements.
+- `docs/WINDOWS-STORE.md` records the reserved Store identity and MSIX flow.
+- `docs/CODE-SIGNING-POLICY.md` records the Windows signing controls and roles.
+- `docs/STORE-RELEASE-CHECKLIST.md` separates automated release gates from the
+  account, signing, device and store tasks the publisher must complete.
 - `TODO.md` tracks the current milestone.
 
 Supported version 1 platforms:
@@ -236,10 +248,11 @@ flutter build windows --release
 The release bundle is written to:
 
 ```text
-build\windows\x64\runner\Release\
+build\windows\<x64|arm64>\runner\Release\
 ```
 
-Distribute the whole `Release` directory, not only `orlin_tasks.exe`. The bundle
+Distribute the whole architecture-specific `Release` directory, not only
+`orlin_tasks.exe`. The bundle
 must include `orlin_tasks.exe`, `flutter_windows.dll`, `data\`,
 `flutter_secure_storage_windows_plugin.dll` and `sqlite3.dll`. The `data` directory
 contains the AOT library, ICU data and Flutter assets, including bundled fonts and
