@@ -137,6 +137,8 @@ Responsibilities:
 - Update vTODO resources
 - Delete vTODO resources
 - Track ETags and sync metadata
+- Preserve server-supplied vTODO properties that Orlin does not model when an
+  existing task is updated
 - Handle HTTP/WebDAV/CalDAV errors
 
 The CalDAV service must not know about Flutter widgets.
@@ -153,6 +155,8 @@ Responsibilities:
   resolves tasks that share a due time and is never serialized as a fabricated
   CalDAV due time.
 - Store sync metadata
+- Cache the last server-supplied iCalendar object so offline edits can retain
+  unmodelled vTODO properties on their next upload
 - Store pending local changes
 - Support offline reads
 - Support queued writes while offline

@@ -271,6 +271,59 @@ void main() {
   );
 
   test(
+    'preserves unknown VTODO properties when completing a remote task',
+    () async {
+      final fixture = await harness.addAccount(
+        accountId: 'account-1',
+        username: 'demo',
+        password: 'secret',
+        collectionId: 'tasks',
+        collectionName: 'Tasks',
+      );
+      fixture.remoteCollection.addTask(
+        objectName: 'automation-task.ics',
+        calendarData: _vtodo(
+          uid: 'automation-task',
+          summary: 'Organise School Holidays',
+          customProperties: const [
+            'X-CALENDAR-AUTOMATION-JOB:school-holidays',
+            'X-CALENDAR-AUTOMATION-KIND:school-holiday',
+            'X-TEST-PARAM;VALUE=TEXT:kept',
+          ],
+        ),
+      );
+
+      await harness.syncService.syncAccount(fixture.account);
+      final cached = _singleTask(await harness.taskRepository.loadTasks());
+      await harness.taskRepository.updateTask(
+        cached.copyWith(
+          status: TaskStatus.completed,
+          completedAt: DateTime.utc(2026, 6, 25, 15),
+          updatedAt: DateTime.utc(2026, 6, 25, 15),
+          clearLastSyncedAt: true,
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        ),
+      );
+
+      await harness.syncService.syncAccount(fixture.account);
+
+      final calendarData =
+          fixture.remoteCollection.objects['automation-task.ics']!.calendarData;
+      expect(calendarData, contains('STATUS:COMPLETED'));
+      expect(calendarData, contains('PERCENT-COMPLETE:100'));
+      expect(
+        calendarData,
+        contains('X-CALENDAR-AUTOMATION-JOB:school-holidays'),
+      );
+      expect(
+        calendarData,
+        contains('X-CALENDAR-AUTOMATION-KIND:school-holiday'),
+      );
+      expect(calendarData, contains('X-TEST-PARAM;VALUE=TEXT:kept'));
+    },
+  );
+
+  test(
     'keeps a pending create queued when upload fails and retries it later',
     () async {
       final fixture = await harness.addAccount(
@@ -854,6 +907,7 @@ String _vtodo({
   String? recurrenceRule,
   String? completedAt,
   int? priority,
+  List<String> customProperties = const [],
 }) {
   return '''
 BEGIN:VCALENDAR
@@ -864,6 +918,7 @@ SUMMARY:$summary
 ${description == null ? '' : 'DESCRIPTION:$description\n'}STATUS:$status
 ${dueAt == null ? '' : 'DUE:$dueAt\n'}${completedAt == null ? '' : 'COMPLETED:$completedAt\n'}CREATED:20260620T100000Z
 LAST-MODIFIED:20260624T100000Z
+${customProperties.isEmpty ? '' : '${customProperties.join('\n')}\n'}
 ${recurrenceRule == null ? '' : 'RRULE:$recurrenceRule\n'}${priority == null ? '' : 'PRIORITY:$priority\n'}${reminderAt == null ? '' : 'BEGIN:VALARM\nTRIGGER;VALUE=DATE-TIME:$reminderAt\nACTION:DISPLAY\nDESCRIPTION:Reminder\nEND:VALARM\n'}END:VTODO
 END:VCALENDAR
 ''';

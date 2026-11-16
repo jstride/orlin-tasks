@@ -164,6 +164,7 @@ List<Task> _parseCalDavTasksFromCalendarQuery(_CalDavTaskParseRequest request) {
         createdAt: createdAt,
         updatedAt: updatedAt,
         lastSyncedAt: syncedAt,
+        sourceCalendarData: calendarData,
         syncStatus: TaskSyncStatus.synced,
       ),
     );
@@ -1298,6 +1299,7 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
       if (task.description != null && task.description!.isNotEmpty)
         'DESCRIPTION:${_escapeICalendarText(task.description!)}',
       'STATUS:${_statusValue(task.status)}',
+      'PERCENT-COMPLETE:${task.isCompleted ? 100 : 0}',
       if (task.dueAt != null) _formatDueProperty(task.dueAt!),
       if (task.completedAt != null)
         'COMPLETED:${_formatICalendarDateTime(task.completedAt!)}',
@@ -1311,11 +1313,73 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
         _formatReminderTrigger(task.reminderAt!),
         'END:VALARM',
       ],
+      ..._preservedVtodoProperties(task.sourceCalendarData),
       'END:VTODO',
       'END:VCALENDAR',
     ];
 
     return '${lines.map(_foldICalendarLine).join('\r\n')}\r\n';
+  }
+
+  List<String> _preservedVtodoProperties(String? calendarData) {
+    if (calendarData == null || calendarData.isEmpty) {
+      return const [];
+    }
+
+    const managedProperties = <String>{
+      'UID',
+      'DTSTAMP',
+      'CREATED',
+      'LAST-MODIFIED',
+      'SUMMARY',
+      'DESCRIPTION',
+      'STATUS',
+      'PERCENT-COMPLETE',
+      'DUE',
+      'COMPLETED',
+      'RRULE',
+      'PRIORITY',
+    };
+    final preserved = <String>[];
+    var inTodo = false;
+    var nestedDepth = 0;
+    for (final line in _parseCalDavUnfoldICalendarLines(calendarData)) {
+      final upperLine = line.toUpperCase();
+      if (!inTodo) {
+        if (upperLine == 'BEGIN:VTODO') {
+          inTodo = true;
+        }
+        continue;
+      }
+      if (upperLine == 'END:VTODO' && nestedDepth == 0) {
+        break;
+      }
+      if (upperLine.startsWith('BEGIN:')) {
+        nestedDepth++;
+        continue;
+      }
+      if (upperLine.startsWith('END:') && nestedDepth > 0) {
+        nestedDepth--;
+        continue;
+      }
+      if (nestedDepth > 0) {
+        continue;
+      }
+
+      final separatorIndex = line.indexOf(':');
+      if (separatorIndex <= 0) {
+        continue;
+      }
+      final propertyName = line
+          .substring(0, separatorIndex)
+          .split(';')
+          .first
+          .toUpperCase();
+      if (!managedProperties.contains(propertyName)) {
+        preserved.add(line);
+      }
+    }
+    return preserved;
   }
 
   String _foldICalendarLine(String line) {
