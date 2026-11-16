@@ -15,7 +15,8 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "com.sindorin.orlin.tasks"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications 23 requires Android API 37 or newer.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

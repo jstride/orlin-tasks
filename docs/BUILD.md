@@ -17,7 +17,7 @@ account, signature, notarization or live installation has been verified.
   environments, requires production signing material and publishes only signed
   or notarized public artifacts.
 
-All workflows pin Flutter 3.47.7 and GitHub Actions by commit SHA. Dependency
+All workflows pin Flutter 3.50.0 and GitHub Actions by commit SHA. Dependency
 resolution must not modify `pubspec.lock`. Pull-request jobs never receive
 release credentials.
 
@@ -26,12 +26,11 @@ job therefore installs the official x64 archive under emulation, removes its
 Dart architecture stamp and lets Flutter fetch the native ARM64 Dart SDK and
 engine before building. Keep the x64 and ARM64 Flutter caches separate.
 
-Android enables core-library desugaring because scheduled notifications require
-it. Windows temporarily defines
-`_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` because the notification
-plugin still uses C++/WinRT's experimental coroutine compatibility headers and
-Visual Studio 18 otherwise treats their deprecation as an error. Remove that
-definition when the pinned plugin no longer includes those headers.
+Android enables core-library desugaring and compiles against API 37 because
+scheduled notifications require them. The Android build uses AGP 9.3.1, Gradle
+9.5.0 and Kotlin 2.4.20 to match the Flutter 3.50 project template and satisfy
+the notification plugin's AGP 9.1.1 minimum. The Windows notification plugin
+builds as C++20 and no longer needs the former C++/WinRT warning suppression.
 
 ## Local Cleanup Script
 
