@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   updated_at TEXT NOT NULL,
   last_synced_at TEXT,
   manual_order INTEGER,
+  source_calendar_data TEXT,
   sync_status TEXT NOT NULL,
   FOREIGN KEY(account_id) REFERENCES accounts(account_id) ON DELETE CASCADE,
   FOREIGN KEY(collection_id) REFERENCES task_collections(collection_id) ON DELETE CASCADE
@@ -106,6 +107,7 @@ CREATE TABLE IF NOT EXISTS app_preferences (
     _addColumnIfMissing('tasks', 'recurrence_rule', 'TEXT');
     _addColumnIfMissing('tasks', 'priority', 'INTEGER');
     _addColumnIfMissing('tasks', 'manual_order', 'INTEGER');
+    _addColumnIfMissing('tasks', 'source_calendar_data', 'TEXT');
     _addColumnIfMissing('task_collections', 'calendar_color_hex', 'TEXT');
     _addColumnIfMissing('task_collections', 'color_palette_key', 'TEXT');
     _addColumnIfMissing('task_collections', 'color_custom_hue', 'REAL');

@@ -30,6 +30,7 @@ class Task {
     this.completedAt,
     this.lastSyncedAt,
     this.manualOrder,
+    this.sourceCalendarData,
   });
 
   final String localId;
@@ -50,6 +51,12 @@ class Task {
   final DateTime updatedAt;
   final DateTime? lastSyncedAt;
   final int? manualOrder;
+
+  /// The last server-supplied iCalendar object for this task.
+  ///
+  /// CalDAV updates use this source to retain valid properties that Orlin does
+  /// not model. It is cache/sync metadata and is never interpreted by widgets.
+  final String? sourceCalendarData;
   final TaskSyncStatus syncStatus;
 
   bool get isCompleted => status == TaskStatus.completed;
@@ -83,6 +90,8 @@ class Task {
     TaskSyncStatus? syncStatus,
     int? manualOrder,
     bool clearManualOrder = false,
+    String? sourceCalendarData,
+    bool clearSourceCalendarData = false,
   }) {
     return Task(
       localId: localId ?? this.localId,
@@ -108,6 +117,9 @@ class Task {
           : lastSyncedAt ?? this.lastSyncedAt,
       syncStatus: syncStatus ?? this.syncStatus,
       manualOrder: clearManualOrder ? null : manualOrder ?? this.manualOrder,
+      sourceCalendarData: clearSourceCalendarData
+          ? null
+          : sourceCalendarData ?? this.sourceCalendarData,
     );
   }
 }

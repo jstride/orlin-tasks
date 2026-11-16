@@ -34,8 +34,9 @@ ON CONFLICT(collection_id) DO UPDATE SET
 INSERT INTO tasks (
   local_id, account_id, collection_id, remote_uri, uid, etag, title,
   description, status, due_at, reminder_at, recurrence_rule, priority,
-  completed_at, created_at, updated_at, last_synced_at, manual_order, sync_status
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  completed_at, created_at, updated_at, last_synced_at, manual_order,
+  source_calendar_data, sync_status
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(local_id) DO UPDATE SET
   account_id = excluded.account_id,
   collection_id = excluded.collection_id,
@@ -54,6 +55,10 @@ ON CONFLICT(local_id) DO UPDATE SET
   updated_at = excluded.updated_at,
   last_synced_at = excluded.last_synced_at,
   manual_order = COALESCE(excluded.manual_order, tasks.manual_order),
+  source_calendar_data = COALESCE(
+    excluded.source_calendar_data,
+    tasks.source_calendar_data
+  ),
   sync_status = excluded.sync_status
 ''';
 
@@ -84,7 +89,7 @@ ON CONFLICT(local_id) DO UPDATE SET
 SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       sync_status
+       source_calendar_data, sync_status
 FROM tasks
 WHERE sync_status != ?
 ORDER BY completed_at IS NOT NULL, due_at IS NULL, due_at, updated_at DESC
@@ -112,7 +117,7 @@ ORDER BY completed_at IS NOT NULL, due_at IS NULL, due_at, updated_at DESC
 SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       sync_status
+       source_calendar_data, sync_status
 FROM tasks
 WHERE sync_status IN (?, ?, ?)
 ORDER BY updated_at
@@ -499,7 +504,7 @@ WHERE local_id = ?
 SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       sync_status
+       source_calendar_data, sync_status
 FROM tasks
 WHERE collection_id IN ($placeholders)
 ''', ids);
@@ -627,6 +632,7 @@ WHERE collection_id IN ($placeholders)
       _dateToText(task.updatedAt),
       _dateToTextOrNull(task.lastSyncedAt),
       task.manualOrder,
+      task.sourceCalendarData,
       task.syncStatus.name,
     ];
   }
@@ -744,6 +750,7 @@ LIMIT 1
       updatedAt: DateTime.parse(row['updated_at'] as String).toUtc(),
       lastSyncedAt: _dateFromTextOrNull(row['last_synced_at']),
       manualOrder: row['manual_order'] as int?,
+      sourceCalendarData: row['source_calendar_data'] as String?,
       syncStatus: _taskSyncStatus(row['sync_status'] as String),
     );
   }
