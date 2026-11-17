@@ -94,7 +94,8 @@ select_platform() {
     return
   fi
 
-  cat <<'PROMPT'
+  # Keep the menu out of stdout, which the caller captures as the device ID.
+  cat >&2 <<'PROMPT'
 Choose a Flutter target:
   1) windows
   2) android
