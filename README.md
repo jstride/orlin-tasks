@@ -305,6 +305,9 @@ Clean, validate and run the app locally:
 ./dev_scripts/bash/clean_validate_run.sh
 ```
 
+The Bash target menu is displayed on stderr so only the selected device ID is
+passed to Flutter. Press Enter to use the displayed default.
+
 Both scripts ask which Flutter target to run and then execute:
 
 - `flutter clean`
