@@ -417,6 +417,80 @@ END:VCALENDAR''';
     },
   );
 
+  test('resolves relative vtodo alarm durations to editable times', () async {
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        return http.Response('''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response>
+    <d:href>/calendars/demo/tasks/relative-end.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <c:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:relative-end
+SUMMARY:Relative end alarm
+DUE;TZID=Australia/Perth:20261117T090000
+BEGIN:VALARM
+ACTION:DISPLAY
+TRIGGER;RELATED=END:PT80172S
+END:VALARM
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/calendars/demo/tasks/relative-start.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <c:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:relative-start
+SUMMARY:Relative start alarm
+DTSTART:20261120T100000Z
+BEGIN:VALARM
+ACTION:DISPLAY
+TRIGGER:-P1DT2H30M
+END:VALARM
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+</d:multistatus>
+''', 207);
+      }),
+    );
+
+    final result = await service.loadTasks(
+      accountId: 'account-1',
+      collections: [
+        TaskCollection(
+          collectionId: 'collection-1',
+          accountId: 'account-1',
+          displayName: 'Tasks',
+          collectionUrl: Uri.parse('https://example.com/calendars/demo/tasks/'),
+        ),
+      ],
+      username: 'demo',
+      password: 'secret',
+    );
+
+    final tasks = (result as Success<List<Task>>).value;
+    expect(
+      tasks.singleWhere((task) => task.uid == 'relative-end').reminderAt,
+      DateTime.utc(2026, 11, 17, 23, 16, 12),
+    );
+    expect(
+      tasks.singleWhere((task) => task.uid == 'relative-start').reminderAt,
+      DateTime.utc(2026, 11, 19, 7, 30),
+    );
+  });
+
   test('creates vtodo tasks with safe PUT serialization', () async {
     late http.Request capturedRequest;
     final service = HttpCalDavDiscoveryService(

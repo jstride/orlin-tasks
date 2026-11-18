@@ -157,7 +157,7 @@ List<Task> _parseCalDavTasksFromCalendarQuery(_CalDavTaskParseRequest request) {
         description: properties['DESCRIPTION']?.value,
         status: _parseCalDavTaskStatus(properties['STATUS']?.value),
         dueAt: _parseCalDavICalendarDate(properties['DUE']),
-        reminderAt: _parseCalDavICalendarDate(properties['TRIGGER']),
+        reminderAt: _parseCalDavReminderAt(properties),
         recurrenceRule: properties['RRULE']?.value,
         priority: _parseCalDavPriority(properties['PRIORITY']?.value),
         completedAt: _parseCalDavICalendarDate(properties['COMPLETED']),
@@ -340,6 +340,58 @@ DateTime? _parseCalDavICalendarDate(_ICalendarProperty? property) {
   }
 
   return DateTime.tryParse(value)?.toUtc();
+}
+
+DateTime? _parseCalDavReminderAt(Map<String, _ICalendarProperty> properties) {
+  final trigger = properties['TRIGGER'];
+  if (trigger == null) {
+    return null;
+  }
+
+  final absoluteTrigger = _parseCalDavICalendarDate(trigger);
+  if (absoluteTrigger != null) {
+    return absoluteTrigger;
+  }
+
+  final offset = _parseCalDavDuration(trigger.value);
+  if (offset == null) {
+    return null;
+  }
+
+  final relatedToEnd = trigger.parameter('RELATED')?.toUpperCase() == 'END';
+  final anchor = _parseCalDavICalendarDate(
+    properties[relatedToEnd ? 'DUE' : 'DTSTART'],
+  );
+  return anchor?.add(offset);
+}
+
+Duration? _parseCalDavDuration(String value) {
+  final match = RegExp(
+    r'^([+-])?P(?:(\d+)W|(?:(\d+)D)?'
+    r'(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$',
+    caseSensitive: false,
+  ).firstMatch(value);
+  if (match == null ||
+      match.groups([2, 3, 4, 5, 6]).every((part) => part == null)) {
+    return null;
+  }
+
+  final components = match
+      .groups([2, 3, 4, 5, 6])
+      .map((part) => part == null ? 0 : int.tryParse(part))
+      .toList(growable: false);
+  if (components.any((part) => part == null)) {
+    return null;
+  }
+
+  final [weeks, days, hours, minutes, seconds] = components.cast<int>();
+  final duration = Duration(
+    days: weeks * 7 + days,
+    hours: hours,
+    minutes: minutes,
+    seconds: seconds,
+  );
+  return match[1] == '-' ? -duration : duration;
 }
 
 DateTime? _parseCalDavDateTimeInTimeZone({

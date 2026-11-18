@@ -352,6 +352,15 @@ class TaskSyncService {
       for (final task in cachedTasks)
         if (task.syncStatus == TaskSyncStatus.syncConflict) task.collectionId,
     };
+    final reminderReparseCollectionIds = {
+      for (final task in cachedTasks)
+        if (_hasUnparsedRelativeReminder(task)) task.collectionId,
+    };
+    final forcedCollectionIds = {
+      ...forceRefreshCollectionIds,
+      ...conflictCollectionIds,
+      ...reminderReparseCollectionIds,
+    };
 
     for (final collection in refreshedCollections) {
       final cachedCollection = cachedCollectionsById[collection.collectionId];
@@ -359,9 +368,9 @@ class TaskSyncService {
         cachedCollection: cachedCollection,
         refreshedCollection: collection,
       );
-      final isForcedRefresh =
-          forceRefreshCollectionIds.contains(collection.collectionId) ||
-          conflictCollectionIds.contains(collection.collectionId);
+      final isForcedRefresh = forcedCollectionIds.contains(
+        collection.collectionId,
+      );
       if (needsRefresh || isForcedRefresh) {
         changedCollections.add(collection);
       } else {
@@ -396,7 +405,7 @@ class TaskSyncService {
     _log.info(
       'Remote CalDAV refresh fetching changed collections '
       'changed=${changedCollections.length} '
-      'forced=${forceRefreshCollectionIds.length} '
+      'forced=${forcedCollectionIds.length} '
       'unchanged=${unchangedCollectionIds.length}',
     );
     final refreshedTasksResult = await calDavService.loadTasks(
@@ -417,6 +426,19 @@ class TaskSyncService {
         reusedCollectionCount: unchangedCollectionIds.length,
         reusedTaskCount: reusedTasks.length,
       ),
+    );
+  }
+
+  bool _hasUnparsedRelativeReminder(Task task) {
+    if (task.reminderAt != null || task.sourceCalendarData == null) {
+      return false;
+    }
+    return RegExp(
+      r'^TRIGGER(?:;[^:]*)?:[+-]?P',
+      caseSensitive: false,
+      multiLine: true,
+    ).hasMatch(
+      task.sourceCalendarData!.replaceAll('\r\n', '\n').replaceAll('\r', '\n'),
     );
   }
 
