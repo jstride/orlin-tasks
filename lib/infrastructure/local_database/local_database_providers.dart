@@ -20,10 +20,19 @@ final accountRepositoryProvider = FutureProvider<AccountRepository>((
   return SqliteAccountRepository(database: database);
 });
 
-final taskRepositoryProvider = FutureProvider<TaskRepository>((ref) async {
+// Keep cache change notifications shared by in-flight work and the UI when
+// notification preferences rebuild the repository wrapper.
+final _sqliteTaskRepositoryProvider = FutureProvider<SqliteTaskRepository>((
+  ref,
+) async {
   final database = await ref.watch(appDatabaseProvider.future);
+  return SqliteTaskRepository(database: database);
+});
+
+final taskRepositoryProvider = FutureProvider<TaskRepository>((ref) async {
+  final repository = await ref.watch(_sqliteTaskRepositoryProvider.future);
   return NotificationReconcilingTaskRepository(
-    delegate: SqliteTaskRepository(database: database),
+    delegate: repository,
     notificationService: ref.watch(taskNotificationServiceProvider),
   );
 });
