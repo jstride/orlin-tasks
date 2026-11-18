@@ -636,6 +636,194 @@ END:VCALENDAR''',
     );
   });
 
+  test(
+    'repeated sync reuses unchanged collection for missing anchor',
+    () async {
+      final now = DateTime.utc(2026, 11, 18, 10);
+      final account = CalDavAccount(
+        accountId: 'account-1',
+        displayName: 'Fastmail',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        principalUrl: Uri.parse('https://caldav.example.com/principal/'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      final collection = TaskCollection(
+        collectionId: 'collection-1',
+        accountId: account.accountId,
+        displayName: 'Tasks',
+        collectionUrl: Uri.parse('https://caldav.example.com/tasks/'),
+        ctag: 'ctag-same',
+      );
+      final cachedTask = Task(
+        localId: 'https://caldav.example.com/tasks/task-1.ics',
+        accountId: account.accountId,
+        collectionId: collection.collectionId,
+        remoteUri: Uri.parse('https://caldav.example.com/tasks/task-1.ics'),
+        uid: 'task-1',
+        title: 'Cached task',
+        status: TaskStatus.needsAction,
+        createdAt: now,
+        updatedAt: now,
+        lastSyncedAt: now,
+        sourceCalendarData: '''BEGIN:VCALENDAR
+BEGIN:VTODO
+BEGIN:VALARM
+TRIGGER;RELATED=END:-PT5M
+END:VALARM
+END:VTODO
+END:VCALENDAR''',
+        syncStatus: TaskSyncStatus.synced,
+      );
+      final repository = _FakeTaskRepository(
+        collections: [collection],
+        pendingTasks: const [],
+        cachedTasks: [cachedTask],
+      );
+      final calDavService = _FakeCalDavService(
+        collections: [collection],
+        remoteTasks: [cachedTask],
+      );
+      final syncService = TaskSyncService(
+        taskRepository: repository,
+        calDavService: calDavService,
+        credentialStore: const _FakeCredentialStore(),
+      );
+
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final result = await syncService.syncAccount(account);
+        final summary = (result as Success<TaskSyncSummary>).value;
+        expect(summary.refreshedLists, 0);
+        expect(calDavService.loadedTasks, isFalse);
+      }
+    },
+  );
+
+  test(
+    'repeated sync reuses unchanged collection for invalid duration',
+    () async {
+      final now = DateTime.utc(2026, 11, 18, 10);
+      final account = CalDavAccount(
+        accountId: 'account-1',
+        displayName: 'Fastmail',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        principalUrl: Uri.parse('https://caldav.example.com/principal/'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      final collection = TaskCollection(
+        collectionId: 'collection-1',
+        accountId: account.accountId,
+        displayName: 'Tasks',
+        collectionUrl: Uri.parse('https://caldav.example.com/tasks/'),
+        ctag: 'ctag-same',
+      );
+      final cachedTask = Task(
+        localId: 'https://caldav.example.com/tasks/task-1.ics',
+        accountId: account.accountId,
+        collectionId: collection.collectionId,
+        remoteUri: Uri.parse('https://caldav.example.com/tasks/task-1.ics'),
+        uid: 'task-1',
+        title: 'Cached task',
+        status: TaskStatus.needsAction,
+        createdAt: now,
+        updatedAt: now,
+        lastSyncedAt: now,
+        sourceCalendarData: '''BEGIN:VCALENDAR
+BEGIN:VTODO
+DUE:20261117T010000Z
+BEGIN:VALARM
+TRIGGER;RELATED=END:PINVALID
+END:VALARM
+END:VTODO
+END:VCALENDAR''',
+        syncStatus: TaskSyncStatus.synced,
+      );
+      final repository = _FakeTaskRepository(
+        collections: [collection],
+        pendingTasks: const [],
+        cachedTasks: [cachedTask],
+      );
+      final calDavService = _FakeCalDavService(
+        collections: [collection],
+        remoteTasks: [cachedTask],
+      );
+      final syncService = TaskSyncService(
+        taskRepository: repository,
+        calDavService: calDavService,
+        credentialStore: const _FakeCredentialStore(),
+      );
+
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final result = await syncService.syncAccount(account);
+        final summary = (result as Success<TaskSyncSummary>).value;
+        expect(summary.refreshedLists, 0);
+        expect(calDavService.loadedTasks, isFalse);
+      }
+    },
+  );
+
+  test('repeated sync reuses unchanged collection for out of range', () async {
+    final now = DateTime.utc(2026, 11, 18, 10);
+    final account = CalDavAccount(
+      accountId: 'account-1',
+      displayName: 'Fastmail',
+      serverUrl: Uri.parse('https://caldav.example.com'),
+      principalUrl: Uri.parse('https://caldav.example.com/principal/'),
+      createdAt: now,
+      updatedAt: now,
+    );
+    final collection = TaskCollection(
+      collectionId: 'collection-1',
+      accountId: account.accountId,
+      displayName: 'Tasks',
+      collectionUrl: Uri.parse('https://caldav.example.com/tasks/'),
+      ctag: 'ctag-same',
+    );
+    final cachedTask = Task(
+      localId: 'https://caldav.example.com/tasks/task-1.ics',
+      accountId: account.accountId,
+      collectionId: collection.collectionId,
+      remoteUri: Uri.parse('https://caldav.example.com/tasks/task-1.ics'),
+      uid: 'task-1',
+      title: 'Cached task',
+      status: TaskStatus.needsAction,
+      createdAt: now,
+      updatedAt: now,
+      lastSyncedAt: now,
+      sourceCalendarData: '''BEGIN:VCALENDAR
+BEGIN:VTODO
+DUE:20261117T010000Z
+BEGIN:VALARM
+TRIGGER;RELATED=END:P100000001D
+END:VALARM
+END:VTODO
+END:VCALENDAR''',
+      syncStatus: TaskSyncStatus.synced,
+    );
+    final repository = _FakeTaskRepository(
+      collections: [collection],
+      pendingTasks: const [],
+      cachedTasks: [cachedTask],
+    );
+    final calDavService = _FakeCalDavService(
+      collections: [collection],
+      remoteTasks: [cachedTask],
+    );
+    final syncService = TaskSyncService(
+      taskRepository: repository,
+      calDavService: calDavService,
+      credentialStore: const _FakeCredentialStore(),
+    );
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final result = await syncService.syncAccount(account);
+      final summary = (result as Success<TaskSyncSummary>).value;
+      expect(summary.refreshedLists, 0);
+      expect(calDavService.loadedTasks, isFalse);
+    }
+  });
+
   test('conflicted pending tasks force refresh even when collection markers are unchanged', () async {
     final now = DateTime.utc(2026, 6, 24, 10);
     final account = CalDavAccount(

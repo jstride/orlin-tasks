@@ -342,6 +342,16 @@ DateTime? _parseCalDavICalendarDate(_ICalendarProperty? property) {
   return DateTime.tryParse(value)?.toUtc();
 }
 
+/// Whether re-reading this cached object can recover a relative reminder.
+/// Uses the same unfolded properties and resolver as remote task parsing.
+bool hasResolvableCalDavRelativeReminder(String calendarData) {
+  final properties = _parseCalDavVtodoProperties(calendarData);
+  final trigger = properties['TRIGGER'];
+  return trigger != null &&
+      _parseCalDavDuration(trigger.value) != null &&
+      _parseCalDavReminderAt(properties) != null;
+}
+
 DateTime? _parseCalDavReminderAt(Map<String, _ICalendarProperty> properties) {
   final trigger = properties['TRIGGER'];
   if (trigger == null) {
@@ -359,10 +369,93 @@ DateTime? _parseCalDavReminderAt(Map<String, _ICalendarProperty> properties) {
   }
 
   final relatedToEnd = trigger.parameter('RELATED')?.toUpperCase() == 'END';
-  final anchor = _parseCalDavICalendarDate(
+  var anchorProperty = properties[relatedToEnd ? 'DUE' : 'DTSTART'];
+  var anchor = _parseCalDavICalendarDate(
     properties[relatedToEnd ? 'DUE' : 'DTSTART'],
   );
-  return anchor?.add(offset);
+  if (relatedToEnd && anchor == null && properties['DUE'] == null) {
+    final start = _parseCalDavICalendarDate(properties['DTSTART']);
+    final durationValue = properties['DURATION']?.value;
+    final duration = durationValue == null
+        ? null
+        : _parseCalDavDuration(durationValue);
+    if (start != null && duration != null && !duration.isNegative) {
+      anchorProperty = properties['DTSTART'];
+      anchor = _addCalDavDuration(
+        start,
+        duration,
+        durationValue!,
+        anchorProperty,
+      );
+    }
+  }
+  return anchor == null
+      ? null
+      : _addCalDavDuration(anchor, offset, trigger.value, anchorProperty);
+}
+
+DateTime? _addCalDavDuration(
+  DateTime anchor,
+  Duration offset,
+  String value,
+  _ICalendarProperty? anchorProperty,
+) {
+  try {
+    // RFC 5545 days/weeks are nominal calendar units, not always 24 hours.
+    final match = RegExp(
+      r'^([+-])?P(?:(\d+)W|(?:(\d+)D)?)',
+      caseSensitive: false,
+    ).firstMatch(value);
+    final days = match == null
+        ? 0
+        : ((int.tryParse(match[2] ?? '0') ?? 0) * 7 +
+                  (int.tryParse(match[3] ?? '0') ?? 0)) *
+              (match[1] == '-' ? -1 : 1);
+    if (days == 0) return anchor.add(offset);
+    final zone = anchorProperty?.parameter('TZID');
+    DateTime shifted;
+    if (zone != null && zone.isNotEmpty) {
+      // Date parsing initializes the timezone database before this call.
+      final location = tz.getLocation(_parseCalDavCanonicalTimeZoneId(zone));
+      final local = tz.TZDateTime.from(anchor, location);
+      shifted = tz.TZDateTime(
+        location,
+        local.year,
+        local.month,
+        local.day + days,
+        local.hour,
+        local.minute,
+        local.second,
+        local.millisecond,
+        local.microsecond,
+      ).toUtc();
+    } else if (anchorProperty?.value.endsWith('Z') == false &&
+        anchorProperty!.value.length > 8) {
+      final local = anchor.toLocal();
+      shifted = DateTime(
+        local.year,
+        local.month,
+        local.day + days,
+        local.hour,
+        local.minute,
+        local.second,
+        local.millisecond,
+        local.microsecond,
+      ).toUtc();
+    } else {
+      shifted = anchor.add(Duration(days: days));
+    }
+    final result = shifted.add(offset - Duration(days: days));
+    return DateTime.fromMicrosecondsSinceEpoch(
+      result.microsecondsSinceEpoch,
+      isUtc: true,
+    );
+  } on tz.LocationNotFoundException {
+    return null;
+  } on ArgumentError {
+    // Out-of-range remote alarms must not abort the collection refresh.
+    return null;
+  }
 }
 
 Duration? _parseCalDavDuration(String value) {
@@ -378,19 +471,20 @@ Duration? _parseCalDavDuration(String value) {
 
   final components = match
       .groups([2, 3, 4, 5, 6])
-      .map((part) => part == null ? 0 : int.tryParse(part))
+      .map((part) => part == null ? BigInt.zero : BigInt.parse(part))
       .toList(growable: false);
-  if (components.any((part) => part == null)) {
+  final [weeks, days, hours, minutes, seconds] = components;
+  final totalSeconds =
+      (weeks * BigInt.from(7) + days) * BigInt.from(86400) +
+      hours * BigInt.from(3600) +
+      minutes * BigInt.from(60) +
+      seconds;
+  // Bound before converting to native integers: Duration arithmetic can wrap.
+  // Larger offsets cannot represent a useful reminder in DateTime's range.
+  if (totalSeconds > BigInt.from(8640000000000)) {
     return null;
   }
-
-  final [weeks, days, hours, minutes, seconds] = components.cast<int>();
-  final duration = Duration(
-    days: weeks * 7 + days,
-    hours: hours,
-    minutes: minutes,
-    seconds: seconds,
-  );
+  final duration = Duration(seconds: totalSeconds.toInt());
   return match[1] == '-' ? -duration : duration;
 }
 

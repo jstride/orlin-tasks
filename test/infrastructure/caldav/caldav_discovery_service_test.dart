@@ -417,6 +417,149 @@ END:VCALENDAR''';
     },
   );
 
+  test(
+    'resolves END alarms from DTSTART and DURATION with folded properties',
+    () async {
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          return http.Response('''
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+<d:response><d:href>/tasks/duration.ics</d:href><d:propstat><d:prop>
+<c:calendar-data>BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:duration-task
+DTSTART;TZID=Australia/Perth:20261120T100000
+DURATION:PT2H
+BEGIN:VALARM
+TRIGGER;RELATED=END:
+ -PT30M
+END:VALARM
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+</d:prop></d:propstat></d:response></d:multistatus>''', 207);
+        }),
+      );
+      final result = await service.loadTasks(
+        accountId: 'account-1',
+        collections: [
+          TaskCollection(
+            collectionId: 'collection-1',
+            accountId: 'account-1',
+            displayName: 'Tasks',
+            collectionUrl: Uri.parse('https://example.com/tasks/'),
+          ),
+        ],
+        username: 'test',
+        password: 'test',
+      );
+      final task = (result as Success<List<Task>>).value.single;
+      expect(task.reminderAt, DateTime.utc(2026, 11, 20, 3, 30));
+      expect(
+        hasResolvableCalDavRelativeReminder(task.sourceCalendarData!),
+        isTrue,
+      );
+    },
+  );
+
+  test('resolves nominal duration days across daylight saving', () async {
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        return http.Response('''
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+<d:response><d:href>/tasks/duration.ics</d:href><d:propstat><d:prop>
+<c:calendar-data>BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:duration-task
+DTSTART;TZID=Europe/London:20260328T100000
+DURATION:P1D
+BEGIN:VALARM
+TRIGGER;RELATED=END:
+ -PT30M
+END:VALARM
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+</d:prop></d:propstat></d:response></d:multistatus>''', 207);
+      }),
+    );
+    final result = await service.loadTasks(
+      accountId: 'account-1',
+      collections: [
+        TaskCollection(
+          collectionId: 'collection-1',
+          accountId: 'account-1',
+          displayName: 'Tasks',
+          collectionUrl: Uri.parse('https://example.com/tasks/'),
+        ),
+      ],
+      username: 'test',
+      password: 'test',
+    );
+    final task = (result as Success<List<Task>>).value.single;
+    expect(task.reminderAt, DateTime.utc(2026, 3, 29, 8, 30));
+    expect(
+      hasResolvableCalDavRelativeReminder(task.sourceCalendarData!),
+      isTrue,
+    );
+  });
+
+  test('resolves nominal days with supported timezone aliases', () async {
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        return http.Response('''
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+<d:response><d:href>/tasks/duration.ics</d:href><d:propstat><d:prop>
+<c:calendar-data>BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:duration-task
+DTSTART;TZID=AWST:20260328T100000
+DURATION:P1D
+BEGIN:VALARM
+TRIGGER;RELATED=END:
+ -PT30M
+END:VALARM
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+</d:prop></d:propstat></d:response></d:multistatus>''', 207);
+      }),
+    );
+    final result = await service.loadTasks(
+      accountId: 'account-1',
+      collections: [
+        TaskCollection(
+          collectionId: 'collection-1',
+          accountId: 'account-1',
+          displayName: 'Tasks',
+          collectionUrl: Uri.parse('https://example.com/tasks/'),
+        ),
+      ],
+      username: 'test',
+      password: 'test',
+    );
+    final task = (result as Success<List<Task>>).value.single;
+    expect(task.reminderAt, DateTime.utc(2026, 3, 29, 1, 30));
+    expect(
+      hasResolvableCalDavRelativeReminder(task.sourceCalendarData!),
+      isTrue,
+    );
+  });
+
+  test('relative reminder recovery rejects unsupported and invalid anchors', () {
+    for (final fields in [
+      'DURATION:PT2H',
+      'DTSTART:invalid\nDURATION:PT2H',
+      'DTSTART:20261120T100000Z\nDURATION:garbage',
+      'DTSTART:20261120T100000Z\nDURATION:P999999999999999999999999W',
+      'DTSTART:20261120T100000Z\nDURATION:-PT2H',
+    ]) {
+      expect(
+        hasResolvableCalDavRelativeReminder(
+          'BEGIN:VCALENDAR\nBEGIN:VTODO\n$fields\nBEGIN:VALARM\nTRIGGER;RELATED=END:-PT30M\nEND:VALARM\nEND:VTODO\nEND:VCALENDAR',
+        ),
+        isFalse,
+      );
+    }
+  });
+
   test('resolves relative vtodo alarm durations to editable times', () async {
     final service = HttpCalDavDiscoveryService(
       client: MockClient((request) async {
