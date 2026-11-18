@@ -294,19 +294,30 @@ DateTime? _parseCalDavICalendarDate(_ICalendarProperty? property) {
   final isUtc = value.endsWith('Z');
   final normalized = isUtc ? value.substring(0, value.length - 1) : value;
   if (normalized.length == 8) {
-    final year = int.parse(normalized.substring(0, 4));
-    final month = int.parse(normalized.substring(4, 6));
-    final day = int.parse(normalized.substring(6, 8));
+    final year = int.tryParse(normalized.substring(0, 4));
+    final month = int.tryParse(normalized.substring(4, 6));
+    final day = int.tryParse(normalized.substring(6, 8));
+    if (year == null || month == null || day == null) {
+      return null;
+    }
     return DateTime.utc(year, month, day);
   }
 
   if (normalized.length >= 15 && normalized[8] == 'T') {
-    final year = int.parse(normalized.substring(0, 4));
-    final month = int.parse(normalized.substring(4, 6));
-    final day = int.parse(normalized.substring(6, 8));
-    final hour = int.parse(normalized.substring(9, 11));
-    final minute = int.parse(normalized.substring(11, 13));
-    final second = int.parse(normalized.substring(13, 15));
+    final year = int.tryParse(normalized.substring(0, 4));
+    final month = int.tryParse(normalized.substring(4, 6));
+    final day = int.tryParse(normalized.substring(6, 8));
+    final hour = int.tryParse(normalized.substring(9, 11));
+    final minute = int.tryParse(normalized.substring(11, 13));
+    final second = int.tryParse(normalized.substring(13, 15));
+    if (year == null ||
+        month == null ||
+        day == null ||
+        hour == null ||
+        minute == null ||
+        second == null) {
+      return null;
+    }
     if (isUtc) {
       return DateTime.utc(year, month, day, hour, minute, second);
     }

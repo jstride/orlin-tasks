@@ -353,6 +353,70 @@ END:VCALENDAR</c:calendar-data>
     expect(floating.dueAt, DateTime(2026, 6, 27, 8).toUtc());
   });
 
+  test(
+    'ignores malformed optional vtodo dates without failing refresh',
+    () async {
+      const calendarData = '''BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:task-with-bad-dates
+SUMMARY:Task with malformed dates
+DTSTAMP:20260620T100000Z
+CREATED:2026ABCD
+LAST-MODIFIED:202606XXT130000Z
+DUE:202606XXT090000Z
+COMPLETED:NOTADATE
+BEGIN:VALARM
+TRIGGER:20260623T08XX00Z
+ACTION:DISPLAY
+END:VALARM
+END:VTODO
+END:VCALENDAR''';
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          return http.Response('''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response>
+    <d:href>/calendars/demo/tasks/bad-dates.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"etag-bad-dates"</d:getetag>
+        <c:calendar-data>$calendarData</c:calendar-data>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+</d:multistatus>
+''', 207);
+        }),
+      );
+
+      final result = await service.loadTasks(
+        accountId: 'account-1',
+        collections: [
+          TaskCollection(
+            collectionId: 'collection-1',
+            accountId: 'account-1',
+            displayName: 'Tasks',
+            collectionUrl: Uri.parse(
+              'https://example.com/calendars/demo/tasks/',
+            ),
+          ),
+        ],
+        username: 'demo',
+        password: 'secret',
+      );
+
+      final task = (result as Success<List<Task>>).value.single;
+      expect(task.createdAt, DateTime.utc(2026, 6, 20, 10));
+      expect(task.updatedAt, task.createdAt);
+      expect(task.dueAt, isNull);
+      expect(task.completedAt, isNull);
+      expect(task.reminderAt, isNull);
+      expect(task.sourceCalendarData, calendarData);
+    },
+  );
+
   test('creates vtodo tasks with safe PUT serialization', () async {
     late http.Request capturedRequest;
     final service = HttpCalDavDiscoveryService(
