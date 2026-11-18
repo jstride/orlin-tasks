@@ -157,7 +157,7 @@ List<Task> _parseCalDavTasksFromCalendarQuery(_CalDavTaskParseRequest request) {
         description: properties['DESCRIPTION']?.value,
         status: _parseCalDavTaskStatus(properties['STATUS']?.value),
         dueAt: _parseCalDavICalendarDate(properties['DUE']),
-        reminderAt: _parseCalDavICalendarDate(properties['TRIGGER']),
+        reminderAt: _parseCalDavReminderAt(properties),
         recurrenceRule: properties['RRULE']?.value,
         priority: _parseCalDavPriority(properties['PRIORITY']?.value),
         completedAt: _parseCalDavICalendarDate(properties['COMPLETED']),
@@ -294,19 +294,30 @@ DateTime? _parseCalDavICalendarDate(_ICalendarProperty? property) {
   final isUtc = value.endsWith('Z');
   final normalized = isUtc ? value.substring(0, value.length - 1) : value;
   if (normalized.length == 8) {
-    final year = int.parse(normalized.substring(0, 4));
-    final month = int.parse(normalized.substring(4, 6));
-    final day = int.parse(normalized.substring(6, 8));
+    final year = int.tryParse(normalized.substring(0, 4));
+    final month = int.tryParse(normalized.substring(4, 6));
+    final day = int.tryParse(normalized.substring(6, 8));
+    if (year == null || month == null || day == null) {
+      return null;
+    }
     return DateTime.utc(year, month, day);
   }
 
   if (normalized.length >= 15 && normalized[8] == 'T') {
-    final year = int.parse(normalized.substring(0, 4));
-    final month = int.parse(normalized.substring(4, 6));
-    final day = int.parse(normalized.substring(6, 8));
-    final hour = int.parse(normalized.substring(9, 11));
-    final minute = int.parse(normalized.substring(11, 13));
-    final second = int.parse(normalized.substring(13, 15));
+    final year = int.tryParse(normalized.substring(0, 4));
+    final month = int.tryParse(normalized.substring(4, 6));
+    final day = int.tryParse(normalized.substring(6, 8));
+    final hour = int.tryParse(normalized.substring(9, 11));
+    final minute = int.tryParse(normalized.substring(11, 13));
+    final second = int.tryParse(normalized.substring(13, 15));
+    if (year == null ||
+        month == null ||
+        day == null ||
+        hour == null ||
+        minute == null ||
+        second == null) {
+      return null;
+    }
     if (isUtc) {
       return DateTime.utc(year, month, day, hour, minute, second);
     }
@@ -329,6 +340,58 @@ DateTime? _parseCalDavICalendarDate(_ICalendarProperty? property) {
   }
 
   return DateTime.tryParse(value)?.toUtc();
+}
+
+DateTime? _parseCalDavReminderAt(Map<String, _ICalendarProperty> properties) {
+  final trigger = properties['TRIGGER'];
+  if (trigger == null) {
+    return null;
+  }
+
+  final absoluteTrigger = _parseCalDavICalendarDate(trigger);
+  if (absoluteTrigger != null) {
+    return absoluteTrigger;
+  }
+
+  final offset = _parseCalDavDuration(trigger.value);
+  if (offset == null) {
+    return null;
+  }
+
+  final relatedToEnd = trigger.parameter('RELATED')?.toUpperCase() == 'END';
+  final anchor = _parseCalDavICalendarDate(
+    properties[relatedToEnd ? 'DUE' : 'DTSTART'],
+  );
+  return anchor?.add(offset);
+}
+
+Duration? _parseCalDavDuration(String value) {
+  final match = RegExp(
+    r'^([+-])?P(?:(\d+)W|(?:(\d+)D)?'
+    r'(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$',
+    caseSensitive: false,
+  ).firstMatch(value);
+  if (match == null ||
+      match.groups([2, 3, 4, 5, 6]).every((part) => part == null)) {
+    return null;
+  }
+
+  final components = match
+      .groups([2, 3, 4, 5, 6])
+      .map((part) => part == null ? 0 : int.tryParse(part))
+      .toList(growable: false);
+  if (components.any((part) => part == null)) {
+    return null;
+  }
+
+  final [weeks, days, hours, minutes, seconds] = components.cast<int>();
+  final duration = Duration(
+    days: weeks * 7 + days,
+    hours: hours,
+    minutes: minutes,
+    seconds: seconds,
+  );
+  return match[1] == '-' ? -duration : duration;
 }
 
 DateTime? _parseCalDavDateTimeInTimeZone({
