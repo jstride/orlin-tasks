@@ -12330,6 +12330,15 @@ void main() {
       );
       expect(quickAddDivider.color, quickAddTheme.colorScheme.outlineVariant);
       expect(quickAddDivider.thickness, 1);
+      // An inset divider (same indent as task rows) that clears the fill's
+      // rounded bottom corners instead of touching them.
+      expect(quickAddDivider.indent, kTaskRowHorizontalPadding);
+      expect(quickAddDivider.endIndent, kTaskRowHorizontalPadding);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('quick-add-divider'))).top -
+            tester.getRect(quickAddSurface).bottom,
+        greaterThanOrEqualTo(4),
+      );
       // Aligned with the list below: the glyph sits in the checkbox column and
       // the row spans the same width as a task row.
       final firstTaskCard = find.byKey(

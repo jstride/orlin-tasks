@@ -15403,6 +15403,9 @@ class _CompactNavigationBar extends StatelessWidget {
   }
 }
 
+/// Clear space between the quick-add focus fill and its hairline.
+const double _quickAddDividerGap = 4;
+
 class _QuickAddRow extends StatefulWidget {
   const _QuickAddRow({
     required this.onSubmit,
@@ -15522,9 +15525,19 @@ class _QuickAddRowState extends State<_QuickAddRow> {
               ],
             ),
           ),
-          // The hairline belongs to the list: straight and full width, outside
-          // the focus fill (so it is never curved by the fill's radius).
-          Divider(height: 1, thickness: 1, color: colorScheme.outlineVariant),
+          // The hairline belongs to the list, outside the focus fill. It is an
+          // M3 inset divider (same 14dp indent as task rows) and sits a few dp
+          // below the fill, so it never touches the fill's rounded corners
+          // (DESIGN.md §quick add).
+          const SizedBox(height: _quickAddDividerGap),
+          Divider(
+            key: const ValueKey('quick-add-divider'),
+            height: 1,
+            thickness: 1,
+            indent: kTaskRowHorizontalPadding,
+            endIndent: kTaskRowHorizontalPadding,
+            color: colorScheme.outlineVariant,
+          ),
         ],
       ),
     );

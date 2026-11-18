@@ -671,6 +671,9 @@ for a permanently-docked text field beside an on-screen keyboard, so
   as part of the list, not a form); on focus it takes `surfaceContainerHigh`
   as a state-layer-style fill, matching the row hover/press token. An
   `outlineVariant` hairline separates it from the first section header below.
+  It is the same **M3 inset divider as the task rows** (indented 14dp each side)
+  and sits **4dp below the fill**, so it never touches the fill's rounded corners
+  (§bulk selection — the hairline is an inset divider).
 - **Enter adds and keeps going.** Enter creates the task from the typed title
   alone (no due date, priority, or recurrence — those stay full-sheet-only)
   and inserts it at its normal sort position; the field **clears and keeps
@@ -2522,6 +2525,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.30 | 2026-11 | **§quick add — the hairline is an inset divider that clears the focus fill.** The quick-add row's full-width hairline sat flush against the bottom of its rounded focus fill, leaving wedge gaps at the corners and reading as the field's underline. It now uses the task rows' 14dp inset and sits 4dp below the fill, so it never meets the rounded corners |
 | 9.29 | 2026-11 | **§header — a header icon button's state layer is concentric with its glyph.** The trailing `more_vert` buttons nudged the glyph toward the content margin inside a fixed 40dp circle, so the hover / press / open-menu circle sat lopsided with the dots against its right rim. The glyph is now centred (M3) and the circle's right edge is what sits on the margin; the previous "glyph on the margin, target overhangs" rule is withdrawn because an overhanging circle would be partly outside the header's hit-test bounds |
 | 9.28 | 2026-11 | **§tooltips — a trailing control's tooltip is right-aligned to it, and steps aside for its own menu.** The detail header's "More actions" tooltip (and List actions / More selection actions) was centred under the button and clamped at the window edge, so it sat off its button — and, because a menu opens in the same place, it also hovered over the menu's first rows. It now right-aligns to the button (like View options) and is hidden while the menu is open |
 | 9.27 | 2026-10 | **§sync — the "List removed" dialog: empty lists, counting, honest wording.** An empty removed list gets a one-step "has no tasks — remove it from this device?" dialog (no move/delete options, no "can't be undone"); several lists in a row show "1 of 2" and open after a short pause so the second reads as a different dialog; the delete confirm now says the list is already gone from the server (the usual "server isn't affected" reassurance would be false) |
