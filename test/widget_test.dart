@@ -488,6 +488,80 @@ void main() {
     expect(find.byIcon(Symbols.cloud_done), findsWidgets);
   });
 
+  testWidgets(
+    'Today updates when startup sync outlasts notification settings',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final now = DateTime.now();
+      final account = CalDavAccount(
+        accountId: 'account-1',
+        displayName: 'CalDAV',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      await SqliteAccountRepository(database: database).saveAccount(account);
+      final collection = TaskCollection(
+        collectionId: 'collection-1',
+        accountId: account.accountId,
+        displayName: 'Tasks',
+        collectionUrl: account.serverUrl.resolve('/tasks/'),
+      );
+      final gateway = _RecordingNotificationGateway();
+      final sync = _StartupSnapshotSyncService(collection, now);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskNotificationServiceProvider.overrideWith((ref) {
+              ref.watch(notificationPreferencesControllerProvider);
+              return TaskNotificationService(
+                gateway: gateway,
+                rules: const TaskNotificationRules(),
+                clock: _FixedClock(now),
+              );
+            }),
+            taskSyncServiceProvider.overrideWith((ref) async {
+              sync.repository = await ref.watch(taskRepositoryProvider.future);
+              return sync;
+            }),
+          ],
+          child: const OrlinApp(),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(sync.started, isTrue);
+      expect(find.textContaining('No tasks. Add one'), findsOneWidget);
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(OrlinApp)),
+      );
+      await container
+          .read(notificationPreferencesControllerProvider.notifier)
+          .setDueDateReminderTiming(DueDateReminderTiming.oneHourBefore);
+      expect(
+        await container.read(taskRepositoryProvider.future),
+        isNot(same(sync.repository)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      sync.finish.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Fetched during startup'), findsOneWidget);
+      expect(find.byIcon(Symbols.cloud_done), findsWidgets);
+    },
+  );
+
   testWidgets('startup does not bulk schedule cached task reminders', (
     tester,
   ) async {
@@ -12654,6 +12728,46 @@ class _ControllableTaskCreationPreferencesRepository
       _pausedSave = null;
     }
     await super.savePreferences(preferences);
+  }
+}
+
+class _StartupSnapshotSyncService extends _SuccessfulTaskSyncService {
+  _StartupSnapshotSyncService(this.collection, this.now);
+
+  final TaskCollection collection;
+  final DateTime now;
+  final finish = Completer<void>();
+  late TaskRepository repository;
+  var started = false;
+
+  @override
+  Future<Result<TaskSyncSummary>> syncAccount(CalDavAccount account) async {
+    final repositoryAtStart = repository;
+    started = true;
+    await finish.future;
+    final result = await repositoryAtStart.saveRemoteSnapshot(
+      collections: [collection],
+      tasks: [
+        Task(
+          localId: 'task-1',
+          accountId: account.accountId,
+          collectionId: collection.collectionId,
+          uid: 'task-1@example.com',
+          title: 'Fetched during startup',
+          status: TaskStatus.needsAction,
+          dueAt: now.subtract(const Duration(minutes: 1)),
+          createdAt: now,
+          updatedAt: now,
+          syncStatus: TaskSyncStatus.synced,
+        ),
+      ],
+    );
+    return switch (result) {
+      Success() => const Success(
+        TaskSyncSummary(pushedChanges: 0, refreshedLists: 1, refreshedTasks: 1),
+      ),
+      Failure(:final error) => Failure(error),
+    };
   }
 }
 
