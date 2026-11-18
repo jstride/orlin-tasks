@@ -143,6 +143,14 @@ Responsibilities:
 
 The CalDAV service must not know about Flutter widgets.
 
+Relative CalDAV reminders use DTSTART by default, or DUE for RELATED=END.
+When DUE is absent, DTSTART plus DURATION supplies the end anchor. Calendar
+days/weeks respect the anchor timezone's daylight-saving changes; hours and
+smaller units are elapsed time. Invalid or out-of-range durations remain unset.
+Cached objects only force a collection re-fetch for reminder recovery when the
+same parser can resolve their relative alarm, so unsupported alarms do not
+bypass unchanged collection markers on every sync.
+
 ### Local storage layer
 
 SQLite is used as the local cache and offline resilience layer.

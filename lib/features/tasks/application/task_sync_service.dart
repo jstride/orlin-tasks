@@ -433,13 +433,9 @@ class TaskSyncService {
     if (task.reminderAt != null || task.sourceCalendarData == null) {
       return false;
     }
-    return RegExp(
-      r'^TRIGGER(?:;[^:]*)?:[+-]?P',
-      caseSensitive: false,
-      multiLine: true,
-    ).hasMatch(
-      task.sourceCalendarData!.replaceAll('\r\n', '\n').replaceAll('\r', '\n'),
-    );
+    // Only bypass collection markers when the shared parser can recover a
+    // reminder. Unsupported or malformed alarms otherwise force every sync.
+    return hasResolvableCalDavRelativeReminder(task.sourceCalendarData!);
   }
 
   bool _collectionNeedsRefresh({
