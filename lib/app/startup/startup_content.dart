@@ -737,9 +737,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               quickAddCollectionId: ambiguousNewTaskCollectionId,
               quickAddInterpreter: buildQuickAddInterpreter(
                 formatter: dateTimeFormatter,
-                tonight: QuickAddTime(
-                  taskCreationPreferences.eveningTime.hour,
-                  taskCreationPreferences.eveningTime.minute,
+                times: QuickAddTimes(
+                  morning: QuickAddTime(
+                    taskCreationPreferences.morningTime.hour,
+                    taskCreationPreferences.morningTime.minute,
+                  ),
+                  afternoon: QuickAddTime(
+                    taskCreationPreferences.afternoonTime.hour,
+                    taskCreationPreferences.afternoonTime.minute,
+                  ),
+                  evening: QuickAddTime(
+                    taskCreationPreferences.eveningTime.hour,
+                    taskCreationPreferences.eveningTime.minute,
+                  ),
                 ),
                 defaultsToToday: _destination == _HomeDestination.today,
               ),

@@ -687,19 +687,31 @@ for a permanently-docked text field beside an on-screen keyboard, so
   title; a lead-in `at` / `on` / `by` / `due` is removed with it.
   - **Reads:** a time (`9am`, `9:30pm`, `9.30am`, `9 am`, `21:00`, `noon`), a
     day (`today`, `tomorrow`, `tmrw`, a weekday or `next <weekday>` — always the
-    next one **after** today), or both in either order, optionally joined by
-    `at` / `on` (`tomorrow at 9am`, `9am friday`). `tonight` is today at the
-    **Evening quick-set time** (§Tasks settings).
+    next one **after** today; `in 3 days`, `in 2 weeks`; a month and day —
+    `20 nov`, `nov 20`, `20th November`, the next time it comes round, today
+    counting), or both in either order, optionally joined by `at` / `on`
+    (`tomorrow at 9am`, `9am friday`, `nov 20 at 9am`, `in 3 days 9am`).
+  - **Quick-set words.** `tonight`, `this morning`, `this afternoon` and `this
+    evening` are today at that **quick-set time** (§Tasks settings — even if it
+    has passed, as typed); `morning` / `afternoon` / `evening` beside a day
+    (`tomorrow morning`, `friday afternoon`) are that day at the quick-set time.
+    On its own, `morning` is just a word (`Say good morning`).
+  - **Relative to now.** `in 2 hours`, `in 90 minutes`, `in an hour` are a timed
+    due that long from now, to the minute. They combine with nothing else.
+    Landing exactly on midnight moves to 00:01 (see *never read* below).
   - **A time alone** is the next time that clock reading occurs: today if still
     ahead, otherwise **tomorrow**. An explicit day never rolls (`today 9am` at
     14:00 is overdue, as typed).
   - **Date alone** saves a date-only due; with a time it saves a timed one — the
     same two shapes the Schedule picker saves. A parsed due **never creates a
     reminder** (§pickers — new tasks never get an automatic reminder).
-  - **Never read:** a bare number (`9`), an invalid time (`25:00`, `13pm`),
-    exactly **midnight** (`12am`, `00:00` — the app reads a 00:00 due as
-    date-only, so it can't be stored as a time), a phrase that is the whole text
-    (`tomorrow` is a title, not an empty task), or a phrase anywhere but the end.
+  - **Never read:** a bare number (`9`), an invalid time (`25:00`, `13pm`), an
+    impossible date (`30 feb`, `31 apr`), a count of 0 or over 999, exactly
+    **midnight** (`12am`, `00:00`, or a quick-set time set to 00:00 — the app
+    reads a 00:00 due as date-only, so it can't be stored as a time), a phrase
+    that is the whole text (`tomorrow` is a title, not an empty task), or a
+    phrase anywhere but the end. A number before a month name is a date
+    (`Chapter 3 may` is 3 May) — the chip's × is the way out.
   - **The preview chip.** While a date is read, an input chip at the row's
     trailing edge shows how (e.g. *Tomorrow, 9:00 AM*, formatted by the app's
     date/time settings) in the `secondaryContainer` / `onSecondaryContainer`
@@ -2559,6 +2571,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.32 | 2026-11 | **§quick add — typed dates grow: `in 2 hours`, `20 nov`, `tomorrow morning`.** Adds relative times (`in 2 hours` / `90 minutes` / `an hour`, to the minute), relative days (`in 3 days`, `in 2 weeks`), a month and day (`20 nov`, `nov 20`, `20th November` — the next one, today counting), and the Morning / Afternoon / Evening quick-set times as words (`this morning`, `tomorrow morning`, `tonight`), all from Tasks settings. Impossible dates (`30 feb`) and counts of 0 or over 999 are not read; `morning` alone stays a word; a quick-set time of 00:00 is not read |
 | 9.31 | 2026-11 | **§quick add — a date and time can be typed at the end of the title.** `Call Ada tomorrow 9am` saves *Call Ada* due tomorrow 09:00. Only a trailing phrase is read (a time, `today` / `tomorrow` / a weekday, `tonight`, or a day and time), a time alone rolls to tomorrow once passed, and exactly midnight is never read (the app can't store a timed 00:00 due). A **preview chip** shows the reading before Enter; pressing it or its × keeps the words in the title. Parsed dues never create a reminder. This replaces "title-only, no due date" for the quick-add row |
 | 9.30 | 2026-11 | **§quick add — the hairline is an inset divider that clears the focus fill.** The quick-add row's full-width hairline sat flush against the bottom of its rounded focus fill, leaving wedge gaps at the corners and reading as the field's underline. It now uses the task rows' 14dp inset and sits 4dp below the fill, so it never meets the rounded corners |
 | 9.29 | 2026-11 | **§header — a header icon button's state layer is concentric with its glyph.** The trailing `more_vert` buttons nudged the glyph toward the content margin inside a fixed 40dp circle, so the hover / press / open-menu circle sat lopsided with the dots against its right rim. The glyph is now centred (M3) and the circle's right edge is what sits on the margin; the previous "glyph on the margin, target overhangs" rule is withdrawn because an overhanging circle would be partly outside the header's hit-test bounds |

@@ -12,11 +12,11 @@ void main() {
     AppDateTimePreferences preferences = const AppDateTimePreferences(
       timeFormat: AppTimeFormatPreference.twentyFourHour,
     ),
-    QuickAddTime tonight = const QuickAddTime(18, 0),
+    QuickAddTimes times = const QuickAddTimes(),
   }) {
     return buildQuickAddInterpreter(
       formatter: AppDateTimeFormatter(preferences),
-      tonight: tonight,
+      times: times,
       defaultsToToday: defaultsToToday,
       now: () => now,
     );
@@ -57,9 +57,9 @@ void main() {
   });
 
   test('tonight uses the evening quick-set time', () {
-    final reading = interpreter(tonight: const QuickAddTime(19, 30))(
-      'Call Ada tonight',
-    );
+    final reading = interpreter(
+      times: const QuickAddTimes(evening: QuickAddTime(19, 30)),
+    )('Call Ada tonight');
     expect(reading.dueAt, DateTime(2026, 11, 18, 19, 30).toUtc());
   });
 

@@ -30,7 +30,11 @@ step 6).
 | `today`, `tomorrow`, `tmrw` | Date-only |
 | `mon` … `sunday`, `next mon` | Next occurrence strictly after today |
 | `tomorrow 9am`, `tomorrow at 9am`, `9am friday`, `9am on friday` | Timed |
-| `tonight` | Today at the Evening quick-set time |
+| `tonight`, `this morning` | Today at that quick-set time |
+| `tomorrow morning`, `friday afternoon` | That day at the quick-set time (a day-part word alone is not read) |
+| `in 2 hours`, `in 90 minutes`, `in an hour` | Timed, to the minute from now |
+| `in 3 days`, `in 2 weeks` | Date-only (combines with a time) |
+| `20 nov`, `nov 20`, `20th november` | The next time that date comes round (today counts); `30 feb` is not read |
 
 A bare `9` never parses. `25:00` and `13pm` stay in the title.
 
@@ -53,5 +57,6 @@ A bare `9` never parses. `25:00` and `13pm` stay in the title.
 - [x] 6. DESIGN.md: §quick add rewritten (grammar, chip, Today), changelog 9.31
 - [ ] 6b. Check the chip at large font scale and on a real device; try it by hand
       on Windows (Tab to the chip, Enter dismisses)
-- [ ] 7. Phase 2: `in N minutes/hours/days/weeks`, `20 Nov` / `Nov 20`,
-      `morning` / `afternoon` words from the quick-set settings
+- [x] 7. Phase 2: `in N minutes/hours/days/weeks`, `20 Nov` / `Nov 20`, and
+      `morning` / `afternoon` / `evening` / `this …` words from the quick-set
+      settings (DESIGN.md changelog 9.32)

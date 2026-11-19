@@ -17,6 +17,20 @@ final class QuickAddTime {
   final int minute;
 }
 
+/// The times `morning`, `afternoon` and `evening` (and `tonight`) mean: the
+/// person's quick-set times from Tasks settings.
+final class QuickAddTimes {
+  const QuickAddTimes({
+    this.morning = const QuickAddTime(9, 0),
+    this.afternoon = const QuickAddTime(13, 0),
+    this.evening = const QuickAddTime(18, 0),
+  });
+
+  final QuickAddTime morning;
+  final QuickAddTime afternoon;
+  final QuickAddTime evening;
+}
+
 /// A due date, with a time when one was typed.
 final class QuickAddDue {
   const QuickAddDue({
@@ -96,23 +110,56 @@ const _weekdays = <String, int>{
   'sun': DateTime.sunday,
 };
 
-/// The longest phrase tried, in tokens (`next friday at 5:30 pm` is 5 before
+const _months = <String, int>{
+  'jan': 1,
+  'january': 1,
+  'feb': 2,
+  'february': 2,
+  'mar': 3,
+  'march': 3,
+  'apr': 4,
+  'april': 4,
+  'may': 5,
+  'jun': 6,
+  'june': 6,
+  'jul': 7,
+  'july': 7,
+  'aug': 8,
+  'august': 8,
+  'sep': 9,
+  'sept': 9,
+  'september': 9,
+  'oct': 10,
+  'october': 10,
+  'nov': 11,
+  'november': 11,
+  'dec': 12,
+  'december': 12,
+};
+
+/// The longest phrase tried, in tokens (`in 3 days at 5:30 pm` is 6 before
 /// `5:30 pm` is merged into one).
 const _maxPhraseTokens = 6;
+
+/// The largest count read after `in` (`in 999 days`); anything bigger is
+/// almost certainly not a due date.
+const _maxRelativeCount = 999;
 
 final _wordsPattern = RegExp(r'\S+');
 final _hourOnlyPattern = RegExp(r'^\d{1,2}([:.]\d{2})?$');
 final _twelveHourPattern = RegExp(r'^(\d{1,2})(?:[:.](\d{2}))?(am|pm)$');
 final _twentyFourHourPattern = RegExp(r'^(\d{1,2}):(\d{2})$');
+final _dayOfMonthPattern = RegExp(r'^(\d{1,2})(?:st|nd|rd|th)?$');
+final _countPattern = RegExp(r'^\d{1,3}$');
 
 /// Reads a trailing due date/time from [input].
 ///
-/// [now] is the current moment in the zone the person sees. [tonight] is the
-/// time `tonight` means (the Evening quick-set time).
+/// [now] is the current moment in the zone the person sees. [times] are the
+/// quick-set times that `morning`, `afternoon`, `evening` and `tonight` mean.
 QuickAddParse parseQuickAdd(
   String input, {
   required DateTime now,
-  QuickAddTime tonight = const QuickAddTime(18, 0),
+  QuickAddTimes times = const QuickAddTimes(),
 }) {
   final trimmed = input.trim();
   final tokens = _tokenize(trimmed);
@@ -127,7 +174,7 @@ QuickAddParse parseQuickAdd(
     final due = _readPhrase(
       tokens.sublist(start).map((token) => token.text).toList(),
       now: now,
-      tonight: tonight,
+      times: times,
     );
     if (due == null) continue;
 
@@ -181,14 +228,15 @@ typedef _Clock = ({int hour, int minute});
 QuickAddDue? _readPhrase(
   List<String> words, {
   required DateTime now,
-  required QuickAddTime tonight,
+  required QuickAddTimes times,
 }) {
-  if (words.length == 1 && words.single == 'tonight') {
-    return _dueOn(_today(now), (hour: tonight.hour, minute: tonight.minute));
-  }
+  final whole = _readWholePhrase(words, now: now, times: times);
+  if (whole != null) return whole;
 
   DateTime? date;
   _Clock? time;
+  // `morning` / `afternoon` / `evening` mean something only beside a day.
+  var timeIsDayPart = false;
   // Order is `<date> [at] <time>` or `<time> [on] <date>`; each part at most
   // once.
   var index = 0;
@@ -202,10 +250,12 @@ QuickAddDue? _readPhrase(
       index += parsedDate.consumed;
       continue;
     }
-    final parsedTime = _readTime(word);
+    final dayPart = _readDayPart(word, times);
+    final parsedTime = dayPart ?? _readTime(word);
     if (parsedTime != null) {
       if (time != null) return null;
       time = parsedTime;
+      timeIsDayPart = dayPart != null;
       sawTimeFirst = date == null;
       index++;
       continue;
@@ -223,6 +273,7 @@ QuickAddDue? _readPhrase(
 
   if (date == null && time == null) return null;
   if (date != null) return _dueOn(date, time);
+  if (timeIsDayPart) return null;
 
   // Time only: the next time that clock reading occurs.
   final today = _today(now);
@@ -238,6 +289,44 @@ QuickAddDue? _readPhrase(
         )
       : DateTime(today.year, today.month, today.day, time!.hour, time.minute);
   return _dueOn(candidate.isAfter(now) ? today : _addDays(today, 1), time);
+}
+
+/// Phrases that are a complete due on their own and combine with nothing else.
+QuickAddDue? _readWholePhrase(
+  List<String> words, {
+  required DateTime now,
+  required QuickAddTimes times,
+}) {
+  final today = _today(now);
+  if (words.length == 1 && words.single == 'tonight') {
+    return _dueOn(today, _clock(times.evening));
+  }
+  // `this morning` — today, at that quick-set time, even if it has passed.
+  if (words.length == 2 && words[0] == 'this') {
+    final dayPart = _readDayPart(words[1], times);
+    return dayPart == null ? null : _dueOn(today, dayPart);
+  }
+  // `in 2 hours`, `in 90 minutes` — that long from now.
+  if (words.length == 3 && words[0] == 'in') {
+    final count = _readCount(words[1]);
+    final minutes = switch (words[2]) {
+      'minute' || 'minutes' || 'min' || 'mins' => 1,
+      'hour' || 'hours' || 'hr' || 'hrs' || 'h' => 60,
+      _ => null,
+    };
+    if (count == null || minutes == null) return null;
+    final later = now.add(Duration(minutes: count * minutes));
+    // The minute it lands on; a due at exactly 00:00 can't be a timed one.
+    final midnight = later.hour == 0 && later.minute == 0;
+    return QuickAddDue(
+      year: later.year,
+      month: later.month,
+      day: later.day,
+      hour: later.hour,
+      minute: midnight ? 1 : later.minute,
+    );
+  }
+  return null;
 }
 
 ({DateTime date, int consumed})? _readDate(
@@ -256,11 +345,86 @@ QuickAddDue? _readPhrase(
       final weekday = _weekdays[words[index + 1]];
       if (weekday == null) return null;
       return (date: _nextWeekday(today, weekday), consumed: 2);
+    case 'in' when index + 2 < words.length:
+      // `in 3 days`, `in 2 weeks` (hours and minutes are a whole phrase).
+      final count = _readCount(words[index + 1]);
+      final days = switch (words[index + 2]) {
+        'day' || 'days' || 'd' => 1,
+        'week' || 'weeks' || 'wk' || 'wks' || 'w' => 7,
+        _ => null,
+      };
+      if (count == null || days == null) return null;
+      return (date: _addDays(today, count * days), consumed: 3);
   }
   final weekday = _weekdays[word];
-  if (weekday == null) return null;
-  return (date: _nextWeekday(today, weekday), consumed: 1);
+  if (weekday != null) {
+    return (date: _nextWeekday(today, weekday), consumed: 1);
+  }
+  return _readMonthDay(words, index, today);
 }
+
+/// `20 nov`, `20th november`, `nov 20`: the next time that date comes round
+/// (today counts). An impossible date (`30 feb`) is not read.
+({DateTime date, int consumed})? _readMonthDay(
+  List<String> words,
+  int index,
+  DateTime today,
+) {
+  if (index + 1 >= words.length) return null;
+  final first = words[index];
+  final second = words[index + 1];
+  final int? month;
+  final int? day;
+  if (_months[second] != null) {
+    month = _months[second];
+    day = _readDayOfMonth(first);
+  } else if (_months[first] != null) {
+    month = _months[first];
+    day = _readDayOfMonth(second);
+  } else {
+    return null;
+  }
+  if (month == null || day == null) return null;
+
+  // A few years ahead covers 29 February.
+  for (var year = today.year; year <= today.year + 4; year++) {
+    final candidate = DateTime(year, month, day);
+    if (candidate.month != month || candidate.day != day) continue;
+    if (candidate.isBefore(today)) continue;
+    return (date: candidate, consumed: 2);
+  }
+  return null;
+}
+
+int? _readDayOfMonth(String word) {
+  final match = _dayOfMonthPattern.firstMatch(word);
+  if (match == null) return null;
+  final day = int.parse(match.group(1)!);
+  return day >= 1 && day <= 31 ? day : null;
+}
+
+/// A whole number from 1 to [_maxRelativeCount], or `a` / `an` for one.
+int? _readCount(String word) {
+  if (word == 'a' || word == 'an') return 1;
+  if (!_countPattern.hasMatch(word)) return null;
+  final count = int.parse(word);
+  return count >= 1 && count <= _maxRelativeCount ? count : null;
+}
+
+/// `morning` / `afternoon` / `evening` as the person's quick-set times. Not
+/// read if that time is exactly 00:00 (see [_readTime]).
+_Clock? _readDayPart(String word, QuickAddTimes times) {
+  final time = switch (word) {
+    'morning' => times.morning,
+    'afternoon' => times.afternoon,
+    'evening' => times.evening,
+    _ => null,
+  };
+  if (time == null || (time.hour == 0 && time.minute == 0)) return null;
+  return _clock(time);
+}
+
+_Clock _clock(QuickAddTime time) => (hour: time.hour, minute: time.minute);
 
 /// Reads one time token. Exactly 00:00 is not read: the app treats a due at
 /// midnight as date-only, so it could not be stored as a time.
