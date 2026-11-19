@@ -67,18 +67,36 @@ A bare `9` never parses. `25:00` and `13pm` stay in the title.
       `morning` / `afternoon` / `evening` / `this …` words from the quick-set
       settings (DESIGN.md changelog 9.32)
 
-## Found while checking (not part of quick add — decide separately)
+## Found while checking (not part of quick add)
 
-- [ ] **Lists grid cards overflow at 2x text.** `_LargeCollectionCard`
-      (`startup_content.dart`) is a fixed `height: 170`; at a 200% text scale its
-      content is 4px too tall (`RenderFlex overflowed by 4.0 pixels on the
-      bottom`). AGENTS.md makes dynamic font scaling mandatory. The quick-add
-      layout test clears this once so it can judge only what typing adds — remove
-      that line when the card is fixed.
-- [ ] **Date-only dues may show the previous day west of UTC (unverified).**
-      A date-only due is stored as UTC midnight (the picker, sync and quick add
-      all do this) but displayed through `formatHumanDate`, which converts with
-      `toLocal()` under the "System" time-zone setting. In UTC−5, UTC midnight on
-      the 19th is 19:00 on the 18th, so the row, chip and Overdue check would use
-      the 18th. Read from the code only: it needs a run with the device zone set
-      to a west-of-UTC zone (or a test that can fake the local zone) to confirm.
+- [x] **Lists grid cards overflowed at 2x text.** `_LargeCollectionCard` and
+      `_NewListCard` were a fixed `height: 170`. Both now use
+      `_collectionCardHeight`, which grows with the text scale; the quick-add
+      layout test asserts the grid lays out at 2x with no overflow.
+- [ ] **A timed due at exactly 00:00 UTC is read as date-only — confirmed in
+      Perth (UTC+8), where it is 08:00 AWST.** Date-only is *inferred* from the
+      stored value being UTC midnight (`_isDateOnlyDue`, sync's
+      `_looksLikeDateOnly`, `_parseDateOrDateTime`), so a real 08:00 AWST task is
+      indistinguishable from "all day". Observed (scratch widget test, zone
+      `W. Australia Standard Time`): quick-adding `tomorrow 8am` stores
+      `2026-11-20 00:00Z` and the row shows just "Tomorrow", while `9am` stores
+      01:00Z and shows "9:00 AM". The same happens for the Schedule picker, for
+      tasks synced from other CalDAV clients at 08:00 AWST, and — worst — a push
+      writes it back as `DUE;VALUE=DATE`, **dropping the time on the server**.
+      The mirror image west of UTC (unverified): date-only is *displayed* through
+      `toLocal()`, so UTC midnight on the 19th shows as the 18th in UTC−5. One
+      root cause: date-only is a guess from the clock time, not a stored fact.
+      Needs a decision — see the options in the conversation / below.
+
+### Options for the date-only root cause
+
+1. **Store a flag** (`dueIsDateOnly`) on the task: DB migration, set from the
+   CalDAV parser (it knows `VALUE=DATE`), the picker and quick add; replace the
+   heuristics; show date-only dues by their stored calendar day (no `toLocal()`).
+   Fixes both symptoms and every zone. Largest change.
+2. **Move the convention to local midnight** for date-only. Smaller, but
+   existing rows are ambiguous, sync read/write changes, and it only works while
+   a timed 00:00 is never storable.
+3. **Nudge** a timed due that lands on UTC midnight by a second. Tiny, but a
+   hack: it does nothing for tasks arriving from other clients and leaves the
+   display bug.
