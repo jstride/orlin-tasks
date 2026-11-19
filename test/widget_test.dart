@@ -12426,10 +12426,8 @@ void main() {
       testWidgets('the chip lays out without overflow at ${width.toInt()}dp, '
           '${scale}x text', (tester) async {
         await pumpPersonalList(tester, width: width, textScale: scale);
-        // At 2x text the Lists grid's fixed-height cards overflow by 4px (see
-        // TODO/QUICK-ADD-DATES.md). That predates the chip, so clear it and
-        // judge only what typing adds.
-        tester.takeException();
+        // The Lists grid behind the pane lays out at this scale too.
+        expect(tester.takeException(), isNull);
         await tester.enterText(
           find.byKey(fieldKey),
           'A fairly long task title to compete with the chip tomorrow 9am',

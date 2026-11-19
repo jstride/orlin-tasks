@@ -10531,6 +10531,16 @@ class _CollectionCardGrid extends StatelessWidget {
   }
 }
 
+/// Height of a Lists grid card: 170dp at the default text size, growing with the
+/// text scale so the title and subtitle are never clipped (the New list card
+/// uses the same value, so a row of cards stays level). 40 is the base height of
+/// the two text lines, the only part of the card that scales.
+double _collectionCardHeight(BuildContext context) {
+  const textLinesHeight = 40.0;
+  final scaled = MediaQuery.textScalerOf(context).scale(textLinesHeight);
+  return 170 + math.max(0.0, scaled - textLinesHeight);
+}
+
 class _LargeCollectionCard extends StatelessWidget {
   const _LargeCollectionCard({
     required this.collection,
@@ -10565,7 +10575,7 @@ class _LargeCollectionCard extends StatelessWidget {
 
     return SizedBox(
       key: ValueKey('collection-grid-card-${collection.collectionId}'),
-      height: 170,
+      height: _collectionCardHeight(context),
       child: Material(
         color: colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(OrlinRadii.md),
@@ -10674,7 +10684,7 @@ class _NewListCard extends StatelessWidget {
 
     return SizedBox(
       key: const ValueKey('new-list-card'),
-      height: 170,
+      height: _collectionCardHeight(context),
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(OrlinRadii.md),
