@@ -55,8 +55,30 @@ A bare `9` never parses. `25:00` and `13pm` stay in the title.
       widget tests (chip appears, Enter saves timed / date-only, × keeps the text,
       chip returns after the field is emptied, a lone phrase stays a title)
 - [x] 6. DESIGN.md: §quick add rewritten (grammar, chip, Today), changelog 9.31
-- [ ] 6b. Check the chip at large font scale and on a real device; try it by hand
-      on Windows (Tab to the chip, Enter dismisses)
+- [x] 6b. Automated accessibility checks: Tab reaches the chip and Enter keeps
+      the text; the chip has a "Due …" semantic label and a dismiss tooltip; at
+      840dp and 1280dp, 1x and 2x text, the chip stays inside the row and the
+      field keeps room to type (found and fixed: at 840dp / 2x the field shrank
+      to 72dp — the field now gets 3/5 of the free width and the chip label
+      ellipsizes)
+- [ ] 6c. By hand on a real device: Tab to the chip and press Enter on Windows;
+      screen reader announces "Due …"; check the chip at a large font scale
 - [x] 7. Phase 2: `in N minutes/hours/days/weeks`, `20 Nov` / `Nov 20`, and
       `morning` / `afternoon` / `evening` / `this …` words from the quick-set
       settings (DESIGN.md changelog 9.32)
+
+## Found while checking (not part of quick add — decide separately)
+
+- [ ] **Lists grid cards overflow at 2x text.** `_LargeCollectionCard`
+      (`startup_content.dart`) is a fixed `height: 170`; at a 200% text scale its
+      content is 4px too tall (`RenderFlex overflowed by 4.0 pixels on the
+      bottom`). AGENTS.md makes dynamic font scaling mandatory. The quick-add
+      layout test clears this once so it can judge only what typing adds — remove
+      that line when the card is fixed.
+- [ ] **Date-only dues may show the previous day west of UTC (unverified).**
+      A date-only due is stored as UTC midnight (the picker, sync and quick add
+      all do this) but displayed through `formatHumanDate`, which converts with
+      `toLocal()` under the "System" time-zone setting. In UTC−5, UTC midnight on
+      the 19th is 19:00 on the 18th, so the row, chip and Overdue check would use
+      the 18th. Read from the code only: it needs a run with the device zone set
+      to a west-of-UTC zone (or a test that can fake the local zone) to confirm.

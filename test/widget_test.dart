@@ -17,6 +17,7 @@ import 'package:orlin_tasks/app/settings/date_time_preferences.dart';
 import 'package:orlin_tasks/app/settings/notification_preferences.dart';
 import 'package:orlin_tasks/app/settings/task_creation_preferences.dart';
 import 'package:orlin_tasks/app/settings/today_view_preferences.dart';
+import 'package:orlin_tasks/app/startup/quick_add_due_chip.dart';
 import 'package:orlin_tasks/app/startup/startup_content.dart';
 import 'package:orlin_tasks/app/startup/startup_screen.dart';
 import 'package:orlin_tasks/app/theme/app_theme.dart';
@@ -12212,8 +12213,12 @@ void main() {
     const fieldKey = ValueKey('quick-add-field');
     const chipKey = ValueKey('quick-add-due-chip');
 
-    Future<SqliteTaskRepository> pumpPersonalList(WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1280, 900);
+    Future<SqliteTaskRepository> pumpPersonalList(
+      WidgetTester tester, {
+      double width = 1280,
+      double textScale = 1,
+    }) async {
+      tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -12254,6 +12259,11 @@ void main() {
           child: MaterialApp(
             theme: OrlinTheme.light,
             darkTheme: OrlinTheme.dark,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child!,
+            ),
             home: HomeScreen(account: account),
           ),
         ),
@@ -12362,6 +12372,80 @@ void main() {
       expect(task.title, 'Plan for tomorrow');
       expect(task.dueAt, isNull);
     });
+
+    testWidgets('the chip is reachable and dismissible from the keyboard', (
+      tester,
+    ) async {
+      final repository = await pumpPersonalList(tester);
+
+      await tester.enterText(find.byKey(fieldKey), 'Plan for tomorrow');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsOneWidget);
+
+      // Tab from the field lands on the chip; Enter keeps the text.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focused = FocusManager.instance.primaryFocus?.context;
+      expect(focused?.findAncestorWidgetOfExactType<InputChip>(), isNotNull);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(find.byKey(chipKey), findsNothing);
+      expect(
+        tester.widget<TextField>(find.byKey(fieldKey)).focusNode?.hasFocus,
+        isTrue,
+      );
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      final task = (await storedTasks(repository)).single;
+      expect(task.title, 'Plan for tomorrow');
+      expect(task.dueAt, isNull);
+    });
+
+    testWidgets('the chip has a semantic label and a dismiss button', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await pumpPersonalList(tester);
+      await tester.enterText(find.byKey(fieldKey), 'Call Ada tomorrow 9am');
+      await tester.pump();
+
+      expect(find.bySemanticsLabel(RegExp(r'^Due Tomorrow')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(chipKey),
+          matching: find.byTooltip(QuickAddDueChip.dismissTooltip),
+        ),
+        findsWidgets,
+      );
+      handle.dispose();
+    });
+
+    for (final (width, scale) in [(1280.0, 2.0), (840.0, 1.0), (840.0, 2.0)]) {
+      testWidgets('the chip lays out without overflow at ${width.toInt()}dp, '
+          '${scale}x text', (tester) async {
+        await pumpPersonalList(tester, width: width, textScale: scale);
+        // At 2x text the Lists grid's fixed-height cards overflow by 4px (see
+        // TODO/QUICK-ADD-DATES.md). That predates the chip, so clear it and
+        // judge only what typing adds.
+        tester.takeException();
+        await tester.enterText(
+          find.byKey(fieldKey),
+          'A fairly long task title to compete with the chip tomorrow 9am',
+        );
+        await tester.pump();
+
+        expect(find.byKey(chipKey), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        final chip = tester.getRect(find.byKey(chipKey));
+        final row = tester.getRect(find.byKey(quickAddKey));
+        expect(chip.right, lessThanOrEqualTo(row.right));
+        expect(chip.left, greaterThanOrEqualTo(row.left));
+        // The field keeps real room for typing.
+        expect(tester.getRect(find.byKey(fieldKey)).width, greaterThan(120));
+      });
+    }
 
     testWidgets('the chip returns for the next entry after a dismissal', (
       tester,

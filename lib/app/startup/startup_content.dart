@@ -15556,6 +15556,7 @@ class _QuickAddRowState extends State<_QuickAddRow> {
                 ),
                 const SizedBox(width: 14),
                 Expanded(
+                  flex: 3,
                   child: TextField(
                     key: const ValueKey('quick-add-field'),
                     controller: _controller,
@@ -15573,16 +15574,22 @@ class _QuickAddRowState extends State<_QuickAddRow> {
                     onSubmitted: _submit,
                   ),
                 ),
+                // The field keeps at least 3/5 of the free width, so a large
+                // text scale or a narrow pane shortens the chip's label (it
+                // ellipsizes) rather than squeezing out the typing area.
                 if (dueLabel != null)
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      left: 8,
-                      right: kTaskRowHorizontalPadding,
-                    ),
-                    child: QuickAddDueChip(
-                      key: const ValueKey('quick-add-due-chip'),
-                      label: dueLabel,
-                      onDismissed: _keepAsText,
+                  Flexible(
+                    flex: 2,
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        left: 8,
+                        right: kTaskRowHorizontalPadding,
+                      ),
+                      child: QuickAddDueChip(
+                        key: const ValueKey('quick-add-due-chip'),
+                        label: dueLabel,
+                        onDismissed: _keepAsText,
+                      ),
                     ),
                   ),
                 if (_isSaving)

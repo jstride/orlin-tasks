@@ -27,7 +27,13 @@ class QuickAddDueChip extends StatelessWidget {
     return Semantics(
       liveRegion: true,
       child: InputChip(
-        label: Text(label, style: textStyle, semanticsLabel: 'Due $label'),
+        label: Text(
+          label,
+          style: textStyle,
+          semanticsLabel: 'Due $label',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         backgroundColor: colorScheme.secondaryContainer,
         side: BorderSide.none,
         deleteIcon: Icon(
