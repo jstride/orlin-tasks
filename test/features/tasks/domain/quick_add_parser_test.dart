@@ -33,6 +33,18 @@ void main() {
       expect(parse('Call Ada 2pm').due, timed(2026, 11, 19, 14));
     });
 
+    test('a UTC now is compared as wall-clock time, not as an instant', () {
+      final utcNow = DateTime.utc(2026, 11, 18, 14);
+      expect(
+        parseQuickAdd('Call Ada 3pm', now: utcNow).due,
+        timed(2026, 11, 18, 15),
+      );
+      expect(
+        parseQuickAdd('Call Ada 1pm', now: utcNow).due,
+        timed(2026, 11, 19, 13),
+      );
+    });
+
     test('rolling over a month end', () {
       expect(
         parse('Call Ada 9am', at: DateTime(2026, 11, 30, 14)).due,

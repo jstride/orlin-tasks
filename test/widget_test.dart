@@ -12207,6 +12207,201 @@ void main() {
     );
   });
 
+  group('quick add reads a due date from the title', () {
+    const quickAddKey = ValueKey('list-quick-add-collection-dates');
+    const fieldKey = ValueKey('quick-add-field');
+    const chipKey = ValueKey('quick-add-due-chip');
+
+    Future<SqliteTaskRepository> pumpPersonalList(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final accountRepository = SqliteAccountRepository(database: database);
+      final taskRepository = SqliteTaskRepository(database: database);
+      final now = DateTime.now().toUtc();
+      const accountId = 'account-dates';
+      final account = CalDavAccount(
+        accountId: accountId,
+        displayName: 'Fastmail',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      await accountRepository.saveAccount(account);
+      await taskRepository.saveRemoteSnapshot(
+        collections: [
+          TaskCollection(
+            collectionId: 'collection-dates',
+            accountId: accountId,
+            displayName: 'Personal',
+            collectionUrl: Uri.parse('https://caldav.example.com/personal/'),
+          ),
+        ],
+        tasks: const [],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskSyncServiceProvider.overrideWith(
+              (ref) async => _SuccessfulTaskSyncService(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: OrlinTheme.light,
+            darkTheme: OrlinTheme.dark,
+            home: HomeScreen(account: account),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lists').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Personal').first);
+      await tester.pumpAndSettle();
+      expect(find.byKey(quickAddKey), findsOneWidget);
+      return taskRepository;
+    }
+
+    Future<List<Task>> storedTasks(SqliteTaskRepository repository) async {
+      final result = await repository.loadTasks();
+      return (result as Success<List<Task>>).value;
+    }
+
+    testWidgets('a typed date shows a chip and Enter saves it as the due', (
+      tester,
+    ) async {
+      final repository = await pumpPersonalList(tester);
+      final localNow = DateTime.now();
+
+      await tester.enterText(find.byKey(fieldKey), 'Buy milk');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsNothing);
+
+      await tester.enterText(find.byKey(fieldKey), 'Call Ada tomorrow 9am');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(chipKey),
+          matching: find.textContaining('Tomorrow'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      final tasks = await storedTasks(repository);
+      expect(tasks, hasLength(1));
+      expect(tasks.single.title, 'Call Ada');
+      expect(
+        tasks.single.dueAt,
+        DateTime(localNow.year, localNow.month, localNow.day + 1, 9).toUtc(),
+      );
+      expect(tasks.single.reminderAt, isNull);
+      expect(
+        tester.widget<TextField>(find.byKey(fieldKey)).controller?.text,
+        '',
+      );
+      expect(find.byKey(chipKey), findsNothing);
+    });
+
+    testWidgets('a date-only phrase saves a date-only due', (tester) async {
+      final repository = await pumpPersonalList(tester);
+      final localNow = DateTime.now();
+
+      await tester.enterText(find.byKey(fieldKey), 'Pay rent tomorrow');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      final task = (await storedTasks(repository)).single;
+      expect(task.title, 'Pay rent');
+      expect(
+        task.dueAt,
+        DateTime.utc(localNow.year, localNow.month, localNow.day + 1),
+      );
+    });
+
+    testWidgets('dismissing the chip keeps the words in the title', (
+      tester,
+    ) async {
+      final repository = await pumpPersonalList(tester);
+
+      await tester.enterText(find.byKey(fieldKey), 'Plan for tomorrow');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(chipKey),
+          matching: find.byIcon(Symbols.close),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(chipKey), findsNothing);
+      expect(
+        tester.widget<TextField>(find.byKey(fieldKey)).focusNode?.hasFocus,
+        isTrue,
+      );
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      final task = (await storedTasks(repository)).single;
+      expect(task.title, 'Plan for tomorrow');
+      expect(task.dueAt, isNull);
+    });
+
+    testWidgets('the chip returns for the next entry after a dismissal', (
+      tester,
+    ) async {
+      await pumpPersonalList(tester);
+
+      await tester.enterText(find.byKey(fieldKey), 'Plan for tomorrow');
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(chipKey),
+          matching: find.byIcon(Symbols.close),
+        ),
+      );
+      await tester.pump();
+      await tester.enterText(find.byKey(fieldKey), '');
+      await tester.pump();
+      await tester.enterText(find.byKey(fieldKey), 'Call Ada tomorrow');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsOneWidget);
+    });
+
+    testWidgets('a phrase on its own stays a title with no chip', (
+      tester,
+    ) async {
+      final repository = await pumpPersonalList(tester);
+
+      await tester.enterText(find.byKey(fieldKey), 'tomorrow');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsNothing);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      final task = (await storedTasks(repository)).single;
+      expect(task.title, 'tomorrow');
+      expect(task.dueAt, isNull);
+    });
+  });
+
   testWidgets(
     'expanded task lists support quick add bulk select and tasks settings',
     (tester) async {

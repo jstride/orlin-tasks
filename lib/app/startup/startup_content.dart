@@ -14,6 +14,8 @@ import 'package:orlin_tasks/app/settings/notification_preferences.dart';
 import 'package:orlin_tasks/app/settings/sync_preferences.dart';
 import 'package:orlin_tasks/app/settings/task_creation_preferences.dart';
 import 'package:orlin_tasks/app/settings/today_view_preferences.dart';
+import 'package:orlin_tasks/app/startup/quick_add_due_chip.dart';
+import 'package:orlin_tasks/app/startup/quick_add_interpreter.dart';
 import 'package:orlin_tasks/app/startup/startup_providers.dart';
 import 'package:orlin_tasks/app/startup/today_grouping.dart';
 import 'package:orlin_tasks/app/theme/app_theme.dart';
@@ -30,6 +32,7 @@ import 'package:orlin_tasks/features/tasks/application/notifications/task_notifi
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_service.dart';
 import 'package:orlin_tasks/features/tasks/application/task_list_removal_service.dart';
 import 'package:orlin_tasks/features/tasks/application/task_sync_service.dart';
+import 'package:orlin_tasks/features/tasks/domain/quick_add_parser.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_reminder.dart';
@@ -732,23 +735,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               dateTimeFormatter: dateTimeFormatter,
               calendarColorPreferences: calendarColorPreferences,
               quickAddCollectionId: ambiguousNewTaskCollectionId,
-              onQuickAdd: (title, collectionId) {
-                final displayNow = dateTimeFormatter.displayDateTime(
-                  DateTime.now(),
-                );
-                return _createQuickTask(
-                  title,
-                  collectionId,
-                  filteredCollections,
-                  dueAt: _destination == _HomeDestination.today
-                      ? DateTime.utc(
-                          displayNow.year,
-                          displayNow.month,
-                          displayNow.day,
-                        )
-                      : null,
-                );
-              },
+              quickAddInterpreter: buildQuickAddInterpreter(
+                formatter: dateTimeFormatter,
+                tonight: QuickAddTime(
+                  taskCreationPreferences.eveningTime.hour,
+                  taskCreationPreferences.eveningTime.minute,
+                ),
+                defaultsToToday: _destination == _HomeDestination.today,
+              ),
+              onQuickAdd: (submission, collectionId) => _createQuickTask(
+                submission.title,
+                collectionId,
+                filteredCollections,
+                dueAt: submission.dueAt,
+              ),
               bulkSelectionController: _bulkSelectionController,
               onBulkSchedule: (tasks) => _bulkScheduleTasks(
                 tasks,
@@ -7049,6 +7049,7 @@ class _HomeDestinationView extends StatelessWidget {
     required this.calendarColorPreferences,
     required this.quickAddCollectionId,
     required this.onQuickAdd,
+    required this.quickAddInterpreter,
     required this.bulkSelectionController,
     required this.onBulkSchedule,
     required this.onBulkMove,
@@ -7127,7 +7128,12 @@ class _HomeDestinationView extends StatelessWidget {
   final AppDateTimeFormatter dateTimeFormatter;
   final CalendarColorPreferences calendarColorPreferences;
   final String? quickAddCollectionId;
-  final Future<bool> Function(String title, String collectionId) onQuickAdd;
+  final Future<bool> Function(
+    QuickAddSubmission submission,
+    String collectionId,
+  )
+  onQuickAdd;
+  final QuickAddInterpreter quickAddInterpreter;
   final _BulkSelectionController bulkSelectionController;
   final Future<void> Function(List<Task> tasks) onBulkSchedule;
   final Future<void> Function(List<Task> tasks) onBulkMove;
@@ -7265,6 +7271,7 @@ class _HomeDestinationView extends StatelessWidget {
           calendarColorPreferences: calendarColorPreferences,
           quickAddCollectionId: quickAddCollectionId,
           onQuickAdd: onQuickAdd,
+          quickAddInterpreter: quickAddInterpreter,
           onTaskSelected: onTaskSelected,
           onTaskSelectionCleared: onTaskSelectionCleared,
           onTaskListEdited: onTaskListEdited,
@@ -7573,7 +7580,11 @@ class _TodayHome extends StatelessWidget {
   final AppDateTimeFormatter dateTimeFormatter;
   final CalendarColorPreferences calendarColorPreferences;
   final String? quickAddCollectionId;
-  final Future<bool> Function(String title, String collectionId) onQuickAdd;
+  final Future<bool> Function(
+    QuickAddSubmission submission,
+    String collectionId,
+  )
+  onQuickAdd;
   final ValueChanged<Task> onTaskSelected;
   final VoidCallback onTaskSelectionCleared;
   final Future<bool> Function(Task task, TodayGroup group, int targetIndex)
@@ -9320,6 +9331,7 @@ class _ListsHome extends StatelessWidget {
     required this.calendarColorPreferences,
     required this.quickAddCollectionId,
     required this.onQuickAdd,
+    required this.quickAddInterpreter,
     required this.onTaskSelected,
     required this.onTaskSelectionCleared,
     required this.onTaskListEdited,
@@ -9365,7 +9377,12 @@ class _ListsHome extends StatelessWidget {
   final AppDateTimeFormatter dateTimeFormatter;
   final CalendarColorPreferences calendarColorPreferences;
   final String? quickAddCollectionId;
-  final Future<bool> Function(String title, String collectionId) onQuickAdd;
+  final Future<bool> Function(
+    QuickAddSubmission submission,
+    String collectionId,
+  )
+  onQuickAdd;
+  final QuickAddInterpreter quickAddInterpreter;
   final ValueChanged<Task> onTaskSelected;
   final VoidCallback onTaskSelectionCleared;
   final ValueChanged<Task> onTaskListEdited;
@@ -9558,10 +9575,11 @@ class _ListsHome extends StatelessWidget {
                               selectedCollection.collectionId,
                               sortMode,
                             ),
-                            onQuickAdd: (title) => onQuickAdd(
-                              title,
+                            onQuickAdd: (submission) => onQuickAdd(
+                              submission,
                               selectedCollection.collectionId,
                             ),
+                            quickAddInterpreter: quickAddInterpreter,
                             leading: IconButton(
                               tooltip: 'Back',
                               onPressed: onCollectionSelectionCleared,
@@ -9597,8 +9615,11 @@ class _ListsHome extends StatelessWidget {
                                 ),
                             onQuickAdd: quickAddCollectionId == null
                                 ? null
-                                : (title) =>
-                                      onQuickAdd(title, quickAddCollectionId!),
+                                : (submission) => onQuickAdd(
+                                    submission,
+                                    quickAddCollectionId!,
+                                  ),
+                            quickAddInterpreter: quickAddInterpreter,
                             leading: IconButton(
                               tooltip: 'Back',
                               onPressed: onSmartListSelectionCleared,
@@ -9854,10 +9875,11 @@ class _ListsHome extends StatelessWidget {
                             selectedCollection.collectionId,
                             sortMode,
                           ),
-                          onQuickAdd: (title) => onQuickAdd(
-                            title,
+                          onQuickAdd: (submission) => onQuickAdd(
+                            submission,
                             selectedCollection.collectionId,
                           ),
+                          quickAddInterpreter: quickAddInterpreter,
                           leading: leading,
                         )
                       : _SmartListDetailPane(
@@ -9889,8 +9911,11 @@ class _ListsHome extends StatelessWidget {
                               ),
                           onQuickAdd: quickAddCollectionId == null
                               ? null
-                              : (title) =>
-                                    onQuickAdd(title, quickAddCollectionId!),
+                              : (submission) => onQuickAdd(
+                                  submission,
+                                  quickAddCollectionId!,
+                                ),
+                          quickAddInterpreter: quickAddInterpreter,
                           leading: leading,
                         ),
                 ),
@@ -15409,11 +15434,16 @@ const double _quickAddDividerGap = 4;
 class _QuickAddRow extends StatefulWidget {
   const _QuickAddRow({
     required this.onSubmit,
+    required this.interpret,
     this.hintText = 'Add a task…',
     super.key,
   });
 
-  final Future<bool> Function(String title) onSubmit;
+  final Future<bool> Function(QuickAddSubmission submission) onSubmit;
+
+  /// Reads the typed text into a title and due date (the due-date chip and
+  /// what Enter saves).
+  final QuickAddInterpreter interpret;
   final String hintText;
 
   @override
@@ -15425,15 +15455,18 @@ class _QuickAddRowState extends State<_QuickAddRow> {
   final _focusNode = FocusNode();
   var _isFocused = false;
   var _isSaving = false;
+  var _readDueFromText = true;
 
   @override
   void initState() {
     super.initState();
     _focusNode.addListener(_handleFocusChanged);
+    _controller.addListener(_handleTextChanged);
   }
 
   @override
   void dispose() {
+    _controller.removeListener(_handleTextChanged);
     _focusNode.removeListener(_handleFocusChanged);
     _focusNode.dispose();
     _controller.dispose();
@@ -15444,10 +15477,28 @@ class _QuickAddRowState extends State<_QuickAddRow> {
     _isFocused = _focusNode.hasFocus;
   });
 
+  // The chip follows the text; an emptied field starts reading dates again.
+  void _handleTextChanged() => setState(() {
+    if (_controller.text.isEmpty) _readDueFromText = true;
+  });
+
+  void _clear() {
+    _controller.clear();
+    _focusNode.requestFocus();
+  }
+
+  /// The person kept the date words as part of the title.
+  void _keepAsText() {
+    setState(() => _readDueFromText = false);
+    _focusNode.requestFocus();
+  }
+
   Future<void> _submit(String value) async {
-    if (_isSaving || value.trim().isEmpty) return;
+    if (_isSaving) return;
+    final reading = widget.interpret(value, readDue: _readDueFromText);
+    if (reading.title.isEmpty) return;
     setState(() => _isSaving = true);
-    final saved = await widget.onSubmit(value.trim());
+    final saved = await widget.onSubmit(reading.submission);
     if (!mounted) return;
     if (saved) _controller.clear();
     setState(() => _isSaving = false);
@@ -15457,13 +15508,11 @@ class _QuickAddRowState extends State<_QuickAddRow> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final dueLabel = widget
+        .interpret(_controller.text, readDue: _readDueFromText)
+        .dueLabel;
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          _controller.clear();
-          _focusNode.requestFocus();
-        },
-      },
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _clear},
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -15514,6 +15563,18 @@ class _QuickAddRowState extends State<_QuickAddRow> {
                     onSubmitted: _submit,
                   ),
                 ),
+                if (dueLabel != null)
+                  Padding(
+                    padding: const EdgeInsets.only(
+                      left: 8,
+                      right: kTaskRowHorizontalPadding,
+                    ),
+                    child: QuickAddDueChip(
+                      key: const ValueKey('quick-add-due-chip'),
+                      label: dueLabel,
+                      onDismissed: _keepAsText,
+                    ),
+                  ),
                 if (_isSaving)
                   const Padding(
                     padding: EdgeInsets.only(right: kTaskRowHorizontalPadding),
@@ -17215,6 +17276,7 @@ class _ListDetailPane extends StatelessWidget {
     required this.onSortModeChanged,
     this.leading,
     this.onQuickAdd,
+    this.quickAddInterpreter,
   });
 
   final TaskCollection collection;
@@ -17236,7 +17298,8 @@ class _ListDetailPane extends StatelessWidget {
   final ValueChanged<bool> onShowCompletedChanged;
   final ValueChanged<_ListSortMode> onSortModeChanged;
   final Widget? leading;
-  final Future<bool> Function(String title)? onQuickAdd;
+  final Future<bool> Function(QuickAddSubmission submission)? onQuickAdd;
+  final QuickAddInterpreter? quickAddInterpreter;
 
   @override
   Widget build(BuildContext context) {
@@ -17283,11 +17346,12 @@ class _ListDetailPane extends StatelessWidget {
         children: [
           header,
           const SizedBox(height: 28),
-          if (onQuickAdd != null) ...[
+          if (onQuickAdd != null && quickAddInterpreter != null) ...[
             _QuickAddRow(
               key: ValueKey('list-quick-add-${collection.collectionId}'),
               hintText: 'Add to ${collection.displayName}…',
               onSubmit: onQuickAdd!,
+              interpret: quickAddInterpreter!,
             ),
             const SizedBox(height: 10),
           ],
@@ -17309,11 +17373,12 @@ class _ListDetailPane extends StatelessWidget {
       children: [
         header,
         const SizedBox(height: 28),
-        if (onQuickAdd != null) ...[
+        if (onQuickAdd != null && quickAddInterpreter != null) ...[
           _QuickAddRow(
             key: ValueKey('list-quick-add-${collection.collectionId}'),
             hintText: 'Add to ${collection.displayName}…',
             onSubmit: onQuickAdd!,
+            interpret: quickAddInterpreter!,
           ),
           const SizedBox(height: 10),
         ],
@@ -17409,6 +17474,7 @@ class _SmartListDetailPane extends StatelessWidget {
     required this.onSortModeChanged,
     this.leading,
     this.onQuickAdd,
+    this.quickAddInterpreter,
   });
 
   final _SmartListType smartListType;
@@ -17427,7 +17493,8 @@ class _SmartListDetailPane extends StatelessWidget {
   final ValueChanged<bool> onShowCompletedChanged;
   final ValueChanged<_ListSortMode> onSortModeChanged;
   final Widget? leading;
-  final Future<bool> Function(String title)? onQuickAdd;
+  final Future<bool> Function(QuickAddSubmission submission)? onQuickAdd;
+  final QuickAddInterpreter? quickAddInterpreter;
 
   @override
   Widget build(BuildContext context) {
@@ -17467,10 +17534,11 @@ class _SmartListDetailPane extends StatelessWidget {
         children: [
           header,
           const SizedBox(height: 28),
-          if (onQuickAdd != null) ...[
+          if (onQuickAdd != null && quickAddInterpreter != null) ...[
             _QuickAddRow(
               key: ValueKey('smart-list-quick-add-${smartListType.name}'),
               onSubmit: onQuickAdd!,
+              interpret: quickAddInterpreter!,
             ),
             const SizedBox(height: 10),
           ],
@@ -17494,10 +17562,11 @@ class _SmartListDetailPane extends StatelessWidget {
       children: [
         header,
         const SizedBox(height: 28),
-        if (onQuickAdd != null) ...[
+        if (onQuickAdd != null && quickAddInterpreter != null) ...[
           _QuickAddRow(
             key: ValueKey('smart-list-quick-add-${smartListType.name}'),
             onSubmit: onQuickAdd!,
+            interpret: quickAddInterpreter!,
           ),
           const SizedBox(height: 10),
         ],

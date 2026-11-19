@@ -226,13 +226,17 @@ QuickAddDue? _readPhrase(
 
   // Time only: the next time that clock reading occurs.
   final today = _today(now);
-  final candidate = DateTime(
-    today.year,
-    today.month,
-    today.day,
-    time!.hour,
-    time.minute,
-  );
+  // Built in the same kind as `now` (UTC or local) so the comparison is of
+  // wall-clock readings in the zone the person sees.
+  final candidate = now.isUtc
+      ? DateTime.utc(
+          today.year,
+          today.month,
+          today.day,
+          time!.hour,
+          time.minute,
+        )
+      : DateTime(today.year, today.month, today.day, time!.hour, time.minute);
   return _dueOn(candidate.isAfter(now) ? today : _addDays(today, 1), time);
 }
 

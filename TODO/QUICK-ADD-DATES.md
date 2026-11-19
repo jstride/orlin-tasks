@@ -25,7 +25,7 @@ step 6).
 ## Grammar
 
 | Input | Result |
-|---|---|
+| --- | --- |
 | `9am`, `9:30pm`, `9.30am`, `9 am`, `21:00`, `noon` | Time only: today if still ahead, otherwise tomorrow |
 | `today`, `tomorrow`, `tmrw` | Date-only |
 | `mon` … `sunday`, `next mon` | Next occurrence strictly after today |
@@ -40,14 +40,18 @@ A bare `9` never parses. `25:00` and `13pm` stay in the title.
       unit tests
 - [x] 2. `QuickAddDue.toStored()` matching the picker's date-only / timed shapes,
       with tests
-- [ ] 3. Replace `onSubmit(String)` with a typed `({String title, DateTime? dueAt})`
-      and update the wrapper layers in `startup_content.dart`; supply the parse
-      callback where `now` and the formatter exist
-- [ ] 4. Preview chip (own file): semantics + polite live-region announcement,
-      keyboard-reachable ×, large-font layout, DESIGN.md chip tokens
-- [ ] 5. Widget tests: chip appears, Enter creates a timed task, × keeps the text
-      literal, Today view behaviour, existing quick-add unchanged
-- [ ] 6. DESIGN.md: rewrite the "full-sheet-only" bullet in §quick add, add the
-      grammar + chip spec, changelog 9.31
+- [x] 3. Replace `onSubmit(String)` with a typed `({String title, DateTime? dueAt})`
+      (`QuickAddSubmission`) and update the wrapper layers in
+      `startup_content.dart`; the interpreter (`quick_add_interpreter.dart`) is
+      built where `now` and the formatter exist
+- [x] 4. Preview chip (`quick_add_due_chip.dart`): an `InputChip` — polite
+      live region, keyboard-reachable (chip and × both dismiss), selected-chip
+      tokens
+- [x] 5. Tests: interpreter unit tests (Today default, dismissal, UTC zone) and
+      widget tests (chip appears, Enter saves timed / date-only, × keeps the text,
+      chip returns after the field is emptied, a lone phrase stays a title)
+- [x] 6. DESIGN.md: §quick add rewritten (grammar, chip, Today), changelog 9.31
+- [ ] 6b. Check the chip at large font scale and on a real device; try it by hand
+      on Windows (Tab to the chip, Enter dismisses)
 - [ ] 7. Phase 2: `in N minutes/hours/days/weeks`, `20 Nov` / `Nov 20`,
       `morning` / `afternoon` words from the quick-set settings

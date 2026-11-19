@@ -675,10 +675,43 @@ for a permanently-docked text field beside an on-screen keyboard, so
   and sits **4dp below the fill**, so it never touches the fill's rounded corners
   (§bulk selection — the hairline is an inset divider).
 - **Enter adds and keeps going.** Enter creates the task from the typed title
-  alone (no due date, priority, or recurrence — those stay full-sheet-only)
-  and inserts it at its normal sort position; the field **clears and keeps
+  and, when one was read from the end of it, a due date and time (§dates in the
+  title below). Priority, recurrence and reminders stay full-sheet-only. The
+  task is inserted at its normal sort position; the field **clears and keeps
   focus** so the next title can be typed immediately — this is the point of
   the control. Esc clears the field without adding.
+- **Dates in the title.** A date and/or time that **ends** the text is read as
+  the due date and removed from the title: `Call Ada tomorrow 9am` saves *Call
+  Ada*, due tomorrow 09:00. English only, parsed on-device (no service, no
+  package). Only a trailing phrase is read, so `Call the 5pm club` keeps its
+  title; a lead-in `at` / `on` / `by` / `due` is removed with it.
+  - **Reads:** a time (`9am`, `9:30pm`, `9.30am`, `9 am`, `21:00`, `noon`), a
+    day (`today`, `tomorrow`, `tmrw`, a weekday or `next <weekday>` — always the
+    next one **after** today), or both in either order, optionally joined by
+    `at` / `on` (`tomorrow at 9am`, `9am friday`). `tonight` is today at the
+    **Evening quick-set time** (§Tasks settings).
+  - **A time alone** is the next time that clock reading occurs: today if still
+    ahead, otherwise **tomorrow**. An explicit day never rolls (`today 9am` at
+    14:00 is overdue, as typed).
+  - **Date alone** saves a date-only due; with a time it saves a timed one — the
+    same two shapes the Schedule picker saves. A parsed due **never creates a
+    reminder** (§pickers — new tasks never get an automatic reminder).
+  - **Never read:** a bare number (`9`), an invalid time (`25:00`, `13pm`),
+    exactly **midnight** (`12am`, `00:00` — the app reads a 00:00 due as
+    date-only, so it can't be stored as a time), a phrase that is the whole text
+    (`tomorrow` is a title, not an empty task), or a phrase anywhere but the end.
+  - **The preview chip.** While a date is read, an input chip at the row's
+    trailing edge shows how (e.g. *Tomorrow, 9:00 AM*, formatted by the app's
+    date/time settings) in the `secondaryContainer` / `onSecondaryContainer`
+    selected-chip tokens, so the interpretation is visible **before** Enter. It
+    is a polite live region (announced as “Due …”). **Pressing the chip or its ×
+    keeps the words as part of the title** and saves no due date — the way out of
+    `Plan for tomorrow` or `Check the sun`. Both do the same thing so it is
+    reachable by keyboard (Tab, Enter/Space) with the tooltip *Keep as text,
+    don’t set a due date*. The choice lasts until the field is emptied (Enter
+    or Esc), then dates are read again.
+  - **Today view:** with no date typed, a quick-added task is still due today
+    (date-only), as before; a typed date or time replaces that.
 - **List targeting mirrors the FAB's default-list rule** (§Tasks settings —
   default list for new tasks): inside a **single user list's** detail pane the
   new task always goes to **that list** (unambiguous); on **Today** or a smart
@@ -686,7 +719,8 @@ for a permanently-docked text field beside an on-screen keyboard, so
   the last-used list if no default is set.
 - **Not a replacement for the FAB.** The FAB still opens the full Add-task
   sheet at every breakpoint (due date, priority, recurrence, notes) — quick-add
-  is strictly the fast, title-only path alongside it.
+  is the fast path alongside it: a title, plus a due date only when it is typed
+  into the title.
 
 ### chips
 
@@ -2525,6 +2559,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.31 | 2026-11 | **§quick add — a date and time can be typed at the end of the title.** `Call Ada tomorrow 9am` saves *Call Ada* due tomorrow 09:00. Only a trailing phrase is read (a time, `today` / `tomorrow` / a weekday, `tonight`, or a day and time), a time alone rolls to tomorrow once passed, and exactly midnight is never read (the app can't store a timed 00:00 due). A **preview chip** shows the reading before Enter; pressing it or its × keeps the words in the title. Parsed dues never create a reminder. This replaces "title-only, no due date" for the quick-add row |
 | 9.30 | 2026-11 | **§quick add — the hairline is an inset divider that clears the focus fill.** The quick-add row's full-width hairline sat flush against the bottom of its rounded focus fill, leaving wedge gaps at the corners and reading as the field's underline. It now uses the task rows' 14dp inset and sits 4dp below the fill, so it never meets the rounded corners |
 | 9.29 | 2026-11 | **§header — a header icon button's state layer is concentric with its glyph.** The trailing `more_vert` buttons nudged the glyph toward the content margin inside a fixed 40dp circle, so the hover / press / open-menu circle sat lopsided with the dots against its right rim. The glyph is now centred (M3) and the circle's right edge is what sits on the margin; the previous "glyph on the margin, target overhangs" rule is withdrawn because an overhanging circle would be partly outside the header's hit-test bounds |
 | 9.28 | 2026-11 | **§tooltips — a trailing control's tooltip is right-aligned to it, and steps aside for its own menu.** The detail header's "More actions" tooltip (and List actions / More selection actions) was centred under the button and clamped at the window edge, so it sat off its button — and, because a menu opens in the same place, it also hovered over the menu's first rows. It now right-aligns to the button (like View options) and is hidden while the menu is open |
