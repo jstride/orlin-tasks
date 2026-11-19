@@ -33,14 +33,14 @@ typedef QuickAddInterpreter = QuickAddReading Function(
 /// today (date-only), as it was before dates could be typed.
 QuickAddInterpreter buildQuickAddInterpreter({
   required AppDateTimeFormatter formatter,
-  required QuickAddTime tonight,
+  required QuickAddTimes times,
   required bool defaultsToToday,
   DateTime Function() now = DateTime.now,
 }) {
   return (text, {readDue = true}) {
     final displayNow = formatter.displayDateTime(now());
     if (readDue) {
-      final parse = parseQuickAdd(text, now: displayNow, tonight: tonight);
+      final parse = parseQuickAdd(text, now: displayNow, times: times);
       final due = parse.due;
       if (due != null) {
         final stored = due.toStored();
