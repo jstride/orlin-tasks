@@ -33,10 +33,11 @@ ON CONFLICT(collection_id) DO UPDATE SET
   static const _upsertTaskSql = '''
 INSERT INTO tasks (
   local_id, account_id, collection_id, remote_uri, uid, etag, title,
-  description, status, due_at, reminder_at, recurrence_rule, priority,
+  description, status, due_at, due_is_date_only,
+  reminder_at, recurrence_rule, priority,
   completed_at, created_at, updated_at, last_synced_at, manual_order,
   source_calendar_data, sync_status
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(local_id) DO UPDATE SET
   account_id = excluded.account_id,
   collection_id = excluded.collection_id,
@@ -47,6 +48,7 @@ ON CONFLICT(local_id) DO UPDATE SET
   description = excluded.description,
   status = excluded.status,
   due_at = excluded.due_at,
+  due_is_date_only = excluded.due_is_date_only,
   reminder_at = excluded.reminder_at,
   recurrence_rule = excluded.recurrence_rule,
   priority = excluded.priority,
@@ -87,7 +89,8 @@ ON CONFLICT(local_id) DO UPDATE SET
       final resultSet = database.raw.select(
         '''
 SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
-       description, status, due_at, reminder_at, recurrence_rule, priority,
+       description, status, due_at, due_is_date_only,
+       reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
        source_calendar_data, sync_status
 FROM tasks
@@ -115,7 +118,8 @@ ORDER BY completed_at IS NOT NULL, due_at IS NULL, due_at, updated_at DESC
       final resultSet = database.raw.select(
         '''
 SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
-       description, status, due_at, reminder_at, recurrence_rule, priority,
+       description, status, due_at, due_is_date_only,
+       reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
        source_calendar_data, sync_status
 FROM tasks
@@ -502,7 +506,8 @@ WHERE local_id = ?
     final placeholders = List.filled(ids.length, '?').join(', ');
     final resultSet = database.raw.select('''
 SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
-       description, status, due_at, reminder_at, recurrence_rule, priority,
+       description, status, due_at, due_is_date_only,
+       reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
        source_calendar_data, sync_status
 FROM tasks
@@ -624,6 +629,7 @@ WHERE collection_id IN ($placeholders)
       task.description,
       task.status.name,
       _dateToTextOrNull(task.dueAt),
+      task.dueAt != null && task.dueIsDateOnly ? 1 : 0,
       _dateToTextOrNull(task.reminderAt),
       task.recurrenceRule,
       task.priority,
@@ -742,6 +748,8 @@ LIMIT 1
       description: row['description'] as String?,
       status: _taskStatus(row['status'] as String),
       dueAt: _dateFromTextOrNull(row['due_at']),
+      dueIsDateOnly:
+          row['due_at'] != null && (row['due_is_date_only'] as int? ?? 0) != 0,
       reminderAt: _dateFromTextOrNull(row['reminder_at']),
       recurrenceRule: row['recurrence_rule'] as String?,
       priority: row['priority'] as int?,

@@ -17,6 +17,7 @@ import 'package:orlin_tasks/app/settings/date_time_preferences.dart';
 import 'package:orlin_tasks/app/settings/notification_preferences.dart';
 import 'package:orlin_tasks/app/settings/task_creation_preferences.dart';
 import 'package:orlin_tasks/app/settings/today_view_preferences.dart';
+import 'package:orlin_tasks/app/startup/quick_add_due_chip.dart';
 import 'package:orlin_tasks/app/startup/startup_content.dart';
 import 'package:orlin_tasks/app/startup/startup_screen.dart';
 import 'package:orlin_tasks/app/theme/app_theme.dart';
@@ -4089,8 +4090,8 @@ void main() {
                   title: 'Work task',
                   description: 'work detail note',
                   status: TaskStatus.needsAction,
-                  dueAt: DateUtils.dateOnly(now)
-                      .subtract(const Duration(days: 1)),
+                  dueAt: DateTime.utc(now.year, now.month, now.day - 1),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -4103,7 +4104,8 @@ void main() {
                   title: 'Home task',
                   description: 'home detail note',
                   status: TaskStatus.needsAction,
-                  dueAt: DateUtils.dateOnly(now),
+                  dueAt: DateTime.utc(now.year, now.month, now.day),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -5972,7 +5974,8 @@ void main() {
                   uid: 'task-overdue@example.com',
                   title: 'Past due task',
                   status: TaskStatus.needsAction,
-                  dueAt: today.subtract(const Duration(days: 1)),
+                  dueAt: DateTime.utc(today.year, today.month, today.day - 1),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -6010,7 +6013,8 @@ void main() {
                   uid: 'task-url@example.com',
                   title: 'Read the exhibit guide https://example.com/exhibits/guide',
                   status: TaskStatus.needsAction,
-                  dueAt: today,
+                  dueAt: DateTime.utc(today.year, today.month, today.day),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -6059,7 +6063,8 @@ void main() {
                   title: 'Finished task',
                   status: TaskStatus.completed,
                   completedAt: now,
-                  dueAt: today,
+                  dueAt: DateTime.utc(today.year, today.month, today.day),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -6543,6 +6548,7 @@ void main() {
                     title: 'Date only repeating task',
                     status: TaskStatus.needsAction,
                     dueAt: DateTime.utc(now.year, now.month, now.day),
+                    dueIsDateOnly: true,
                     recurrenceRule: 'FREQ=DAILY',
                     createdAt: now,
                     updatedAt: now,
@@ -6881,7 +6887,8 @@ void main() {
                     uid: 'task-only-completed@example.com',
                     title: 'Only completed task',
                     status: TaskStatus.completed,
-                    dueAt: DateUtils.dateOnly(now),
+                    dueAt: DateTime.utc(now.year, now.month, now.day),
+                    dueIsDateOnly: true,
                     completedAt: now,
                     createdAt: now,
                     updatedAt: now,
@@ -6950,7 +6957,8 @@ void main() {
                   uid: 'task-selected@example.com',
                   title: 'Selected task',
                   status: TaskStatus.needsAction,
-                  dueAt: today,
+                  dueAt: DateTime.utc(today.year, today.month, today.day),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -7098,7 +7106,12 @@ void main() {
                   uid: 'task-overdue-selected@example.com',
                   title: 'Overdue selected task',
                   status: TaskStatus.needsAction,
-                  dueAt: yesterday.subtract(const Duration(days: 1)),
+                  dueAt: DateTime.utc(
+                    yesterday.year,
+                    yesterday.month,
+                    yesterday.day - 1,
+                  ),
+                  dueIsDateOnly: true,
                   reminderAt: yesterday.subtract(const Duration(days: 1)),
                   createdAt: now,
                   updatedAt: now,
@@ -7111,7 +7124,12 @@ void main() {
                   uid: 'task-overdue-resting@example.com',
                   title: 'Overdue resting task',
                   status: TaskStatus.needsAction,
-                  dueAt: yesterday,
+                  dueAt: DateTime.utc(
+                    yesterday.year,
+                    yesterday.month,
+                    yesterday.day,
+                  ),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -7265,7 +7283,8 @@ void main() {
                   uid: 'task-active-alongside-completed@example.com',
                   title: 'Active alongside completed',
                   status: TaskStatus.needsAction,
-                  dueAt: DateUtils.dateOnly(now),
+                  dueAt: DateTime.utc(now.year, now.month, now.day),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -7599,6 +7618,7 @@ void main() {
                   description: 'work list detail',
                   status: TaskStatus.needsAction,
                   dueAt: DateTime.utc(today.year, today.month, today.day - 1),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -7639,6 +7659,7 @@ void main() {
                   description: 'completed overdue detail',
                   status: TaskStatus.completed,
                   dueAt: DateTime.utc(today.year, today.month, today.day - 1),
+                  dueIsDateOnly: true,
                   completedAt: now,
                   createdAt: now,
                   updatedAt: now.subtract(const Duration(minutes: 6)),
@@ -10065,6 +10086,7 @@ void main() {
             title: 'Task $id',
             status: TaskStatus.needsAction,
             dueAt: today,
+            dueIsDateOnly: true,
             createdAt: now,
             updatedAt: now,
             syncStatus: TaskSyncStatus.synced,
@@ -10192,6 +10214,7 @@ void main() {
             title: 'Task $id',
             status: TaskStatus.needsAction,
             dueAt: today,
+            dueIsDateOnly: true,
             createdAt: now,
             updatedAt: now,
             syncStatus: TaskSyncStatus.synced,
@@ -10674,6 +10697,7 @@ void main() {
             title: 'Reschedule retained task',
             status: TaskStatus.needsAction,
             dueAt: todayDateOnly,
+            dueIsDateOnly: true,
             createdAt: now.toUtc(),
             updatedAt: now.toUtc(),
             syncStatus: TaskSyncStatus.synced,
@@ -10829,6 +10853,86 @@ void main() {
     },
   );
 
+  // The flag, not the clock value, says whether a due has a time. A timed due
+  // that lands on 00:00 UTC (08:00 in Perth) must show its time; a date-only
+  // due must not. Both hold in every zone because the value is the same.
+  for (final dateOnly in [false, true]) {
+    testWidgets('a ${dateOnly ? 'date-only' : 'timed'} due at 00:00 UTC '
+        '${dateOnly ? 'shows no time' : 'still shows its time'}', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final accountRepository = SqliteAccountRepository(database: database);
+      final taskRepository = SqliteTaskRepository(database: database);
+      final now = DateTime.utc(2026, 7, 3, 10);
+      const accountId = 'account-1';
+      final account = CalDavAccount(
+        accountId: accountId,
+        displayName: 'Fastmail',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      await accountRepository.saveAccount(account);
+      await taskRepository.saveRemoteSnapshot(
+        collections: [
+          TaskCollection(
+            collectionId: 'personal',
+            accountId: accountId,
+            displayName: 'Personal',
+            collectionUrl: Uri.parse('https://caldav.example.com/personal/'),
+          ),
+        ],
+        tasks: [
+          Task(
+            localId: 'task-midnight-utc',
+            accountId: accountId,
+            collectionId: 'personal',
+            uid: 'task-midnight-utc@example.com',
+            title: 'Midnight UTC task',
+            status: TaskStatus.needsAction,
+            dueAt: DateTime.utc(2026, 7, 3),
+            dueIsDateOnly: dateOnly,
+            createdAt: now,
+            updatedAt: now,
+            syncStatus: TaskSyncStatus.synced,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskSyncServiceProvider.overrideWith(
+              (ref) async => _SuccessfulTaskSyncService(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: OrlinTheme.light,
+            darkTheme: OrlinTheme.dark,
+            home: HomeScreen(account: account),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Midnight UTC task').first);
+      await tester.pumpAndSettle();
+
+      final dueCard = find.descendant(
+        of: find.byKey(const ValueKey('task-detail-card-grid')),
+        matching: find.textContaining(RegExp(r'\d:\d\d')),
+      );
+      expect(dueCard, dateOnly ? findsNothing : findsOneWidget);
+    });
+  }
+
   testWidgets('editing a date-only due date keeps it date-only', (
     tester,
   ) async {
@@ -10871,6 +10975,7 @@ void main() {
           title: 'Sort donated books',
           status: TaskStatus.needsAction,
           dueAt: dueDate,
+          dueIsDateOnly: true,
           createdAt: now,
           updatedAt: now,
           syncStatus: TaskSyncStatus.synced,
@@ -10912,6 +11017,7 @@ void main() {
     final tasksResult = await taskRepository.loadTasks();
     final task = (tasksResult as Success<List<Task>>).value.single;
     expect(task.dueAt, dueDate);
+    expect(task.dueIsDateOnly, isTrue);
     expect(task.syncStatus, TaskSyncStatus.pendingUpdate);
   });
 
@@ -12207,6 +12313,282 @@ void main() {
     );
   });
 
+  group('quick add reads a due date from the title', () {
+    const quickAddKey = ValueKey('list-quick-add-collection-dates');
+    const fieldKey = ValueKey('quick-add-field');
+    const chipKey = ValueKey('quick-add-due-chip');
+
+    Future<SqliteTaskRepository> pumpPersonalList(
+      WidgetTester tester, {
+      double width = 1280,
+      double textScale = 1,
+    }) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final accountRepository = SqliteAccountRepository(database: database);
+      final taskRepository = SqliteTaskRepository(database: database);
+      final now = DateTime.now().toUtc();
+      const accountId = 'account-dates';
+      final account = CalDavAccount(
+        accountId: accountId,
+        displayName: 'Fastmail',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      await accountRepository.saveAccount(account);
+      await taskRepository.saveRemoteSnapshot(
+        collections: [
+          TaskCollection(
+            collectionId: 'collection-dates',
+            accountId: accountId,
+            displayName: 'Personal',
+            collectionUrl: Uri.parse('https://caldav.example.com/personal/'),
+          ),
+        ],
+        tasks: const [],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskSyncServiceProvider.overrideWith(
+              (ref) async => _SuccessfulTaskSyncService(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: OrlinTheme.light,
+            darkTheme: OrlinTheme.dark,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child!,
+            ),
+            home: HomeScreen(account: account),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lists').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Personal').first);
+      await tester.pumpAndSettle();
+      expect(find.byKey(quickAddKey), findsOneWidget);
+      return taskRepository;
+    }
+
+    Future<List<Task>> storedTasks(SqliteTaskRepository repository) async {
+      final result = await repository.loadTasks();
+      return (result as Success<List<Task>>).value;
+    }
+
+    testWidgets('a typed date shows a chip and Enter saves it as the due', (
+      tester,
+    ) async {
+      final repository = await pumpPersonalList(tester);
+      final localNow = DateTime.now();
+
+      await tester.enterText(find.byKey(fieldKey), 'Buy milk');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsNothing);
+
+      await tester.enterText(find.byKey(fieldKey), 'Call Ada tomorrow 9am');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(chipKey),
+          matching: find.textContaining('Tomorrow'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      final tasks = await storedTasks(repository);
+      expect(tasks, hasLength(1));
+      expect(tasks.single.title, 'Call Ada');
+      expect(
+        tasks.single.dueAt,
+        DateTime(localNow.year, localNow.month, localNow.day + 1, 9).toUtc(),
+      );
+      expect(tasks.single.reminderAt, isNull);
+      expect(
+        tester.widget<TextField>(find.byKey(fieldKey)).controller?.text,
+        '',
+      );
+      expect(find.byKey(chipKey), findsNothing);
+    });
+
+    testWidgets('a date-only phrase saves a date-only due', (tester) async {
+      final repository = await pumpPersonalList(tester);
+      final localNow = DateTime.now();
+
+      await tester.enterText(find.byKey(fieldKey), 'Pay rent tomorrow');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      final task = (await storedTasks(repository)).single;
+      expect(task.title, 'Pay rent');
+      expect(
+        task.dueAt,
+        DateTime.utc(localNow.year, localNow.month, localNow.day + 1),
+      );
+    });
+
+    testWidgets('dismissing the chip keeps the words in the title', (
+      tester,
+    ) async {
+      final repository = await pumpPersonalList(tester);
+
+      await tester.enterText(find.byKey(fieldKey), 'Plan for tomorrow');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(chipKey),
+          matching: find.byIcon(Symbols.close),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(chipKey), findsNothing);
+      expect(
+        tester.widget<TextField>(find.byKey(fieldKey)).focusNode?.hasFocus,
+        isTrue,
+      );
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      final task = (await storedTasks(repository)).single;
+      expect(task.title, 'Plan for tomorrow');
+      expect(task.dueAt, isNull);
+    });
+
+    testWidgets('the chip is reachable and dismissible from the keyboard', (
+      tester,
+    ) async {
+      final repository = await pumpPersonalList(tester);
+
+      await tester.enterText(find.byKey(fieldKey), 'Plan for tomorrow');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsOneWidget);
+
+      // Tab from the field lands on the chip; Enter keeps the text.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final focused = FocusManager.instance.primaryFocus?.context;
+      expect(focused?.findAncestorWidgetOfExactType<InputChip>(), isNotNull);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(find.byKey(chipKey), findsNothing);
+      expect(
+        tester.widget<TextField>(find.byKey(fieldKey)).focusNode?.hasFocus,
+        isTrue,
+      );
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      final task = (await storedTasks(repository)).single;
+      expect(task.title, 'Plan for tomorrow');
+      expect(task.dueAt, isNull);
+    });
+
+    testWidgets('the chip has a semantic label and a dismiss button', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await pumpPersonalList(tester);
+      await tester.enterText(find.byKey(fieldKey), 'Call Ada tomorrow 9am');
+      await tester.pump();
+
+      expect(find.bySemanticsLabel(RegExp(r'^Due Tomorrow')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(chipKey),
+          matching: find.byTooltip(QuickAddDueChip.dismissTooltip),
+        ),
+        findsWidgets,
+      );
+      handle.dispose();
+    });
+
+    for (final (width, scale) in [(1280.0, 2.0), (840.0, 1.0), (840.0, 2.0)]) {
+      testWidgets('the chip lays out without overflow at ${width.toInt()}dp, '
+          '${scale}x text', (tester) async {
+        await pumpPersonalList(tester, width: width, textScale: scale);
+        // The Lists grid behind the pane lays out at this scale too.
+        expect(tester.takeException(), isNull);
+        await tester.enterText(
+          find.byKey(fieldKey),
+          'A fairly long task title to compete with the chip tomorrow 9am',
+        );
+        await tester.pump();
+
+        expect(find.byKey(chipKey), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        final chip = tester.getRect(find.byKey(chipKey));
+        final row = tester.getRect(find.byKey(quickAddKey));
+        expect(chip.right, lessThanOrEqualTo(row.right));
+        expect(chip.left, greaterThanOrEqualTo(row.left));
+        // The field keeps real room for typing.
+        expect(tester.getRect(find.byKey(fieldKey)).width, greaterThan(120));
+      });
+    }
+
+    testWidgets('the chip returns for the next entry after a dismissal', (
+      tester,
+    ) async {
+      await pumpPersonalList(tester);
+
+      await tester.enterText(find.byKey(fieldKey), 'Plan for tomorrow');
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(chipKey),
+          matching: find.byIcon(Symbols.close),
+        ),
+      );
+      await tester.pump();
+      await tester.enterText(find.byKey(fieldKey), '');
+      await tester.pump();
+      await tester.enterText(find.byKey(fieldKey), 'Call Ada tomorrow');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsOneWidget);
+    });
+
+    testWidgets('a phrase on its own stays a title with no chip', (
+      tester,
+    ) async {
+      final repository = await pumpPersonalList(tester);
+
+      await tester.enterText(find.byKey(fieldKey), 'tomorrow');
+      await tester.pump();
+      expect(find.byKey(chipKey), findsNothing);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+
+      final task = (await storedTasks(repository)).single;
+      expect(task.title, 'tomorrow');
+      expect(task.dueAt, isNull);
+    });
+  });
+
   testWidgets(
     'expanded task lists support quick add bulk select and tasks settings',
     (tester) async {
@@ -12250,6 +12632,7 @@ void main() {
               title: 'Bulk task $index',
               status: TaskStatus.needsAction,
               dueAt: today,
+              dueIsDateOnly: true,
               createdAt: now,
               updatedAt: now,
               syncStatus: TaskSyncStatus.synced,
@@ -12330,6 +12713,15 @@ void main() {
       );
       expect(quickAddDivider.color, quickAddTheme.colorScheme.outlineVariant);
       expect(quickAddDivider.thickness, 1);
+      // An inset divider (same indent as task rows) that clears the fill's
+      // rounded bottom corners instead of touching them.
+      expect(quickAddDivider.indent, kTaskRowHorizontalPadding);
+      expect(quickAddDivider.endIndent, kTaskRowHorizontalPadding);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('quick-add-divider'))).top -
+            tester.getRect(quickAddSurface).bottom,
+        greaterThanOrEqualTo(4),
+      );
       // Aligned with the list below: the glyph sits in the checkbox column and
       // the row spans the same width as a task row.
       final firstTaskCard = find.byKey(
