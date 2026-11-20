@@ -24,6 +24,7 @@ class Task {
     this.etag,
     this.description,
     this.dueAt,
+    this.dueIsDateOnly = false,
     this.reminderAt,
     this.recurrenceRule,
     this.priority,
@@ -42,7 +43,19 @@ class Task {
   final String title;
   final String? description;
   final TaskStatus status;
+
+  /// When the task is due.
+  ///
+  /// A timed due is an instant (UTC). A date-only due (iCalendar `VALUE=DATE`)
+  /// is a calendar day with no time and no zone, held as `DateTime.utc(y, m, d)`
+  /// so its year, month and day read back the same in every zone. Which of the
+  /// two this is lives in [dueIsDateOnly], never in the clock value: a timed due
+  /// can land on 00:00 UTC (8am in Perth) and must stay timed.
   final DateTime? dueAt;
+
+  /// Whether [dueAt] is a calendar day rather than an instant. False when there
+  /// is no due date.
+  final bool dueIsDateOnly;
   final DateTime? reminderAt;
   final String? recurrenceRule;
   final int? priority;
@@ -74,6 +87,7 @@ class Task {
     bool clearDescription = false,
     TaskStatus? status,
     DateTime? dueAt,
+    bool? dueIsDateOnly,
     bool clearDueAt = false,
     DateTime? reminderAt,
     bool clearReminderAt = false,
@@ -104,6 +118,11 @@ class Task {
       description: clearDescription ? null : description ?? this.description,
       status: status ?? this.status,
       dueAt: clearDueAt ? null : dueAt ?? this.dueAt,
+      // A new [dueAt] is timed unless the caller says otherwise, so a stale
+      // flag can never be carried onto a different due value.
+      dueIsDateOnly: clearDueAt
+          ? false
+          : dueIsDateOnly ?? (dueAt != null ? false : this.dueIsDateOnly),
       reminderAt: clearReminderAt ? null : reminderAt ?? this.reminderAt,
       recurrenceRule: clearRecurrenceRule
           ? null

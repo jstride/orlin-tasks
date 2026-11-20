@@ -204,8 +204,9 @@ Version 1 notification rules:
 - Tasks with a due date/time schedule due notifications. If both `reminderAt`
   and `dueAt` are present, both notifications are scheduled unless they resolve
   to the same instant.
-- Date-only due tasks are treated as due at the start of that UTC day in the
-  current model and receive a 09:00 UTC fallback reminder.
+- Date-only due tasks (`dueIsDateOnly`) receive a 09:00 notification on that
+  calendar day in the device's own zone (not 09:00 UTC, which is the afternoon
+  in Perth).
 - Completed tasks, deleted tasks, pending-delete tasks and already-overdue
   reminder times are not eligible.
 - Notification IDs are stable FNV-1a hashes of the local task identity plus
@@ -349,6 +350,7 @@ Suggested fields:
 - `description`
 - `status`
 - `dueAt`
+- `dueIsDateOnly`
 - `reminderAt`
 - `recurrenceRule`
 - `priority`
@@ -358,13 +360,36 @@ Suggested fields:
 - `lastSyncedAt`
 - `syncStatus`
 
+Due dates are one of two things, and `dueIsDateOnly` says which:
+
+- **Timed** (`dueIsDateOnly == false`): `dueAt` is an instant, stored in UTC.
+  The vTODO is `DUE;TZID=…` (or `DUE:…Z` when the device is on UTC).
+- **Date-only** (`dueIsDateOnly == true`): `dueAt` is a calendar day with no
+  time and no zone, held as `DateTime.utc(y, m, d)` so its year, month and day
+  read back the same in every zone. The vTODO is `DUE;VALUE=DATE`. It is never
+  converted to local time: `AppDateTimeFormatter.dueInstant` maps it to midnight
+  of that day in the display zone for the date methods to read.
+
+The flag is stored (`tasks.due_is_date_only`), never inferred from the clock
+value. A timed due can land on exactly 00:00 UTC (8am in Perth), and an
+inferred "midnight means date-only" rule showed such a task with no time and
+wrote it back to the server as `VALUE=DATE`, dropping the time. Consequently a
+timed 00:00 local is a valid value. `Task.copyWith(dueAt: …)` resets the flag to
+timed unless the caller passes `dueIsDateOnly`, so a stale flag cannot follow a
+new due value.
+
+The column was added with a one-time backfill: a due at exactly 00:00:00 UTC
+stays date-only (as it was displayed), unless the cached server copy shows a
+timed `DUE` (`DUE;TZID=…`, `DUE:…T…`), which proves it was timed.
+
 Version 1 should only expose fields that map cleanly to CalDAV/vTODO.
 
 Avoid adding app-only task features until the core sync model is stable.
 
 Interoperable task metadata mappings:
 
-- Due dates use vTODO `DUE`.
+- Due dates use vTODO `DUE`: a `DATE` value (`VALUE=DATE`, or an 8-digit value)
+  is a date-only due; a `DATE-TIME` value is a timed due.
 - Reminders use iCalendar `VALARM` with a date-time `TRIGGER`.
 - Repeat settings use vTODO/iCalendar `RRULE`.
 - Flagged tasks use vTODO `PRIORITY`; any non-zero priority is treated as

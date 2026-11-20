@@ -707,8 +707,10 @@ for a permanently-docked text field beside an on-screen keyboard, so
     reminder** (§pickers — new tasks never get an automatic reminder).
   - **Never read:** a bare number (`9`), an invalid time (`25:00`, `13pm`), an
     impossible date (`30 feb`, `31 apr`), a count of 0 or over 999, exactly
-    **midnight** (`12am`, `00:00`, or a quick-set time set to 00:00 — the app
-    reads a 00:00 due as date-only, so it can't be stored as a time), a phrase
+    **midnight** (`12am`, `00:00`, or a quick-set time set to 00:00 — kept out
+    on purpose: it is rarely what is meant, and it was once unstorable; a timed
+    00:00 is storable now that a due's date-only state is stored, so this could
+    be lifted), a phrase
     that is the whole text (`tomorrow` is a title, not an empty task), or a
     phrase anywhere but the end. A number before a month name is a date
     (`Chapter 3 may` is 3 May) — the chip's × is the way out.
@@ -2571,6 +2573,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.33 | 2026-11 | **§due dates — whether a due has a time is stored, not guessed.** A due at exactly 00:00 UTC was read as "all day", so 8am in Perth (UTC+8) showed no time and a push wrote it back as `DUE;VALUE=DATE`, dropping the time on the server; west of UTC an all-day due showed the previous day. A task now stores `dueIsDateOnly` (DB column with a one-time backfill, set by CalDAV from `VALUE=DATE`, the Schedule picker's Time switch, the editor and quick add). A date-only due is a zone-less calendar day, shown by its own year, month and day in any zone; a timed 00:00 is now a valid time. A date-only due also notifies at 09:00 device-local, not 09:00 UTC. No visual change |
 | 9.32 | 2026-11 | **§quick add — typed dates grow: `in 2 hours`, `20 nov`, `tomorrow morning`.** Adds relative times (`in 2 hours` / `90 minutes` / `an hour`, to the minute), relative days (`in 3 days`, `in 2 weeks`), a month and day (`20 nov`, `nov 20`, `20th November` — the next one, today counting), and the Morning / Afternoon / Evening quick-set times as words (`this morning`, `tomorrow morning`, `tonight`), all from Tasks settings. Impossible dates (`30 feb`) and counts of 0 or over 999 are not read; `morning` alone stays a word; a quick-set time of 00:00 is not read |
 | 9.31 | 2026-11 | **§quick add — a date and time can be typed at the end of the title.** `Call Ada tomorrow 9am` saves *Call Ada* due tomorrow 09:00. Only a trailing phrase is read (a time, `today` / `tomorrow` / a weekday, `tonight`, or a day and time), a time alone rolls to tomorrow once passed, and exactly midnight is never read (the app can't store a timed 00:00 due). A **preview chip** shows the reading before Enter; pressing it or its × keeps the words in the title. Parsed dues never create a reminder. This replaces "title-only, no due date" for the quick-add row |
 | 9.30 | 2026-11 | **§quick add — the hairline is an inset divider that clears the focus fill.** The quick-add row's full-width hairline sat flush against the bottom of its rounded focus fill, leaving wedge gaps at the corners and reading as the field's underline. It now uses the task rows' 14dp inset and sits 4dp below the fill, so it never meets the rounded corners |

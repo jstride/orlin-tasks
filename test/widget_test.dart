@@ -4090,8 +4090,8 @@ void main() {
                   title: 'Work task',
                   description: 'work detail note',
                   status: TaskStatus.needsAction,
-                  dueAt: DateUtils.dateOnly(now)
-                      .subtract(const Duration(days: 1)),
+                  dueAt: DateTime.utc(now.year, now.month, now.day - 1),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -4104,7 +4104,8 @@ void main() {
                   title: 'Home task',
                   description: 'home detail note',
                   status: TaskStatus.needsAction,
-                  dueAt: DateUtils.dateOnly(now),
+                  dueAt: DateTime.utc(now.year, now.month, now.day),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -5973,7 +5974,8 @@ void main() {
                   uid: 'task-overdue@example.com',
                   title: 'Past due task',
                   status: TaskStatus.needsAction,
-                  dueAt: today.subtract(const Duration(days: 1)),
+                  dueAt: DateTime.utc(today.year, today.month, today.day - 1),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -6011,7 +6013,8 @@ void main() {
                   uid: 'task-url@example.com',
                   title: 'Read the exhibit guide https://example.com/exhibits/guide',
                   status: TaskStatus.needsAction,
-                  dueAt: today,
+                  dueAt: DateTime.utc(today.year, today.month, today.day),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -6060,7 +6063,8 @@ void main() {
                   title: 'Finished task',
                   status: TaskStatus.completed,
                   completedAt: now,
-                  dueAt: today,
+                  dueAt: DateTime.utc(today.year, today.month, today.day),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -6544,6 +6548,7 @@ void main() {
                     title: 'Date only repeating task',
                     status: TaskStatus.needsAction,
                     dueAt: DateTime.utc(now.year, now.month, now.day),
+                    dueIsDateOnly: true,
                     recurrenceRule: 'FREQ=DAILY',
                     createdAt: now,
                     updatedAt: now,
@@ -6882,7 +6887,8 @@ void main() {
                     uid: 'task-only-completed@example.com',
                     title: 'Only completed task',
                     status: TaskStatus.completed,
-                    dueAt: DateUtils.dateOnly(now),
+                    dueAt: DateTime.utc(now.year, now.month, now.day),
+                    dueIsDateOnly: true,
                     completedAt: now,
                     createdAt: now,
                     updatedAt: now,
@@ -6951,7 +6957,8 @@ void main() {
                   uid: 'task-selected@example.com',
                   title: 'Selected task',
                   status: TaskStatus.needsAction,
-                  dueAt: today,
+                  dueAt: DateTime.utc(today.year, today.month, today.day),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -7099,7 +7106,12 @@ void main() {
                   uid: 'task-overdue-selected@example.com',
                   title: 'Overdue selected task',
                   status: TaskStatus.needsAction,
-                  dueAt: yesterday.subtract(const Duration(days: 1)),
+                  dueAt: DateTime.utc(
+                    yesterday.year,
+                    yesterday.month,
+                    yesterday.day - 1,
+                  ),
+                  dueIsDateOnly: true,
                   reminderAt: yesterday.subtract(const Duration(days: 1)),
                   createdAt: now,
                   updatedAt: now,
@@ -7112,7 +7124,12 @@ void main() {
                   uid: 'task-overdue-resting@example.com',
                   title: 'Overdue resting task',
                   status: TaskStatus.needsAction,
-                  dueAt: yesterday,
+                  dueAt: DateTime.utc(
+                    yesterday.year,
+                    yesterday.month,
+                    yesterday.day,
+                  ),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -7266,7 +7283,8 @@ void main() {
                   uid: 'task-active-alongside-completed@example.com',
                   title: 'Active alongside completed',
                   status: TaskStatus.needsAction,
-                  dueAt: DateUtils.dateOnly(now),
+                  dueAt: DateTime.utc(now.year, now.month, now.day),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -7600,6 +7618,7 @@ void main() {
                   description: 'work list detail',
                   status: TaskStatus.needsAction,
                   dueAt: DateTime.utc(today.year, today.month, today.day - 1),
+                  dueIsDateOnly: true,
                   createdAt: now,
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.synced,
@@ -7640,6 +7659,7 @@ void main() {
                   description: 'completed overdue detail',
                   status: TaskStatus.completed,
                   dueAt: DateTime.utc(today.year, today.month, today.day - 1),
+                  dueIsDateOnly: true,
                   completedAt: now,
                   createdAt: now,
                   updatedAt: now.subtract(const Duration(minutes: 6)),
@@ -10066,6 +10086,7 @@ void main() {
             title: 'Task $id',
             status: TaskStatus.needsAction,
             dueAt: today,
+            dueIsDateOnly: true,
             createdAt: now,
             updatedAt: now,
             syncStatus: TaskSyncStatus.synced,
@@ -10193,6 +10214,7 @@ void main() {
             title: 'Task $id',
             status: TaskStatus.needsAction,
             dueAt: today,
+            dueIsDateOnly: true,
             createdAt: now,
             updatedAt: now,
             syncStatus: TaskSyncStatus.synced,
@@ -10675,6 +10697,7 @@ void main() {
             title: 'Reschedule retained task',
             status: TaskStatus.needsAction,
             dueAt: todayDateOnly,
+            dueIsDateOnly: true,
             createdAt: now.toUtc(),
             updatedAt: now.toUtc(),
             syncStatus: TaskSyncStatus.synced,
@@ -10830,6 +10853,86 @@ void main() {
     },
   );
 
+  // The flag, not the clock value, says whether a due has a time. A timed due
+  // that lands on 00:00 UTC (08:00 in Perth) must show its time; a date-only
+  // due must not. Both hold in every zone because the value is the same.
+  for (final dateOnly in [false, true]) {
+    testWidgets('a ${dateOnly ? 'date-only' : 'timed'} due at 00:00 UTC '
+        '${dateOnly ? 'shows no time' : 'still shows its time'}', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final accountRepository = SqliteAccountRepository(database: database);
+      final taskRepository = SqliteTaskRepository(database: database);
+      final now = DateTime.utc(2026, 7, 3, 10);
+      const accountId = 'account-1';
+      final account = CalDavAccount(
+        accountId: accountId,
+        displayName: 'Fastmail',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      await accountRepository.saveAccount(account);
+      await taskRepository.saveRemoteSnapshot(
+        collections: [
+          TaskCollection(
+            collectionId: 'personal',
+            accountId: accountId,
+            displayName: 'Personal',
+            collectionUrl: Uri.parse('https://caldav.example.com/personal/'),
+          ),
+        ],
+        tasks: [
+          Task(
+            localId: 'task-midnight-utc',
+            accountId: accountId,
+            collectionId: 'personal',
+            uid: 'task-midnight-utc@example.com',
+            title: 'Midnight UTC task',
+            status: TaskStatus.needsAction,
+            dueAt: DateTime.utc(2026, 7, 3),
+            dueIsDateOnly: dateOnly,
+            createdAt: now,
+            updatedAt: now,
+            syncStatus: TaskSyncStatus.synced,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskSyncServiceProvider.overrideWith(
+              (ref) async => _SuccessfulTaskSyncService(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: OrlinTheme.light,
+            darkTheme: OrlinTheme.dark,
+            home: HomeScreen(account: account),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Midnight UTC task').first);
+      await tester.pumpAndSettle();
+
+      final dueCard = find.descendant(
+        of: find.byKey(const ValueKey('task-detail-card-grid')),
+        matching: find.textContaining(RegExp(r'\d:\d\d')),
+      );
+      expect(dueCard, dateOnly ? findsNothing : findsOneWidget);
+    });
+  }
+
   testWidgets('editing a date-only due date keeps it date-only', (
     tester,
   ) async {
@@ -10872,6 +10975,7 @@ void main() {
           title: 'Sort donated books',
           status: TaskStatus.needsAction,
           dueAt: dueDate,
+          dueIsDateOnly: true,
           createdAt: now,
           updatedAt: now,
           syncStatus: TaskSyncStatus.synced,
@@ -10913,6 +11017,7 @@ void main() {
     final tasksResult = await taskRepository.loadTasks();
     final task = (tasksResult as Success<List<Task>>).value.single;
     expect(task.dueAt, dueDate);
+    expect(task.dueIsDateOnly, isTrue);
     expect(task.syncStatus, TaskSyncStatus.pendingUpdate);
   });
 
@@ -12527,6 +12632,7 @@ void main() {
               title: 'Bulk task $index',
               status: TaskStatus.needsAction,
               dueAt: today,
+              dueIsDateOnly: true,
               createdAt: now,
               updatedAt: now,
               syncStatus: TaskSyncStatus.synced,

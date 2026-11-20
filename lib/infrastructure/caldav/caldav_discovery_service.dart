@@ -157,6 +157,7 @@ List<Task> _parseCalDavTasksFromCalendarQuery(_CalDavTaskParseRequest request) {
         description: properties['DESCRIPTION']?.value,
         status: _parseCalDavTaskStatus(properties['STATUS']?.value),
         dueAt: _parseCalDavICalendarDate(properties['DUE']),
+        dueIsDateOnly: _isCalDavDateOnly(properties['DUE']),
         reminderAt: _parseCalDavReminderAt(properties),
         recurrenceRule: properties['RRULE']?.value,
         priority: _parseCalDavPriority(properties['PRIORITY']?.value),
@@ -283,6 +284,19 @@ String _parseCalDavUnescapeICalendarText(String value) {
       .replaceAll(r'\,', ',')
       .replaceAll(r'\;', ';')
       .replaceAll(r'\\', r'\');
+}
+
+/// Whether [property] is an iCalendar DATE (`VALUE=DATE` or an 8-digit value):
+/// a calendar day with no time of day, as opposed to a DATE-TIME.
+bool _isCalDavDateOnly(_ICalendarProperty? property) {
+  final value = property?.value.trim();
+  if (value == null || value.isEmpty) {
+    return false;
+  }
+  if (property?.parameter('VALUE')?.toUpperCase() == 'DATE') {
+    return true;
+  }
+  return RegExp(r'^\d{8}$').hasMatch(value);
 }
 
 DateTime? _parseCalDavICalendarDate(_ICalendarProperty? property) {
@@ -1457,7 +1471,8 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
         'DESCRIPTION:${_escapeICalendarText(task.description!)}',
       'STATUS:${_statusValue(task.status)}',
       'PERCENT-COMPLETE:${task.isCompleted ? 100 : 0}',
-      if (task.dueAt != null) _formatDueProperty(task.dueAt!),
+      if (task.dueAt != null)
+        _formatDueProperty(task.dueAt!, dateOnly: task.dueIsDateOnly),
       if (task.completedAt != null)
         'COMPLETED:${_formatICalendarDateTime(task.completedAt!)}',
       if (task.recurrenceRule != null && task.recurrenceRule!.isNotEmpty)
@@ -1584,8 +1599,10 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
         '${utc.second.toString().padLeft(2, '0')}Z';
   }
 
-  String _formatDueProperty(DateTime value) {
-    if (_looksLikeDateOnly(value)) {
+  String _formatDueProperty(DateTime value, {required bool dateOnly}) {
+    // The flag decides, never the clock: a timed due that lands on 00:00 UTC
+    // (8am in Perth) must keep its time on the server.
+    if (dateOnly) {
       final utc = value.toUtc();
       return 'DUE;VALUE=DATE:'
           '${utc.year.toString().padLeft(4, '0')}'
@@ -1642,15 +1659,6 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
         '${value.hour.toString().padLeft(2, '0')}'
         '${value.minute.toString().padLeft(2, '0')}'
         '${value.second.toString().padLeft(2, '0')}';
-  }
-
-  bool _looksLikeDateOnly(DateTime value) {
-    final utc = value.toUtc();
-    return utc.hour == 0 &&
-        utc.minute == 0 &&
-        utc.second == 0 &&
-        utc.millisecond == 0 &&
-        utc.microsecond == 0;
   }
 
   String? get _resolvedLocalTimeZoneId {

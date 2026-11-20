@@ -127,23 +127,19 @@ class TaskNotificationRules {
     }
 
     final dueUtc = dueAt.toUtc();
-    if (_looksLikeDateOnlyDueTime(dueUtc)) {
-      return DateTime.utc(
+    if (task.dueIsDateOnly) {
+      // A calendar day has no zone: notify at [dateOnlyDueTime] on that day in
+      // the device's own zone (9am in Perth, not 9am UTC).
+      return DateTime(
         dueUtc.year,
         dueUtc.month,
         dueUtc.day,
-      ).add(dateOnlyDueTime);
+        dateOnlyDueTime.inHours,
+        dateOnlyDueTime.inMinutes % 60,
+      ).toUtc();
     }
 
     return dueUtc.subtract(dueDateFallbackOffset);
-  }
-
-  bool _looksLikeDateOnlyDueTime(DateTime value) {
-    return value.hour == 0 &&
-        value.minute == 0 &&
-        value.second == 0 &&
-        value.millisecond == 0 &&
-        value.microsecond == 0;
   }
 }
 

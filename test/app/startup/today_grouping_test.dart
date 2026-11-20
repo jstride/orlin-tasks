@@ -28,6 +28,16 @@ void main() {
     expect(groupFor(completed: true), TodayGroup.completed);
   });
 
+  test('the flag, not midnight, decides whether a due has a time', () {
+    // A timed due at 00:00 (8am in Perth is midnight UTC) is a time of day.
+    expect(groupFor(dueAt: DateTime(2026, 7, 17)), TodayGroup.morning);
+    // The same clock value flagged as a date is Anytime.
+    expect(
+      groupFor(dueAt: DateTime(2026, 7, 17), dateOnly: true),
+      TodayGroup.anytime,
+    );
+  });
+
   test(
     'Later splits into Afternoon and Evening once the cut-off has passed',
     () {
@@ -91,23 +101,15 @@ void main() {
     );
     final timed = [laterCreated, earlierDue]
       ..sort(
-        (left, right) => compareTodayGroupTasks(
-          left,
-          right,
-          group: TodayGroup.morning,
-          isDateOnlyDue: (_) => false,
-        ),
+        (left, right) =>
+            compareTodayGroupTasks(left, right, group: TodayGroup.morning),
       );
     expect(timed.map((task) => task.localId), ['earlier-due', 'later-created']);
 
     final anytime = [earlierDue, laterCreated]
       ..sort(
-        (left, right) => compareTodayGroupTasks(
-          left,
-          right,
-          group: TodayGroup.anytime,
-          isDateOnlyDue: (_) => false,
-        ),
+        (left, right) =>
+            compareTodayGroupTasks(left, right, group: TodayGroup.anytime),
       );
     expect(anytime.map((task) => task.localId), [
       'later-created',
@@ -136,12 +138,8 @@ void main() {
             dueAt: DateTime(2026, 7, 16, 13),
           ),
         ]..sort(
-          (left, right) => compareTodayGroupTasks(
-            left,
-            right,
-            group: TodayGroup.afternoon,
-            isDateOnlyDue: (_) => false,
-          ),
+          (left, right) =>
+              compareTodayGroupTasks(left, right, group: TodayGroup.afternoon),
         );
 
     expect(tasks.map((task) => task.localId), ['beta', 'alpha', 'charlie']);
@@ -154,25 +152,26 @@ TodayGroup groupFor({
   bool dateOnly = false,
 }) {
   return classify(
-    createTask(dueAt: dueAt, completed: completed),
+    createTask(dueAt: dueAt, completed: completed, dateOnly: dateOnly),
     now: DateTime(2026, 7, 16, 11, 30),
-    dateOnly: dateOnly,
   );
 }
 
-TodayGroup classify(Task task, {required DateTime now, bool dateOnly = false}) {
+TodayGroup classify(Task task, {required DateTime now}) {
   return todayGroupForTask(
     task: task,
     now: now,
     displayDateTime: (value) => value,
-    isDateOnlyDue: (_) => dateOnly,
-    isOverdue: (dueAt, value) => dateOnly
-        ? DateTime(
-            dueAt.year,
-            dueAt.month,
-            dueAt.day,
-          ).isBefore(DateTime(value.year, value.month, value.day))
-        : dueAt.isBefore(value),
+    isOverdue: (candidate, value) {
+      final dueAt = candidate.dueAt!;
+      return candidate.dueIsDateOnly
+          ? DateTime(
+              dueAt.year,
+              dueAt.month,
+              dueAt.day,
+            ).isBefore(DateTime(value.year, value.month, value.day))
+          : dueAt.isBefore(value);
+    },
   );
 }
 
@@ -181,6 +180,7 @@ Task createTask({
   DateTime? dueAt,
   DateTime? createdAt,
   bool completed = false,
+  bool dateOnly = false,
   String? title,
   int? manualOrder,
 }) {
@@ -193,6 +193,7 @@ Task createTask({
     title: title ?? id,
     status: completed ? TaskStatus.completed : TaskStatus.needsAction,
     dueAt: dueAt,
+    dueIsDateOnly: dateOnly,
     createdAt: timestamp,
     updatedAt: timestamp,
     syncStatus: TaskSyncStatus.synced,
