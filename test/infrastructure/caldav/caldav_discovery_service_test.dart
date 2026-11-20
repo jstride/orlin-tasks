@@ -683,21 +683,27 @@ END:VCALENDAR</c:calendar-data>
     expect(capturedRequest.body, contains('UID:task-1'));
     expect(capturedRequest.body, contains('SUMMARY:Draft roadmap'));
     expect(capturedRequest.body, contains(r'DESCRIPTION:Line one\nLine two'));
+    // A repeating task keeps its zone, so the object must carry the VTIMEZONE
+    // that its TZID refers to (RFC 5545 §3.2.19).
     expect(
       capturedRequest.body,
       contains('DUE;TZID=Australia/Perth:20260624T220000'),
     );
+    expect(capturedRequest.body, contains('BEGIN:VTIMEZONE'));
+    expect(capturedRequest.body, contains('TZID:Australia/Perth'));
+    expect(
+      capturedRequest.body.indexOf('BEGIN:VTIMEZONE'),
+      lessThan(capturedRequest.body.indexOf('BEGIN:VTODO')),
+    );
     expect(capturedRequest.body, contains('RRULE:FREQ=WEEKLY'));
     expect(capturedRequest.body, contains('PRIORITY:1'));
     expect(capturedRequest.body, contains('BEGIN:VALARM'));
+    // An absolute trigger must be UTC (RFC 5545 §3.8.6.3): never a TZID.
     expect(
       capturedRequest.body,
-      contains('TRIGGER;TZID=Australia/Perth;VALUE=DATE-TIME:20260624T170000'),
+      contains('TRIGGER;VALUE=DATE-TIME:20260624T090000Z'),
     );
-    expect(
-      capturedRequest.body,
-      isNot(contains('TRIGGER;VALUE=DATE-TIME:20260624T090000Z')),
-    );
+    expect(capturedRequest.body, isNot(contains('TRIGGER;TZID')));
 
     final success = result as Success<Task>;
     expect(success.value.syncStatus, TaskSyncStatus.synced);
@@ -852,11 +858,10 @@ ${todo('no-due', 'PRIORITY:5')}
         password: 'secret',
       );
 
-      expect(
-        capturedRequest.body,
-        contains('DUE;TZID=Australia/Perth:20260703T080000'),
-      );
+      // A timed due is written as a UTC instant: valid anywhere, no VTIMEZONE.
+      expect(capturedRequest.body, contains('DUE:20260703T000000Z'));
       expect(capturedRequest.body, isNot(contains('VALUE=DATE:')));
+      expect(capturedRequest.body, isNot(contains('TZID')));
     },
   );
 

@@ -7,6 +7,8 @@ import 'package:orlin_tasks/core/logging/app_logger.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:xml/xml.dart';
@@ -257,25 +259,8 @@ Map<String, _ICalendarProperty> _parseCalDavVtodoProperties(
   return properties;
 }
 
-List<String> _parseCalDavUnfoldICalendarLines(String calendarData) {
-  final rawLines = calendarData
-      .replaceAll('\r\n', '\n')
-      .replaceAll('\r', '\n')
-      .split('\n');
-  final lines = <String>[];
-
-  for (final rawLine in rawLines) {
-    if (rawLine.startsWith(' ') || rawLine.startsWith('\t')) {
-      if (lines.isNotEmpty) {
-        lines[lines.length - 1] = '${lines.last}${rawLine.substring(1)}';
-      }
-      continue;
-    }
-    lines.add(rawLine);
-  }
-
-  return lines;
-}
+List<String> _parseCalDavUnfoldICalendarLines(String calendarData) =>
+    unfoldContentLines(calendarData);
 
 String _parseCalDavUnescapeICalendarText(String value) {
   return value
@@ -1457,10 +1442,34 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
 
   String _serializeTask(Task task) {
     final now = DateTime.now().toUtc();
+    final source = SourceCalendarParts.parse(task.sourceCalendarData);
+    final dueZone = _dueZoneFor(task);
+    final dueLine = task.dueAt == null
+        ? null
+        : _formatDueProperty(
+            task.dueAt!,
+            dateOnly: task.dueIsDateOnly,
+            zone: dueZone,
+          );
+    final dtstartLine = _dtstartLineFor(
+      recurring: _isRecurring(task),
+      dueLine: dueLine,
+      sourceLine: source.dtstartLine,
+    );
     final lines = <String>[
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
       'PRODID:-//Orlin//Orlin Tasks//EN',
+      // A TZID is only valid with its VTIMEZONE in the same object. Keep the
+      // server's own (a preserved property may name one) and add ours only if
+      // it is not there.
+      for (final zone in source.timezones) ...zone.lines,
+      if (dueZone != null &&
+          !source.timezones.any((zone) => zone.tzid == dueZone.name))
+        ...buildVTimezoneLines(
+          dueZone,
+          fromYear: _vtimezoneFromYear(task.dueAt!, now),
+        ),
       'BEGIN:VTODO',
       'UID:${_escapeICalendarText(task.uid)}',
       'DTSTAMP:${_formatICalendarDateTime(now)}',
@@ -1471,29 +1480,167 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
         'DESCRIPTION:${_escapeICalendarText(task.description!)}',
       'STATUS:${_statusValue(task.status)}',
       'PERCENT-COMPLETE:${task.isCompleted ? 100 : 0}',
-      if (task.dueAt != null)
-        _formatDueProperty(task.dueAt!, dateOnly: task.dueIsDateOnly),
+      ?dtstartLine,
+      ?dueLine,
       if (task.completedAt != null)
         'COMPLETED:${_formatICalendarDateTime(task.completedAt!)}',
-      if (task.recurrenceRule != null && task.recurrenceRule!.isNotEmpty)
-        'RRULE:${task.recurrenceRule}',
+      if (_isRecurring(task))
+        'RRULE:${_ruleFor(task, dueLine: dueLine, zone: dueZone)}',
       if (task.priority != null) 'PRIORITY:${task.priority}',
-      if (task.reminderAt != null) ...[
-        'BEGIN:VALARM',
-        'ACTION:DISPLAY',
-        'DESCRIPTION:${_escapeICalendarText(task.title)}',
-        _formatReminderTrigger(task.reminderAt!),
-        'END:VALARM',
-      ],
-      ..._preservedVtodoProperties(task.sourceCalendarData),
+      ..._alarmLines(task, source),
+      ..._preservedVtodoProperties(
+        task.sourceCalendarData,
+        // DUE and DURATION must not both appear (RFC 5545 §3.6.2).
+        dropDuration: dueLine != null,
+      ),
       'END:VTODO',
       'END:VCALENDAR',
     ];
 
-    return '${lines.map(_foldICalendarLine).join('\r\n')}\r\n';
+    return '${lines.map(foldContentLine).join('\r\n')}\r\n';
   }
 
-  List<String> _preservedVtodoProperties(String? calendarData) {
+  bool _isRecurring(Task task) =>
+      task.recurrenceRule != null && task.recurrenceRule!.isNotEmpty;
+
+  /// The `DTSTART` line to write, or null for none.
+  ///
+  /// The server's `DTSTART` is kept while it is consistent with the due: the
+  /// same kind (date or date-time, UTC or local — RFC 5545 §3.8.2.3 requires a
+  /// VTODO's `DUE` to match its `DTSTART`) and not after it. Otherwise it is
+  /// replaced by the due itself, so a start date from another app can never make
+  /// Orlin's write invalid. A repeating task also needs one (§3.8.2.4: required
+  /// with `RRULE`), and takes the due as its first instance, which is how Apple
+  /// Reminders writes it.
+  String? _dtstartLineFor({
+    required bool recurring,
+    required String? dueLine,
+    required String? sourceLine,
+  }) {
+    if (dueLine == null) {
+      if (recurring && sourceLine == null) {
+        _log.warning(
+          'A repeating task has no due date, so it is written without the '
+          'DTSTART its RRULE needs.',
+        );
+      }
+      return sourceLine;
+    }
+    final due = parseDateLine(dueLine)!;
+    if (sourceLine != null) {
+      final start = parseDateLine(sourceLine);
+      if (start != null &&
+          start.kind == due.kind &&
+          start.value.compareTo(due.value) <= 0) {
+        return sourceLine;
+      }
+    } else if (!recurring) {
+      return null;
+    }
+    return 'DTSTART${dueLine.substring('DUE'.length)}';
+  }
+
+  /// The task's `RRULE` with its `UNTIL` the same kind as the start (RFC 5545
+  /// §3.3.10): a date with a date-only start, UTC with a UTC or zoned one.
+  String _ruleFor(
+    Task task, {
+    required String? dueLine,
+    required tz.Location? zone,
+  }) {
+    final rule = task.recurrenceRule!;
+    final due = dueLine == null ? null : parseDateLine(dueLine);
+    if (due == null) {
+      return rule;
+    }
+    return normalizeRuleUntil(rule, kind: due.kind, zone: zone);
+  }
+
+  /// The task's alarms.
+  ///
+  /// Alarms from other clients are kept: Orlin edits only the one it shows as
+  /// the reminder (the last with a `TRIGGER`). If the reminder is unchanged the
+  /// server's alarms go back as they came, except that an absolute trigger
+  /// written earlier with a `TZID` (not valid) is repaired to UTC.
+  List<String> _alarmLines(Task task, SourceCalendarParts source) {
+    final reminder = task.reminderAt;
+    final sourceData = task.sourceCalendarData;
+    final sourceReminder = sourceData == null || sourceData.isEmpty
+        ? null
+        : _parseCalDavReminderAt(_parseCalDavVtodoProperties(sourceData));
+    final unchanged = _sameInstant(reminder, sourceReminder);
+    final ownIndex = source.reminderAlarmIndex;
+
+    final alarms = <List<String>>[];
+    for (final (index, alarm) in source.alarms.indexed) {
+      if (index != ownIndex) {
+        alarms.add(alarm);
+      } else if (unchanged) {
+        alarms.add(_withUtcTrigger(alarm, reminder));
+      } else if (reminder != null) {
+        alarms.add(_reminderAlarm(task, reminder));
+      }
+    }
+    if (!unchanged && reminder != null && ownIndex < 0) {
+      alarms.add(_reminderAlarm(task, reminder));
+    }
+    return [for (final alarm in alarms) ...alarm];
+  }
+
+  bool _sameInstant(DateTime? a, DateTime? b) {
+    if (a == null || b == null) {
+      return a == null && b == null;
+    }
+    return a.isAtSameMomentAs(b);
+  }
+
+  List<String> _reminderAlarm(Task task, DateTime reminder) {
+    return [
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'DESCRIPTION:${_escapeICalendarText(task.title)}',
+      _formatReminderTrigger(reminder),
+      'END:VALARM',
+    ];
+  }
+
+  /// [alarm] with an absolute trigger that is not UTC rewritten as [instant]
+  /// in UTC. Relative triggers are left exactly as they are.
+  List<String> _withUtcTrigger(List<String> alarm, DateTime? instant) {
+    if (instant == null) {
+      return alarm;
+    }
+    return [
+      for (final line in alarm)
+        if (_isNonUtcAbsoluteTrigger(line))
+          _formatReminderTrigger(instant)
+        else
+          line,
+    ];
+  }
+
+  bool _isNonUtcAbsoluteTrigger(String line) {
+    if (!line.toUpperCase().startsWith('TRIGGER')) {
+      return false;
+    }
+    final date = parseDateLine(line);
+    if (date == null) {
+      return false;
+    }
+    final isAbsolute = RegExp(r'^\d{8}T\d{6}Z?$').hasMatch(date.value);
+    return isAbsolute && date.kind != ICalDateKind.utc;
+  }
+
+  /// A year before whichever is earlier of the due date and today, so the
+  /// `VTIMEZONE` covers a repeat that has already come round.
+  int _vtimezoneFromYear(DateTime dueAt, DateTime now) {
+    final earlier = dueAt.isBefore(now) ? dueAt : now;
+    return earlier.toUtc().year - 1;
+  }
+
+  List<String> _preservedVtodoProperties(
+    String? calendarData, {
+    required bool dropDuration,
+  }) {
     if (calendarData == null || calendarData.isEmpty) {
       return const [];
     }
@@ -1508,6 +1655,8 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
       'STATUS',
       'PERCENT-COMPLETE',
       'DUE',
+      // Written separately (kept only while consistent with the due).
+      'DTSTART',
       'COMPLETED',
       'RRULE',
       'PRIORITY',
@@ -1547,29 +1696,14 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
           .split(';')
           .first
           .toUpperCase();
+      if (dropDuration && propertyName == 'DURATION') {
+        continue;
+      }
       if (!managedProperties.contains(propertyName)) {
         preserved.add(line);
       }
     }
     return preserved;
-  }
-
-  String _foldICalendarLine(String line) {
-    const maxLength = 75;
-    if (line.length <= maxLength) {
-      return line;
-    }
-
-    final buffer = StringBuffer();
-    var remaining = line;
-    while (remaining.length > maxLength) {
-      buffer
-        ..write(remaining.substring(0, maxLength))
-        ..write('\r\n ');
-      remaining = remaining.substring(maxLength);
-    }
-    buffer.write(remaining);
-    return buffer.toString();
   }
 
   String _escapeICalendarText(String value) {
@@ -1599,9 +1733,20 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
         '${utc.second.toString().padLeft(2, '0')}Z';
   }
 
-  String _formatDueProperty(DateTime value, {required bool dateOnly}) {
-    // The flag decides, never the clock: a timed due that lands on 00:00 UTC
-    // (8am in Perth) must keep its time on the server.
+  /// The `DUE` line (RFC 5545 §3.8.2.3).
+  ///
+  /// - Date-only: `DUE;VALUE=DATE:` — the flag decides, never the clock, so a
+  ///   timed due that lands on 00:00 UTC (8am in Perth) keeps its time.
+  /// - Timed, with [zone]: `DUE;TZID=…:` wall-clock in that zone. Only given for
+  ///   a repeating task, whose calendar object then carries the matching
+  ///   `VTIMEZONE`.
+  /// - Timed otherwise: `DUE:…Z`, a UTC instant. Valid everywhere and needs no
+  ///   zone data.
+  String _formatDueProperty(
+    DateTime value, {
+    required bool dateOnly,
+    required tz.Location? zone,
+  }) {
     if (dateOnly) {
       final utc = value.toUtc();
       return 'DUE;VALUE=DATE:'
@@ -1609,56 +1754,45 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
           '${utc.month.toString().padLeft(2, '0')}'
           '${utc.day.toString().padLeft(2, '0')}';
     }
-
-    final timeZoneId = _resolvedLocalTimeZoneId;
-    if (timeZoneId == null) {
-      return 'DUE:${_formatICalendarDateTime(value)}';
+    if (zone != null) {
+      return 'DUE;TZID=${zone.name}:'
+          '${formatFloatingDateTime(wallClockIn(zone, value))}';
     }
-
-    final local = _dateTimeInResolvedTimeZone(value, timeZoneId);
-    return 'DUE;TZID=$timeZoneId:${_formatFloatingICalendarDateTime(local)}';
+    return 'DUE:${_formatICalendarDateTime(value)}';
   }
 
+  /// An absolute alarm trigger. RFC 5545 §3.8.6.3 requires it to be UTC: a
+  /// `TZID` on a `TRIGGER` is not valid.
   String _formatReminderTrigger(DateTime value) {
-    final timeZoneId = _resolvedLocalTimeZoneId;
-    if (timeZoneId == null) {
-      return 'TRIGGER;VALUE=DATE-TIME:${_formatICalendarDateTime(value)}';
-    }
-
-    final local = _dateTimeInResolvedTimeZone(value, timeZoneId);
-    return 'TRIGGER;TZID=$timeZoneId;VALUE=DATE-TIME:'
-        '${_formatFloatingICalendarDateTime(local)}';
+    return 'TRIGGER;VALUE=DATE-TIME:${_formatICalendarDateTime(value)}';
   }
 
-  DateTime _dateTimeInResolvedTimeZone(DateTime value, String timeZoneId) {
+  /// The zone a timed due is written in, or null to write it in UTC.
+  ///
+  /// Only a repeating task keeps a zone, so its time of day follows daylight
+  /// saving in other apps. It needs a zone the time-zone database knows; if the
+  /// device's zone cannot be resolved to one, UTC is written instead (valid, but
+  /// the repeats then hold a fixed UTC time).
+  tz.Location? _dueZoneFor(Task task) {
+    final recurring =
+        task.recurrenceRule != null && task.recurrenceRule!.isNotEmpty;
+    if (task.dueAt == null || task.dueIsDateOnly || !recurring) {
+      return null;
+    }
+    final zoneId = _resolvedLocalTimeZoneId;
+    if (zoneId == null) {
+      return null;
+    }
     try {
       _ensureTimezoneDataInitialized();
-      final location = tz.getLocation(timeZoneId);
-      final localized = tz.TZDateTime.from(value.toUtc(), location);
-      return DateTime(
-        localized.year,
-        localized.month,
-        localized.day,
-        localized.hour,
-        localized.minute,
-        localized.second,
-      );
+      return tz.getLocation(zoneId);
     } on Object {
       _log.warning(
-        'Unsupported local timezone "$timeZoneId"; serializing reminder as '
-        'floating host-local time.',
+        'Unsupported local timezone "$zoneId"; writing the due of a repeating '
+        'task in UTC.',
       );
-      return value.toLocal();
+      return null;
     }
-  }
-
-  String _formatFloatingICalendarDateTime(DateTime value) {
-    return '${value.year.toString().padLeft(4, '0')}'
-        '${value.month.toString().padLeft(2, '0')}'
-        '${value.day.toString().padLeft(2, '0')}T'
-        '${value.hour.toString().padLeft(2, '0')}'
-        '${value.minute.toString().padLeft(2, '0')}'
-        '${value.second.toString().padLeft(2, '0')}';
   }
 
   String? get _resolvedLocalTimeZoneId {

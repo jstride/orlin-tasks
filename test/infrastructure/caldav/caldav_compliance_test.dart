@@ -1,0 +1,518 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
+import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
+
+/// RFC 5545 / RFC 4791 rules for the VTODO Orlin writes.
+void main() {
+  setUpAll(tz_data.initializeTimeZones);
+
+  final created = DateTime.utc(2026, 6, 23, 10);
+
+  Future<String> writtenBody(
+    Task task, {
+    String? localTimeZoneId = 'Australia/Perth',
+  }) async {
+    late http.Request captured;
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        captured = request;
+        return http.Response('', 201, headers: {'etag': '"e"'});
+      }),
+      localTimeZoneId: localTimeZoneId,
+    );
+    await service.createTask(
+      task: task,
+      collection: TaskCollection(
+        collectionId: 'c',
+        accountId: 'a',
+        displayName: 'Tasks',
+        collectionUrl: Uri.parse('https://example.com/calendars/demo/tasks/'),
+      ),
+      username: 'demo',
+      password: 'secret',
+    );
+    return captured.body;
+  }
+
+  Task task({
+    DateTime? dueAt,
+    bool dateOnly = false,
+    String? rrule,
+    DateTime? reminderAt,
+  }) {
+    return Task(
+      localId: 'l',
+      accountId: 'a',
+      collectionId: 'c',
+      uid: 'uid-1',
+      title: 'Compliance',
+      status: TaskStatus.needsAction,
+      dueAt: dueAt,
+      dueIsDateOnly: dateOnly,
+      recurrenceRule: rrule,
+      reminderAt: reminderAt,
+      createdAt: created,
+      updatedAt: created,
+      syncStatus: TaskSyncStatus.pendingCreate,
+    );
+  }
+
+  test('a non-repeating timed due is UTC and needs no VTIMEZONE', () async {
+    final body = await writtenBody(task(dueAt: DateTime.utc(2026, 7, 3, 1)));
+
+    expect(body, contains('DUE:20260703T010000Z'));
+    expect(body, isNot(contains('TZID')));
+    expect(body, isNot(contains('VTIMEZONE')));
+  });
+
+  test('a date-only due is a DATE value', () async {
+    final body = await writtenBody(
+      task(dueAt: DateTime.utc(2026, 7, 3), dateOnly: true),
+    );
+
+    expect(body, contains('DUE;VALUE=DATE:20260703'));
+    expect(body, isNot(contains('TZID')));
+  });
+
+  test('every TZID written has a VTIMEZONE in the same object', () async {
+    final body = await writtenBody(
+      task(dueAt: DateTime.utc(2026, 7, 3, 1), rrule: 'FREQ=DAILY'),
+    );
+
+    final zoneIds = RegExp(r'TZID=([^:;\r\n]+)')
+        .allMatches(body)
+        .map((match) => match.group(1))
+        .toSet();
+    expect(zoneIds, {'Australia/Perth'});
+    for (final id in zoneIds) {
+      expect(body, contains('TZID:$id'));
+    }
+    expect(body, contains('DUE;TZID=Australia/Perth:20260703T090000'));
+  });
+
+  test(
+    'a repeating task with an unknown device zone falls back to UTC',
+    () async {
+      // The service cannot name a zone the database does not know, and a TZID
+      // without a VTIMEZONE would be invalid, so it writes UTC.
+      final body = await writtenBody(
+        task(dueAt: DateTime.utc(2026, 7, 3, 1), rrule: 'FREQ=DAILY'),
+        localTimeZoneId: 'Not/AZone',
+      );
+
+      expect(body, contains('DUE:20260703T010000Z'));
+      expect(body, isNot(contains('TZID')));
+      expect(body, isNot(contains('VTIMEZONE')));
+    },
+  );
+
+  test('a repeating task on a UTC device is written in UTC', () async {
+    final body = await writtenBody(
+      task(dueAt: DateTime.utc(2026, 7, 3, 1), rrule: 'FREQ=DAILY'),
+      localTimeZoneId: 'UTC',
+    );
+
+    expect(body, contains('DUE:20260703T010000Z'));
+    expect(body, isNot(contains('VTIMEZONE')));
+  });
+
+  test('an absolute alarm trigger is always UTC, never a TZID', () async {
+    for (final zone in ['Australia/Perth', 'Europe/London', 'UTC']) {
+      final body = await writtenBody(
+        task(
+          dueAt: DateTime.utc(2026, 7, 3, 1),
+          reminderAt: DateTime.utc(2026, 7, 3, 0, 30),
+          rrule: 'FREQ=DAILY',
+        ),
+        localTimeZoneId: zone,
+      );
+
+      expect(body, contains('TRIGGER;VALUE=DATE-TIME:20260703T003000Z'));
+      expect(body, isNot(contains('TRIGGER;TZID')));
+    }
+  });
+
+  group('updating a task from the server copy', () {
+    // The server's copy of a task Orlin edits: another client's properties and
+    // alarms must survive, and what Orlin changes must stay valid.
+    String serverCopy({
+      String properties = '',
+      String alarms = '',
+      String timezone = '',
+    }) =>
+        'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n$timezone'
+        'BEGIN:VTODO\r\nUID:uid-1\r\nSUMMARY:Compliance\r\n$properties'
+        '$alarms'
+        'END:VTODO\r\nEND:VCALENDAR\r\n';
+
+    Future<String> updatedBody(
+      Task task, {
+      required String source,
+      String? localTimeZoneId = 'Australia/Perth',
+    }) async {
+      late http.Request captured;
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          captured = request;
+          return http.Response('', 204, headers: {'etag': '"e2"'});
+        }),
+        localTimeZoneId: localTimeZoneId,
+      );
+      await service.updateTask(
+        task: task.copyWith(
+          remoteUri: Uri.parse(
+            'https://example.com/calendars/demo/t/uid-1.ics',
+          ),
+          etag: '"e1"',
+          sourceCalendarData: source,
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        ),
+        username: 'demo',
+        password: 'secret',
+      );
+      return captured.body;
+    }
+
+    List<String> unfolded(String body) =>
+        body.replaceAll('\r\n ', '').split('\r\n');
+
+    group('DTSTART beside DUE (RFC 5545 §3.8.2.3)', () {
+      test(
+        'an all-day start from another app is replaced by a timed due',
+        () async {
+          // Betterbird: Start = tomorrow, all day. Orlin then sets a timed due.
+          final body = await updatedBody(
+            task(dueAt: DateTime.utc(2026, 11, 21, 1)),
+            source: serverCopy(properties: 'DTSTART;VALUE=DATE:20261121\r\n'),
+          );
+
+          expect(body, contains('DUE:20261121T010000Z'));
+          expect(body, contains('DTSTART:20261121T010000Z'));
+          expect(body, isNot(contains('DTSTART;VALUE=DATE')));
+        },
+      );
+
+      test('a start date is kept when there is no due date', () async {
+        final body = await updatedBody(
+          task(),
+          source: serverCopy(properties: 'DTSTART;VALUE=DATE:20261121\r\n'),
+        );
+
+        expect(body, contains('DTSTART;VALUE=DATE:20261121'));
+        expect(body, isNot(contains('DUE')));
+      });
+
+      test(
+        'a start date of the same kind and not after the due is kept',
+        () async {
+          final body = await updatedBody(
+            task(dueAt: DateTime.utc(2026, 11, 25), dateOnly: true),
+            source: serverCopy(properties: 'DTSTART;VALUE=DATE:20261121\r\n'),
+          );
+
+          expect(body, contains('DTSTART;VALUE=DATE:20261121'));
+          expect(body, contains('DUE;VALUE=DATE:20261125'));
+        },
+      );
+
+      test('a start date after the new due is replaced by the due', () async {
+        final body = await updatedBody(
+          task(dueAt: DateTime.utc(2026, 11, 19), dateOnly: true),
+          source: serverCopy(properties: 'DTSTART;VALUE=DATE:20261121\r\n'),
+        );
+
+        expect(body, contains('DTSTART;VALUE=DATE:20261119'));
+        expect(body, isNot(contains('DTSTART;VALUE=DATE:20261121')));
+      });
+
+      test('DURATION is dropped when a due is written (never both)', () async {
+        final withDue = await updatedBody(
+          task(dueAt: DateTime.utc(2026, 11, 21, 1)),
+          source: serverCopy(
+            properties: 'DTSTART:20261121T000000Z\r\nDURATION:PT1H\r\n',
+          ),
+        );
+        final withoutDue = await updatedBody(
+          task(),
+          source: serverCopy(
+            properties: 'DTSTART:20261121T000000Z\r\nDURATION:PT1H\r\n',
+          ),
+        );
+
+        expect(withDue, isNot(contains('DURATION')));
+        expect(withoutDue, contains('DURATION:PT1H'));
+      });
+    });
+
+    group('repeating tasks (RFC 5545 §3.8.2.4, §3.3.10)', () {
+      test('get a DTSTART, which a repeating component requires', () async {
+        final body = await updatedBody(
+          task(dueAt: DateTime.utc(2026, 11, 21, 1), rrule: 'FREQ=DAILY'),
+          source: serverCopy(),
+          localTimeZoneId: 'UTC',
+        );
+
+        expect(body, contains('DTSTART:20261121T010000Z'));
+        expect(body, contains('DUE:20261121T010000Z'));
+        expect(body, contains('RRULE:FREQ=DAILY'));
+      });
+
+      test('a date-only repeat gets a DATE start and a DATE UNTIL', () async {
+        final body = await updatedBody(
+          task(
+            dueAt: DateTime.utc(2026, 11, 21),
+            dateOnly: true,
+            // What the repeat picker writes for "ends on a date".
+            rrule: 'FREQ=DAILY;UNTIL=20261231T235959Z',
+          ),
+          source: serverCopy(),
+        );
+
+        expect(body, contains('DTSTART;VALUE=DATE:20261121'));
+        expect(body, contains('RRULE:FREQ=DAILY;UNTIL=20261231'));
+        expect(body, isNot(contains('UNTIL=20261231T')));
+      });
+
+      test('a timed repeat keeps a UTC UNTIL', () async {
+        final body = await updatedBody(
+          task(
+            dueAt: DateTime.utc(2026, 11, 21, 1),
+            rrule: 'FREQ=WEEKLY;BYDAY=MO;UNTIL=20261231T235959Z',
+          ),
+          source: serverCopy(),
+        );
+
+        expect(body, contains('UNTIL=20261231T235959Z'));
+      });
+
+      test('a bare-date UNTIL on a timed repeat becomes UTC', () async {
+        final body = await updatedBody(
+          task(
+            dueAt: DateTime.utc(2026, 11, 21, 1),
+            rrule: 'FREQ=DAILY;UNTIL=20261231',
+          ),
+          source: serverCopy(),
+          localTimeZoneId: 'UTC',
+        );
+
+        expect(body, contains('UNTIL=20261231T235959Z'));
+      });
+
+      test("the server's VTIMEZONE is kept and not duplicated", () async {
+        const zone =
+            'BEGIN:VTIMEZONE\r\nTZID:Australia/Perth\r\nBEGIN:STANDARD\r\n'
+            'TZOFFSETFROM:+0800\r\nTZOFFSETTO:+0800\r\nTZNAME:GMT+8\r\n'
+            'DTSTART:19700101T000000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n';
+        final body = await updatedBody(
+          task(dueAt: DateTime.utc(2026, 11, 21, 2), rrule: 'FREQ=DAILY'),
+          source: serverCopy(
+            timezone: zone,
+            properties: 'DTSTART;TZID=Australia/Perth:20261121T090000\r\n',
+          ),
+        );
+
+        expect('BEGIN:VTIMEZONE'.allMatches(body), hasLength(1));
+        expect(body, contains('DTSTART;TZID=Australia/Perth:20261121T090000'));
+        expect(body, contains('DUE;TZID=Australia/Perth:20261121T100000'));
+      });
+    });
+
+    group('alarms (RFC 5545 §3.6.6)', () {
+      const relative =
+          'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Other\r\n'
+          'TRIGGER;RELATED=END:-PT30M\r\nEND:VALARM\r\n';
+      const absolute =
+          'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Mine\r\n'
+          'TRIGGER;VALUE=DATE-TIME:20261120T090000Z\r\nEND:VALARM\r\n';
+
+      test("another client's alarms survive an unrelated edit", () async {
+        final body = await updatedBody(
+          task(
+            dueAt: DateTime.utc(2026, 11, 20, 10),
+            reminderAt: DateTime.utc(2026, 11, 20, 9),
+          ),
+          source: serverCopy(
+            properties: 'DUE:20261120T100000Z\r\n',
+            alarms: '$relative$absolute',
+          ),
+        );
+
+        expect(body, contains('TRIGGER;RELATED=END:-PT30M'));
+        expect(body, contains('TRIGGER;VALUE=DATE-TIME:20261120T090000Z'));
+        expect('BEGIN:VALARM'.allMatches(body), hasLength(2));
+      });
+
+      test('changing the reminder replaces only the one Orlin shows', () async {
+        final body = await updatedBody(
+          task(
+            dueAt: DateTime.utc(2026, 11, 20, 10),
+            reminderAt: DateTime.utc(2026, 11, 20, 8),
+          ),
+          source: serverCopy(
+            properties: 'DUE:20261120T100000Z\r\n',
+            alarms: '$relative$absolute',
+          ),
+        );
+
+        expect(body, contains('TRIGGER;RELATED=END:-PT30M'));
+        expect(body, contains('TRIGGER;VALUE=DATE-TIME:20261120T080000Z'));
+        expect(body, isNot(contains('20261120T090000Z')));
+        expect('BEGIN:VALARM'.allMatches(body), hasLength(2));
+      });
+
+      test('clearing the reminder removes only that alarm', () async {
+        final body = await updatedBody(
+          task(dueAt: DateTime.utc(2026, 11, 20, 10)),
+          source: serverCopy(
+            properties: 'DUE:20261120T100000Z\r\n',
+            alarms: '$relative$absolute',
+          ),
+        );
+
+        expect(body, contains('TRIGGER;RELATED=END:-PT30M'));
+        expect('BEGIN:VALARM'.allMatches(body), hasLength(1));
+      });
+
+      test(
+        'an alarm trigger with a TZID written earlier is repaired to UTC',
+        () async {
+          const legacy =
+              'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Old\r\n'
+              'TRIGGER;TZID=Australia/Perth;VALUE=DATE-TIME:20261120T170000\r\n'
+              'END:VALARM\r\n';
+          final body = await updatedBody(
+            task(
+              dueAt: DateTime.utc(2026, 11, 20, 10),
+              reminderAt: DateTime.utc(2026, 11, 20, 9),
+            ),
+            source: serverCopy(
+              properties: 'DUE:20261120T100000Z\r\n',
+              alarms: legacy,
+            ),
+          );
+
+          expect(body, contains('TRIGGER;VALUE=DATE-TIME:20261120T090000Z'));
+          expect(body, isNot(contains('TRIGGER;TZID')));
+        },
+      );
+
+      test('a new reminder is added beside existing alarms', () async {
+        final body = await updatedBody(
+          task(
+            dueAt: DateTime.utc(2026, 11, 20, 10),
+            reminderAt: DateTime.utc(2026, 11, 20, 9),
+          ),
+          source: serverCopy(
+            properties: 'DUE:20261120T100000Z\r\n',
+            alarms: 'BEGIN:VALARM\r\nACTION:AUDIO\r\nEND:VALARM\r\n',
+          ),
+        );
+
+        expect('BEGIN:VALARM'.allMatches(body), hasLength(2));
+        expect(body, contains('TRIGGER;VALUE=DATE-TIME:20261120T090000Z'));
+        expect(body, contains('ACTION:AUDIO'));
+      });
+    });
+
+    test('a long title with emoji folds on whole characters', () async {
+      final title = '🧴 Multi-vitamin ${'🙂' * 60} é' * 2;
+      final body = await updatedBody(
+        task().copyWith(title: title),
+        source: serverCopy(),
+      );
+
+      for (final line in body.split('\r\n')) {
+        expect(utf8.encode(line).length, lessThanOrEqualTo(75), reason: line);
+      }
+      expect(utf8.decode(utf8.encode(body)), body);
+      expect(body.contains('�'), isFalse);
+      final summary = unfolded(body)
+          .firstWhere((l) => l.startsWith('SUMMARY:'));
+      expect(summary, 'SUMMARY:$title');
+    });
+  });
+
+  group('content-line folding', () {
+    test('leaves a short line alone', () {
+      expect(foldContentLine('SUMMARY:Short'), 'SUMMARY:Short');
+    });
+
+    test('never exceeds 75 octets and unfolds to the original', () {
+      final line = 'SUMMARY:${'ábc🙂' * 40}';
+      final folded = foldContentLine(line);
+
+      for (final physical in folded.split('\r\n')) {
+        expect(utf8.encode(physical).length, lessThanOrEqualTo(75));
+      }
+      expect(unfoldContentLines(folded).single, line);
+    });
+  });
+  group('VTIMEZONE', () {
+    test('a zone with no daylight saving is one fixed observance', () {
+      final lines = buildVTimezoneLines(
+        tz.getLocation('Australia/Perth'),
+        fromYear: 2025,
+      );
+
+      expect(lines.first, 'BEGIN:VTIMEZONE');
+      expect(lines[1], 'TZID:Australia/Perth');
+      expect(lines.last, 'END:VTIMEZONE');
+      expect(lines.where((l) => l == 'BEGIN:STANDARD'), hasLength(1));
+      expect(lines.where((l) => l == 'BEGIN:DAYLIGHT'), isEmpty);
+      expect(lines, contains('TZOFFSETFROM:+0800'));
+      expect(lines, contains('TZOFFSETTO:+0800'));
+    });
+
+    test('a daylight-saving zone lists real transitions', () {
+      final lines = buildVTimezoneLines(
+        tz.getLocation('Europe/London'),
+        fromYear: 2026,
+        toYear: 2027,
+      );
+
+      // 2026 and 2027 each have a spring-forward and a fall-back.
+      expect(lines.where((l) => l == 'BEGIN:DAYLIGHT'), hasLength(2));
+      expect(lines.where((l) => l == 'BEGIN:STANDARD').length, greaterThan(2));
+      // Spring forward 2026-03-29 01:00 UTC: wall clock 01:00 GMT -> 02:00 BST.
+      final daylight = lines.indexOf('BEGIN:DAYLIGHT');
+      expect(lines[daylight + 1], 'DTSTART:20260329T010000');
+      expect(lines[daylight + 2], 'TZOFFSETFROM:+0000');
+      expect(lines[daylight + 3], 'TZOFFSETTO:+0100');
+    });
+
+    test('every observance has the properties RFC 5545 requires', () {
+      final lines = buildVTimezoneLines(
+        tz.getLocation('America/New_York'),
+        fromYear: 2026,
+      );
+
+      var open = 0;
+      var properties = <String>{};
+      for (final line in lines) {
+        if (line == 'BEGIN:STANDARD' || line == 'BEGIN:DAYLIGHT') {
+          open++;
+          properties = {};
+        } else if (line == 'END:STANDARD' || line == 'END:DAYLIGHT') {
+          expect(
+            properties,
+            containsAll(['DTSTART', 'TZOFFSETFROM', 'TZOFFSETTO']),
+          );
+        } else if (open > 0) {
+          properties.add(line.split(':').first);
+        }
+      }
+      expect(open, greaterThan(0));
+      expect(lines, contains('TZOFFSETTO:-0500'));
+      expect(lines, contains('TZOFFSETTO:-0400'));
+    });
+  });
+}

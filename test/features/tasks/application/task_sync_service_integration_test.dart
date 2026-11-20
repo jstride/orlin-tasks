@@ -127,16 +127,12 @@ void main() {
         remoteObject.calendarData,
         contains('DUE;TZID=Australia/Perth:20260625T220000'),
       );
+      expect(remoteObject.calendarData, contains('TZID:Australia/Perth'));
       expect(
         remoteObject.calendarData,
-        contains(
-          'TRIGGER;TZID=Australia/Perth;VALUE=DATE-TIME:20260625T170000',
-        ),
+        contains('TRIGGER;VALUE=DATE-TIME:20260625T090000Z'),
       );
-      expect(
-        remoteObject.calendarData,
-        isNot(contains('TRIGGER;VALUE=DATE-TIME:20260625T090000Z')),
-      );
+      expect(remoteObject.calendarData, isNot(contains('TRIGGER;TZID')));
       expect(remoteObject.calendarData, contains('RRULE:FREQ=WEEKLY'));
       expect(remoteObject.calendarData, contains('PRIORITY:1'));
 

@@ -1,0 +1,72 @@
+# CalDAV compliance
+
+Orlin must read and write valid iCalendar (RFC 5545) over CalDAV (RFC 4791) so
+that any client — Thunderbird/Betterbird, Apple Reminders, Nextcloud — sees the
+same tasks. This is the audit of what Orlin *writes*, found while checking the
+due-date flag change. The rules that now hold are in ARCHITECTURE.md
+§CalDAV serialization rules.
+
+## Done
+
+- [x] **`DUE;TZID=…` was written with no `VTIMEZONE`** (RFC 5545 §3.2.19
+      requires one). The server used for testing added it
+      itself; stricter servers may not. Timed dues are now written in UTC
+      (`DUE:…Z`); only a repeating task keeps a zone and then ships a generated
+      `VTIMEZONE` (`icalendar_timezone.dart`).
+- [x] **`TRIGGER;TZID=…;VALUE=DATE-TIME:`** is not allowed (§3.8.6.3: an absolute
+      trigger is UTC). Now `TRIGGER;VALUE=DATE-TIME:…Z`.
+- [x] **Invalid `TZID` for most zones.** Production never passes a zone id, so
+      the service used `DateTime.timeZoneName`, which is an abbreviation (`AEDT`,
+      `PST`) outside Perth's hard-coded alias, and wrote `DUE;TZID=AEDT:…`.
+      Unresolvable zones now fall back to UTC instead.
+- [x] A date-only due is written as a `DATE` value, never a midnight date-time
+      (see the due-date flag change).
+- [x] **`DUE` beside a `DTSTART` of another kind or later than it** (RFC 5545
+      §3.8.2.3). Orlin re-sent the server's `DTSTART` untouched, so an all-day
+      start from Betterbird plus a timed due set in Orlin was invalid. The
+      `DTSTART` is now kept only while consistent with the due, else replaced by
+      it. `DURATION` is dropped when a due is written.
+- [x] **A repeating task was written without `DTSTART`** (required with `RRULE`,
+      §3.8.2.4). It now gets one, equal to the due.
+- [x] **`UNTIL` of the wrong kind** (§3.3.10). The repeat picker writes a UTC
+      `UNTIL`, invalid beside a date-only due; it is now matched to the start.
+- [x] **Updates dropped the server's alarms and `VTIMEZONE`.** Other clients'
+      alarms are kept, an unchanged reminder is sent back as received, and every
+      `VTIMEZONE` is kept so a preserved `TZID` stays valid. An alarm trigger
+      written earlier with a `TZID` is repaired to UTC on the next push.
+- [x] **Line folding split characters** (§3.1): by UTF-16 unit, so an emoji in a
+      long title could be cut in half and corrupted. Now whole characters, 75
+      octets.
+- [x] **`SEQUENCE`**: deliberately left as received (no organizer, §3.8.7.4).
+
+## Open
+
+- [ ] **Resolve the device's IANA zone properly.** Only a few aliases are mapped
+      (Perth). On other devices a repeating task falls back to UTC, so its time
+      of day drifts by an hour across daylight saving in other apps. Needs a
+      Windows-name → IANA table, or a plugin (run the dependency checklist in
+      AGENTS.md first).
+- [ ] **A repeating task with no due date** is written with an `RRULE` and no
+      `DTSTART` (there is no date to give it). Decide: require a due date for a
+      repeat, or start it from the creation date.
+- [ ] **`DTSTART` equal to `DUE`** is a deliberate deviation from §3.8.2.3
+      ("later"). Check Radicale, Baikal and Nextcloud accept it.
+- [ ] **Only the first VTODO of an object is kept.** A repeating task's
+      per-occurrence overrides (extra VTODOs with `RECURRENCE-ID`) from another
+      client are dropped on update.
+- [ ] **Tasks that only have a start date show "Due: None".** A VTODO with
+      `DTSTART` and no `DUE` (what Thunderbird/Betterbird writes when only
+      *Start* is set) is read correctly, but Orlin models `DUE` only, so the date
+      is invisible. Decide: show start dates, or document that v1 reads `DUE`
+      only. The start date is preserved on update.
+- [ ] **Test against strict servers** (Radicale, Baikal, Nextcloud) — only
+      one CalDAV server has been tested manually.
+
+## Checked, not a bug
+
+- A task created in Betterbird with *tomorrow* + *All day* and then "vanishing"
+  from Betterbird after an Orlin sync. The cached copy of that task in Orlin was
+  `synced` with the server's own etag and `LAST-MODIFIED` from Betterbird's save,
+  so Orlin had not written to it. It contained `DTSTART;VALUE=DATE` and no `DUE`.
+  Likely a Betterbird task-list filter (a start date, not a due date). Not
+  confirmed; see the follow-up question in the conversation.
