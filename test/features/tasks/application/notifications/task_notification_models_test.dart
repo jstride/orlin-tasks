@@ -58,7 +58,21 @@ void main() {
     expect(requests.single.scheduledAt, DateTime.utc(2026, 6, 25, 14));
   });
 
-  test('uses 09:00 UTC for date-only due tasks', () {
+  test('uses 09:00 device-local time for date-only due tasks', () {
+    final task = _task(dueAt: DateTime.utc(2026, 6, 25), dateOnly: true);
+
+    final request = const TaskNotificationRules().requestForTask(
+      task: task,
+      now: DateTime.utc(2026, 6, 24, 8),
+    );
+
+    // A calendar day has no zone: 9am on the 25th where the device is, not 9am
+    // UTC (which is 5pm in Perth).
+    expect(request!.scheduledAt, DateTime(2026, 6, 25, 9).toUtc());
+  });
+
+  test('a timed due at 00:00 UTC is not treated as date-only', () {
+    // 8am in Perth is exactly midnight UTC; only the flag says it is a date.
     final task = _task(dueAt: DateTime.utc(2026, 6, 25));
 
     final request = const TaskNotificationRules().requestForTask(
@@ -66,7 +80,7 @@ void main() {
       now: DateTime.utc(2026, 6, 24, 8),
     );
 
-    expect(request!.scheduledAt, DateTime.utc(2026, 6, 25, 9));
+    expect(request!.scheduledAt, DateTime.utc(2026, 6, 25));
   });
 
   test('skips overdue, completed and pending-delete tasks', () {
@@ -115,6 +129,7 @@ void main() {
 
 Task _task({
   DateTime? dueAt,
+  bool dateOnly = false,
   DateTime? reminderAt,
   TaskStatus status = TaskStatus.needsAction,
   TaskSyncStatus syncStatus = TaskSyncStatus.synced,
@@ -128,6 +143,7 @@ Task _task({
     title: 'Pay invoice',
     status: status,
     dueAt: dueAt,
+    dueIsDateOnly: dateOnly,
     reminderAt: reminderAt,
     createdAt: now,
     updatedAt: now,

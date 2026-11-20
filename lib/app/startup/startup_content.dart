@@ -268,6 +268,18 @@ final DateTime _dialogClearedDateTime = DateTime.fromMillisecondsSinceEpoch(
   isUtc: true,
 );
 
+/// What the schedule picker hands back: a new due, or none ("Clear date").
+///
+/// [dateOnly] is the person's choice (the Time switch), carried explicitly so a
+/// timed due that lands on 00:00 UTC is never mistaken for a date.
+class _ScheduleChoice {
+  const _ScheduleChoice.cleared() : dueAt = null, dateOnly = false;
+  const _ScheduleChoice.due(DateTime this.dueAt, {required this.dateOnly});
+
+  final DateTime? dueAt;
+  final bool dateOnly;
+}
+
 class OnboardingScreen extends StatelessWidget {
   const OnboardingScreen({
     required this.onConnect,
@@ -758,6 +770,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 collectionId,
                 filteredCollections,
                 dueAt: submission.dueAt,
+                dueIsDateOnly: submission.dueIsDateOnly,
               ),
               bulkSelectionController: _bulkSelectionController,
               onBulkSchedule: (tasks) => _bulkScheduleTasks(
@@ -1246,10 +1259,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     DateTime today,
     AppDateTimeFormatter dateTimeFormatter,
   ) {
-    final dueAt = task.dueAt;
-    return (dueAt != null &&
-            _isDueAtOverdue(dateTimeFormatter, dueAt, DateTime.now())) ||
-        (dueAt != null && dateTimeFormatter.isSameDisplayDay(dueAt, today)) ||
+    final due = task.displayDue(dateTimeFormatter);
+    return _isTaskOverdue(dateTimeFormatter, task, DateTime.now()) ||
+        (due != null && dateTimeFormatter.isSameDisplayDay(due, today)) ||
         (task.reminderAt != null &&
             dateTimeFormatter.isSameDisplayDay(task.reminderAt!, today));
   }
@@ -1423,6 +1435,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               description: result.description,
               status: TaskStatus.needsAction,
               dueAt: result.dueAt,
+              dueIsDateOnly: result.dueIsDateOnly,
               reminderAt: result.reminderAt,
               recurrenceRule: result.recurrenceRule,
               priority: result.priority,
@@ -1438,6 +1451,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               description: result.description,
               clearDescription: result.description == null,
               dueAt: result.dueAt,
+              dueIsDateOnly: result.dueIsDateOnly,
               clearDueAt: result.dueAt == null,
               reminderAt: result.reminderAt,
               clearReminderAt: result.reminderAt == null,
@@ -1501,6 +1515,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     String collectionId,
     List<TaskCollection> collections, {
     DateTime? dueAt,
+    bool dueIsDateOnly = false,
   }) async {
     final trimmedTitle = title.trim();
     if (trimmedTitle.isEmpty) return false;
@@ -1516,6 +1531,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         title: trimmedTitle,
         status: TaskStatus.needsAction,
         dueAt: dueAt,
+        dueIsDateOnly: dueIsDateOnly,
         createdAt: now,
         updatedAt: now,
         syncStatus: TaskSyncStatus.pendingCreate,
@@ -1554,12 +1570,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required AppDateTimeFormatter dateTimeFormatter,
   }) async {
     if (tasks.isEmpty) return;
-    final result = await _showPickerSurface<DateTime?>(
+    final result = await _showPickerSurface<_ScheduleChoice>(
       context: context,
       builder: (context) => _SchedulePickerDialog(
         title: 'Schedule ${tasks.length} tasks',
         taskTitle: '${tasks.length} selected',
         initialValue: null,
+        initialIsDateOnly: false,
         allowDateOnly: true,
         allowClear: true,
         dateTimeFormatter: dateTimeFormatter,
@@ -1571,8 +1588,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       source: 'bulk-schedule',
       transform: (task) => _taskWithDue(
         task,
-        result == _dialogClearedDateTime ? null : result,
-        dateTimeFormatter,
+        result.dueAt,
+        dateOnly: result.dateOnly,
+        dateTimeFormatter: dateTimeFormatter,
       ),
     );
   }
@@ -1820,12 +1838,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     Task task, {
     required AppDateTimeFormatter dateTimeFormatter,
   }) async {
-    final result = await _showPickerSurface<DateTime?>(
+    final result = await _showPickerSurface<_ScheduleChoice>(
       context: context,
       builder: (context) => _SchedulePickerDialog(
         title: 'Schedule',
         taskTitle: task.title,
         initialValue: task.dueAt,
+        initialIsDateOnly: task.dueIsDateOnly,
         allowDateOnly: true,
         allowClear: true,
         dateTimeFormatter: dateTimeFormatter,
@@ -1835,13 +1854,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
 
-    final previousDueAt = task.dueAt;
     final today = dateTimeFormatter.displayDateTime(DateTime.now());
     final wasOnToday = _taskBelongsOnToday(task, today, dateTimeFormatter);
     final rescheduled = _taskWithDue(
       task,
-      result == _dialogClearedDateTime ? null : result,
-      dateTimeFormatter,
+      result.dueAt,
+      dateOnly: result.dateOnly,
+      dateTimeFormatter: dateTimeFormatter,
     );
     final reminderMoved = rescheduled.reminderAt != task.reminderAt;
     await _updateTaskFromDetail(
@@ -1857,7 +1876,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         }
         _showDueChangedSnackBar(
           task: savedTask,
-          previousDueAt: previousDueAt,
+          previousDueAt: task.dueAt,
+          previousDueIsDateOnly: task.dueIsDateOnly,
           previousReminderAt: reminderMoved ? task.reminderAt : null,
           reminderMoved: reminderMoved,
           dateTimeFormatter: dateTimeFormatter,
@@ -1933,11 +1953,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           latest.copyWith(
             manualOrder: index,
             dueAt: movedGroup ? dueAt : latest.dueAt,
+            // A move into a time band sets a timed due (a quick-set time).
+            dueIsDateOnly: movedGroup ? false : latest.dueIsDateOnly,
             reminderAt: movedGroup
                 ? _reminderFollowingDue(
                     reminderAt: latest.reminderAt,
                     oldDueAt: latest.dueAt,
+                    oldDueIsDateOnly: latest.dueIsDateOnly,
                     newDueAt: dueAt,
+                    newDueIsDateOnly: false,
                     dateTimeFormatter: dateTimeFormatter,
                   )
                 : latest.reminderAt,
@@ -2024,6 +2048,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       builder: (context) => _ReminderPickerDialog(
         taskTitle: task.title,
         dueAt: task.dueAt,
+        dueIsDateOnly: task.dueIsDateOnly,
         initialValue: task.reminderAt,
         dateTimeFormatter: dateTimeFormatter,
       ),
@@ -2119,11 +2144,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void _showDueChangedSnackBar({
     required Task task,
     required DateTime? previousDueAt,
+    required bool previousDueIsDateOnly,
     required AppDateTimeFormatter dateTimeFormatter,
     DateTime? previousReminderAt,
     bool reminderMoved = false,
   }) {
-    final dueAt = task.dueAt;
+    final dueAt = task.displayDue(dateTimeFormatter);
     if (dueAt == null || !mounted) {
       return;
     }
@@ -2157,6 +2183,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 _updateTaskFromDetail(
                   task.copyWith(
                     dueAt: previousDueAt,
+                    dueIsDateOnly: previousDueIsDateOnly,
                     clearDueAt: previousDueAt == null,
                     reminderAt: reminderMoved ? previousReminderAt : null,
                     clearReminderAt:
@@ -2225,6 +2252,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       description: task.description,
       status: TaskStatus.needsAction,
       dueAt: task.dueAt,
+      dueIsDateOnly: task.dueIsDateOnly,
       reminderAt: task.reminderAt,
       recurrenceRule: task.recurrenceRule,
       priority: task.priority,
@@ -2339,11 +2367,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     DateTime now,
   ) {
     return tasks.where((task) {
-      final dueAt = task.dueAt;
-      return dueAt != null &&
+      return task.dueAt != null &&
           !task.isCompleted &&
           task.syncStatus != TaskSyncStatus.pendingDelete &&
-          _isDueAtOverdue(dateTimeFormatter, dueAt, now);
+          _isTaskOverdue(dateTimeFormatter, task, now);
     }).length;
   }
 
@@ -3370,6 +3397,7 @@ class _TaskEditorResult {
     required this.collectionId,
     required this.description,
     required this.dueAt,
+    required this.dueIsDateOnly,
     required this.reminderAt,
     required this.recurrenceRule,
     required this.priority,
@@ -3379,6 +3407,7 @@ class _TaskEditorResult {
   final String collectionId;
   final String? description;
   final DateTime? dueAt;
+  final bool dueIsDateOnly;
   final DateTime? reminderAt;
   final String? recurrenceRule;
   final int? priority;
@@ -3427,7 +3456,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
       }
     });
     _dueDateController = TextEditingController(
-      text: task?.dueAt == null ? '' : _dueText(task!.dueAt!),
+      text: task?.dueAt == null ? '' : _dueText(task!),
     );
     _reminderController = TextEditingController(
       text: task?.reminderAt == null ? '' : _dateTimeText(task!.reminderAt!),
@@ -3702,12 +3731,13 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   }
 
   Future<void> _showDueDialog() async {
-    final result = await _showPickerSurface<DateTime?>(
+    final result = await _showPickerSurface<_ScheduleChoice>(
       context: context,
       builder: (context) => _SchedulePickerDialog(
         title: 'Schedule',
         taskTitle: _titleController.text.trim(),
         initialValue: _parseDateOrDateTime(_dueDateController.text),
+        initialIsDateOnly: _isDateOnlyText(_dueDateController.text),
         allowDateOnly: true,
         allowClear: true,
         dateTimeFormatter: widget.dateTimeFormatter,
@@ -3717,15 +3747,21 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
       return;
     }
     final previousDueAt = _parseDateOrDateTime(_dueDateController.text);
+    final previousDueIsDateOnly = _isDateOnlyText(_dueDateController.text);
     final previousReminderAt = _parseDateTime(_reminderController.text);
+    final newDueAt = result.dueAt;
     setState(() {
-      _dueDateController.text = result == _dialogClearedDateTime
+      _dueDateController.text = newDueAt == null
           ? ''
-          : _dateTimeText(result);
+          : result.dateOnly
+          ? _calendarDayText(newDueAt)
+          : _dateTimeText(newDueAt);
       final movedReminder = _reminderFollowingDue(
         reminderAt: previousReminderAt,
         oldDueAt: previousDueAt,
-        newDueAt: result == _dialogClearedDateTime ? null : result,
+        oldDueIsDateOnly: previousDueIsDateOnly,
+        newDueAt: newDueAt,
+        newDueIsDateOnly: result.dateOnly,
         dateTimeFormatter: widget.dateTimeFormatter,
       );
       if (movedReminder != null && movedReminder != previousReminderAt) {
@@ -3740,6 +3776,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
       builder: (context) => _ReminderPickerDialog(
         taskTitle: _titleController.text.trim(),
         dueAt: _parseDateOrDateTime(_dueDateController.text),
+        dueIsDateOnly: _isDateOnlyText(_dueDateController.text),
         initialValue: _parseDateTime(_reminderController.text),
         dateTimeFormatter: widget.dateTimeFormatter,
       ),
@@ -3798,6 +3835,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
         collectionId: _collectionId,
         description: description.isEmpty ? null : description,
         dueAt: _parseDateOrDateTime(_dueDateController.text),
+        dueIsDateOnly: _isDateOnlyText(_dueDateController.text),
         reminderAt: _parseDateTime(_reminderController.text),
         recurrenceRule: _recurrenceRule,
         priority: _priority,
@@ -3871,26 +3909,32 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
         '${local.minute.toString().padLeft(2, '0')}';
   }
 
-  String _dueText(DateTime dueAt) {
-    return _isDateOnlyDue(dueAt) ? _dateText(dueAt) : _dateTimeText(dueAt);
+  String _dueText(Task task) {
+    final dueAt = task.dueAt!;
+    return task.dueIsDateOnly ? _calendarDayText(dueAt) : _dateTimeText(dueAt);
   }
 
-  bool _isDateOnlyDue(DateTime dueAt) {
-    final utc = dueAt.toUtc();
-    return utc.hour == 0 &&
-        utc.minute == 0 &&
-        utc.second == 0 &&
-        utc.millisecond == 0 &&
-        utc.microsecond == 0;
+  /// A date-only due is a zone-less calendar day, so it is written from its own
+  /// year, month and day, never converted to local time.
+  String _calendarDayText(DateTime day) {
+    final utc = day.toUtc();
+    return '${utc.year.toString().padLeft(4, '0')}-'
+        '${utc.month.toString().padLeft(2, '0')}-'
+        '${utc.day.toString().padLeft(2, '0')}';
   }
+
+  /// The due field holds either `yyyy-MM-dd` (a date) or `yyyy-MM-dd HH:mm`.
+  bool _isDateOnlyText(String value) => _parseDate(value) != null;
 
   String _dueDateLabel() {
     final dueAt = _parseDateOrDateTime(_dueDateController.text);
     if (dueAt == null) {
       return 'Due';
     }
-    if (_parseDate(_dueDateController.text) != null) {
-      return widget.dateTimeFormatter.formatNumericDate(dueAt);
+    if (_isDateOnlyText(_dueDateController.text)) {
+      return widget.dateTimeFormatter.formatNumericDate(
+        widget.dateTimeFormatter.dueInstant(dueAt, dateOnly: true),
+      );
     }
     return widget.dateTimeFormatter.formatNumericDateTime(dueAt);
   }
@@ -3957,31 +4001,43 @@ class _TaskEditorFieldChip extends StatelessWidget {
 DateTime? _reminderFollowingDue({
   required DateTime? reminderAt,
   required DateTime? oldDueAt,
+  required bool oldDueIsDateOnly,
   required DateTime? newDueAt,
+  required bool newDueIsDateOnly,
   required AppDateTimeFormatter dateTimeFormatter,
 }) {
   return reminderAfterDueChange(
     reminderAt: reminderAt,
-    oldDueAt: oldDueAt,
-    newDueAt: newDueAt,
+    oldDueAt: oldDueAt == null
+        ? null
+        : dateTimeFormatter.dueInstant(oldDueAt, dateOnly: oldDueIsDateOnly),
+    newDueAt: newDueAt == null
+        ? null
+        : dateTimeFormatter.dueInstant(newDueAt, dateOnly: newDueIsDateOnly),
     toDisplay: dateTimeFormatter.displayDateTime,
-    isDateOnly: (dueAt) => _isDateOnlyDue(dateTimeFormatter, dueAt),
+    oldDueIsDateOnly: oldDueIsDateOnly,
+    newDueIsDateOnly: newDueIsDateOnly,
   );
 }
 
-/// [task] with a new due date, its reminder moved along with it.
+/// [task] with a new due date, its reminder moved along with it. [dateOnly] says
+/// whether [dueAt] is a calendar day rather than an instant.
 Task _taskWithDue(
   Task task,
-  DateTime? dueAt,
-  AppDateTimeFormatter dateTimeFormatter,
-) {
+  DateTime? dueAt, {
+  required bool dateOnly,
+  required AppDateTimeFormatter dateTimeFormatter,
+}) {
   return task.copyWith(
     dueAt: dueAt,
+    dueIsDateOnly: dueAt != null && dateOnly,
     clearDueAt: dueAt == null,
     reminderAt: _reminderFollowingDue(
       reminderAt: task.reminderAt,
       oldDueAt: task.dueAt,
+      oldDueIsDateOnly: task.dueIsDateOnly,
       newDueAt: dueAt,
+      newDueIsDateOnly: dueAt != null && dateOnly,
       dateTimeFormatter: dateTimeFormatter,
     ),
   );
@@ -4062,6 +4118,7 @@ class _SchedulePickerDialog extends ConsumerStatefulWidget {
     required this.title,
     required this.taskTitle,
     required this.initialValue,
+    required this.initialIsDateOnly,
     required this.allowDateOnly,
     required this.allowClear,
     required this.dateTimeFormatter,
@@ -4070,6 +4127,9 @@ class _SchedulePickerDialog extends ConsumerStatefulWidget {
   final String title;
   final String taskTitle;
   final DateTime? initialValue;
+
+  /// Whether [initialValue] is a calendar day (see `Task.dueIsDateOnly`).
+  final bool initialIsDateOnly;
   final bool allowDateOnly;
   final bool allowClear;
   final AppDateTimeFormatter dateTimeFormatter;
@@ -4092,10 +4152,19 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
   void initState() {
     super.initState();
     final initialIsDateOnly =
-        widget.initialValue != null && _isDateOnlyValue(widget.initialValue!);
-    final initial =
-        widget.initialValue?.toLocal() ??
-        _nextTimeStep(DateTime.now(), stepMinutes: _timeStepMinutes);
+        widget.initialValue != null && widget.initialIsDateOnly;
+    // A date-only value is a zone-less day: read its own year, month and day,
+    // never its local conversion (which is the previous day west of UTC).
+    final initialValue = widget.initialValue;
+    final initial = initialValue == null
+        ? _nextTimeStep(DateTime.now(), stepMinutes: _timeStepMinutes)
+        : initialIsDateOnly
+        ? DateTime(
+            initialValue.toUtc().year,
+            initialValue.toUtc().month,
+            initialValue.toUtc().day,
+          )
+        : initialValue.toLocal();
     _selectedDate = DateTime(initial.year, initial.month, initial.day);
     _visibleMonth = DateTime(initial.year, initial.month);
     _hour = initialIsDateOnly ? 9 : initial.hour;
@@ -4103,21 +4172,29 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
     _hasTime = !widget.allowDateOnly || !initialIsDateOnly;
   }
 
-  DateTime get _selectedValue {
-    if (widget.allowDateOnly && !_hasTime) {
-      return DateTime.utc(
+  bool get _isDateOnly => widget.allowDateOnly && !_hasTime;
+
+  _ScheduleChoice get _selectedChoice {
+    if (_isDateOnly) {
+      return _ScheduleChoice.due(
+        DateTime.utc(
+          _selectedDate.year,
+          _selectedDate.month,
+          _selectedDate.day,
+        ),
+        dateOnly: true,
+      );
+    }
+    return _ScheduleChoice.due(
+      DateTime(
         _selectedDate.year,
         _selectedDate.month,
         _selectedDate.day,
-      );
-    }
-    return DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
-      _hour,
-      _minute,
-    ).toUtc();
+        _hour,
+        _minute,
+      ).toUtc(),
+      dateOnly: false,
+    );
   }
 
   @override
@@ -4156,7 +4233,8 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
                     if (widget.allowClear)
                       TextButton.icon(
                         onPressed: () =>
-                            Navigator.of(context).pop(_dialogClearedDateTime),
+                            Navigator.of(context)
+                                .pop(const _ScheduleChoice.cleared()),
                         icon: const Icon(Symbols.event_busy),
                         label: const Text('Clear date'),
                       ),
@@ -4168,7 +4246,7 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
                     const SizedBox(width: 8),
                     FilledButton(
                       onPressed: () =>
-                          Navigator.of(context).pop(_selectedValue),
+                          Navigator.of(context).pop(_selectedChoice),
                       child: const Text('Save'),
                     ),
                   ],
@@ -4441,15 +4519,6 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
     ).toUtc();
   }
 
-  bool _isDateOnlyValue(DateTime value) {
-    final utc = value.toUtc();
-    return utc.hour == 0 &&
-        utc.minute == 0 &&
-        utc.second == 0 &&
-        utc.millisecond == 0 &&
-        utc.microsecond == 0;
-  }
-
   DateTime _nextTimeStep(DateTime value, {required int stepMinutes}) {
     final local = value.toLocal();
     final hasSubMinuteValue =
@@ -4479,12 +4548,16 @@ class _ReminderPickerDialog extends ConsumerStatefulWidget {
   const _ReminderPickerDialog({
     required this.taskTitle,
     required this.dueAt,
+    required this.dueIsDateOnly,
     required this.initialValue,
     required this.dateTimeFormatter,
   });
 
   final String taskTitle;
   final DateTime? dueAt;
+
+  /// Whether [dueAt] is a calendar day (see `Task.dueIsDateOnly`).
+  final bool dueIsDateOnly;
   final DateTime? initialValue;
   final AppDateTimeFormatter dateTimeFormatter;
 
@@ -4503,10 +4576,22 @@ class _ReminderPickerDialogState extends ConsumerState<_ReminderPickerDialog> {
   late int _hour;
   late int _minute;
 
+  /// The due as an instant the pickers can start from. A date-only due is
+  /// midnight of its own day in the display zone, not its UTC conversion.
+  DateTime? get _dueForSeed {
+    final dueAt = widget.dueAt;
+    return dueAt == null
+        ? null
+        : widget.dateTimeFormatter.dueInstant(
+            dueAt,
+            dateOnly: widget.dueIsDateOnly,
+          );
+  }
+
   /// Leads only make sense against a due time of day.
   bool get _canUseLead {
     final dueAt = widget.dueAt;
-    return dueAt != null && !_isDateOnlyDue(widget.dateTimeFormatter, dueAt);
+    return dueAt != null && !widget.dueIsDateOnly;
   }
 
   @override
@@ -4531,7 +4616,7 @@ class _ReminderPickerDialogState extends ConsumerState<_ReminderPickerDialog> {
         _choice = remembered.inMinutes;
       }
     }
-    _seedCustom(initial ?? widget.dueAt ?? DateTime.now());
+    _seedCustom(initial ?? _dueForSeed ?? DateTime.now());
   }
 
   void _seedCustom(DateTime from) {
@@ -4564,7 +4649,7 @@ class _ReminderPickerDialogState extends ConsumerState<_ReminderPickerDialog> {
       if (choice == _custom) {
         // Start from the time the current choice works out to.
         _seedCustom(
-          _result ?? widget.initialValue ?? widget.dueAt ?? DateTime.now(),
+          _result ?? widget.initialValue ?? _dueForSeed ?? DateTime.now(),
         );
       }
       _choice = choice;
@@ -7658,9 +7743,8 @@ class _TodayHome extends StatelessWidget {
         task: task,
         now: now,
         displayDateTime: dateTimeFormatter.displayDateTime,
-        isDateOnlyDue: (dueAt) => _isDateOnlyDue(dateTimeFormatter, dueAt),
-        isOverdue: (dueAt, value) =>
-            _isDueAtOverdue(dateTimeFormatter, dueAt, value),
+        isOverdue: (candidate, value) =>
+            _isTaskOverdue(dateTimeFormatter, candidate, value),
       );
       groupedTasks[group]!.add(task);
     }
@@ -7669,12 +7753,7 @@ class _TodayHome extends StatelessWidget {
         if (preferences.sortMode != TodaySortMode.dueTime) {
           return _compareTodayTasks(a, b, preferences.sortMode);
         }
-        return compareTodayGroupTasks(
-          a,
-          b,
-          group: entry.key,
-          isDateOnlyDue: (dueAt) => _isDateOnlyDue(dateTimeFormatter, dueAt),
-        );
+        return compareTodayGroupTasks(a, b, group: entry.key);
       });
     }
     final overdueTasks = groupedTasks[TodayGroup.overdue]!;
@@ -8163,11 +8242,7 @@ class _TodayHome extends StatelessWidget {
   }
 
   bool _isOverdue(Task task, DateTime now) {
-    final dueAt = task.dueAt;
-    if (dueAt == null) {
-      return false;
-    }
-    return _isDueAtOverdue(dateTimeFormatter, dueAt, now);
+    return _isTaskOverdue(dateTimeFormatter, task, now);
   }
 
   bool _isToday(DateTime? dateTime, DateTime today) {
@@ -8179,7 +8254,7 @@ class _TodayHome extends StatelessWidget {
 
   bool _belongsOnToday(Task task, DateTime today, {required DateTime now}) {
     return _isOverdue(task, now) ||
-        _isToday(task.dueAt, today) ||
+        _isToday(task.displayDue(dateTimeFormatter), today) ||
         _isToday(task.reminderAt, today);
   }
 
@@ -8249,7 +8324,7 @@ class _TodayHome extends StatelessWidget {
 
   DateTime? _todayAttentionTime(Task task) {
     final dueAt = task.dueAt;
-    if (dueAt != null && !_isDateOnlyDue(dateTimeFormatter, dueAt)) {
+    if (dueAt != null && !task.dueIsDateOnly) {
       return dueAt;
     }
     return task.reminderAt;
@@ -10223,8 +10298,8 @@ class _ListsHome extends StatelessWidget {
       if (a.isCompleted != b.isCompleted) {
         return a.isCompleted ? 1 : -1;
       }
-      final aDue = a.dueAt;
-      final bDue = b.dueAt;
+      final aDue = _dueSortKey(a);
+      final bDue = _dueSortKey(b);
       if (aDue == null && bDue != null) {
         return 1;
       }
@@ -10258,8 +10333,8 @@ class _ListsHome extends StatelessWidget {
   }
 
   int _compareSmartListDueTime(Task a, Task b) {
-    final aDue = a.dueAt;
-    final bDue = b.dueAt;
+    final aDue = _dueSortKey(a);
+    final bDue = _dueSortKey(b);
     if (aDue == null && bDue != null) {
       return 1;
     }
@@ -10358,10 +10433,9 @@ class _ListsHome extends StatelessWidget {
     DateTime today,
     AppDateTimeFormatter dateTimeFormatter,
   ) {
-    final dueAt = task.dueAt;
-    return (dueAt != null &&
-            _isDueAtOverdue(dateTimeFormatter, dueAt, DateTime.now())) ||
-        (dueAt != null && dateTimeFormatter.isSameDisplayDay(dueAt, today)) ||
+    final due = task.displayDue(dateTimeFormatter);
+    return _isTaskOverdue(dateTimeFormatter, task, DateTime.now()) ||
+        (due != null && dateTimeFormatter.isSameDisplayDay(due, today)) ||
         (task.reminderAt != null &&
             dateTimeFormatter.isSameDisplayDay(task.reminderAt!, today));
   }
@@ -10910,12 +10984,17 @@ bool _taskBelongsToSmartList(
   AppDateTimeFormatter dateTimeFormatter,
 ) {
   return switch (smartListType) {
-    _SmartListType.overdue =>
-      task.dueAt != null &&
-          _isDueAtOverdue(dateTimeFormatter, task.dueAt!, DateTime.now()),
+    _SmartListType.overdue => _isTaskOverdue(
+      dateTimeFormatter,
+      task,
+      DateTime.now(),
+    ),
     _SmartListType.upcoming =>
       task.dueAt != null &&
-          dateTimeFormatter.isAfterDisplayDay(task.dueAt!, DateTime.now()),
+          dateTimeFormatter.isAfterDisplayDay(
+            task.displayDue(dateTimeFormatter)!,
+            DateTime.now(),
+          ),
     _SmartListType.flagged => task.priority != null && task.priority! > 0,
   };
 }
@@ -16171,35 +16250,60 @@ enum _DueDateDisplay {
 
 enum _ListSortMode { dueTime, priority, manual }
 
-bool _isDueAtOverdue(
-  AppDateTimeFormatter dateTimeFormatter,
-  DateTime dueAt,
-  DateTime now,
-) {
-  if (_isDateOnlyDue(dateTimeFormatter, dueAt)) {
-    return dateTimeFormatter.isBeforeDisplayDay(dueAt, now);
+/// A task's due value as the display zone reads it.
+///
+/// A timed due is the instant itself. A date-only due is midnight of its
+/// calendar day in the display zone, so the date methods of
+/// [AppDateTimeFormatter] read the right day in every zone.
+extension _TaskDueDisplay on Task {
+  DateTime? displayDue(AppDateTimeFormatter dateTimeFormatter) {
+    final due = dueAt;
+    return due == null
+        ? null
+        : dateTimeFormatter.dueInstant(due, dateOnly: dueIsDateOnly);
   }
-  return dateTimeFormatter
-      .displayDateTime(dueAt)
-      .isBefore(dateTimeFormatter.displayDateTime(now));
 }
 
-bool _isDateOnlyDue(AppDateTimeFormatter dateTimeFormatter, DateTime dueAt) {
-  final utc = dueAt.toUtc();
-  if (utc.hour == 0 &&
-      utc.minute == 0 &&
-      utc.second == 0 &&
-      utc.millisecond == 0 &&
-      utc.microsecond == 0) {
-    return true;
+/// Orders tasks by the wall-clock their due shows: a date-only due is midnight
+/// of its day, a timed due its time in the device's zone. Comparing the raw
+/// values would put a date-only due (a zone-less day) among the wrong timed ones
+/// west of UTC.
+DateTime? _dueSortKey(Task task) {
+  final due = task.dueAt;
+  if (due == null) {
+    return null;
   }
+  if (task.dueIsDateOnly) {
+    final day = due.toUtc();
+    return DateTime.utc(day.year, day.month, day.day);
+  }
+  final local = due.toLocal();
+  return DateTime.utc(
+    local.year,
+    local.month,
+    local.day,
+    local.hour,
+    local.minute,
+  );
+}
 
-  final displayValue = dateTimeFormatter.displayDateTime(dueAt);
-  return displayValue.hour == 0 &&
-      displayValue.minute == 0 &&
-      displayValue.second == 0 &&
-      displayValue.millisecond == 0 &&
-      displayValue.microsecond == 0;
+/// Whether [task] is past due at [now]. A date-only due is overdue from the day
+/// after it; a timed due from its moment.
+bool _isTaskOverdue(
+  AppDateTimeFormatter dateTimeFormatter,
+  Task task,
+  DateTime now,
+) {
+  final due = task.displayDue(dateTimeFormatter);
+  if (due == null) {
+    return false;
+  }
+  if (task.dueIsDateOnly) {
+    return dateTimeFormatter.isBeforeDisplayDay(due, now);
+  }
+  return dateTimeFormatter
+      .displayDateTime(due)
+      .isBefore(dateTimeFormatter.displayDateTime(now));
 }
 
 TodayGroup _todayGroupForTask(
@@ -16211,9 +16315,8 @@ TodayGroup _todayGroupForTask(
     task: task,
     now: now,
     displayDateTime: dateTimeFormatter.displayDateTime,
-    isDateOnlyDue: (dueAt) => _isDateOnlyDue(dateTimeFormatter, dueAt),
-    isOverdue: (dueAt, currentTime) =>
-        _isDueAtOverdue(dateTimeFormatter, dueAt, currentTime),
+    isOverdue: (candidate, currentTime) =>
+        _isTaskOverdue(dateTimeFormatter, candidate, currentTime),
   );
 }
 
@@ -16742,7 +16845,7 @@ class _TaskRow extends StatelessWidget {
     final isOverdue =
         !task.isCompleted &&
         task.dueAt != null &&
-        _isDueAtOverdue(dateTimeFormatter, task.dueAt!, DateTime.now());
+        _isTaskOverdue(dateTimeFormatter, task, DateTime.now());
     final textStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
       fontSize: 12,
       fontWeight: FontWeight.w400,
@@ -16837,8 +16940,10 @@ class _TaskRow extends StatelessWidget {
     required VoidCallback addRecurrenceIcon,
     required TextStyle? dueTextStyle,
   }) {
-    final dueAt = task.dueAt!;
-    if (_isDateOnlyDue(dateTimeFormatter, dueAt)) {
+    // The due as the display zone reads it, so a date-only due shows its own
+    // day in every zone.
+    final dueAt = task.displayDue(dateTimeFormatter)!;
+    if (task.dueIsDateOnly) {
       addRecurrenceIcon();
       addText(_formatDueAt(dueAt), style: dueTextStyle);
       return;
@@ -16866,17 +16971,15 @@ class _TaskRow extends StatelessWidget {
   String _formatDueAt(DateTime dueAt) {
     return switch (dueDateDisplay) {
       _DueDateDisplay.timeOnly =>
-        _isDateOnlyDue(dateTimeFormatter, dueAt)
-            ? ''
-            : dateTimeFormatter.formatTime(dueAt),
+        task.dueIsDateOnly ? '' : dateTimeFormatter.formatTime(dueAt),
       _DueDateDisplay.overdue => _formatOverdueDueAt(dueAt),
       _DueDateDisplay.relativeDateAndTime => _formatRelativeDueAt(dueAt),
       _DueDateDisplay.shortDateAndTime =>
-        _isDateOnlyDue(dateTimeFormatter, dueAt)
+        task.dueIsDateOnly
             ? dateTimeFormatter.formatHumanDate(dueAt)
             : dateTimeFormatter.formatHumanDateTime(dueAt),
       _DueDateDisplay.dateAndTime =>
-        _isDateOnlyDue(dateTimeFormatter, dueAt)
+        task.dueIsDateOnly
             ? dateTimeFormatter.formatHumanDate(dueAt)
             : dateTimeFormatter.formatHumanDateTime(dueAt),
     };
@@ -16892,7 +16995,7 @@ class _TaskRow extends StatelessWidget {
 
   String _formatRelativeDueAt(DateTime dueAt) {
     final dateLabel = _formatRelativeDueDate(dueAt);
-    if (_isDateOnlyDue(dateTimeFormatter, dueAt)) {
+    if (task.dueIsDateOnly) {
       return dateLabel;
     }
 
@@ -18788,16 +18891,14 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                 _TaskDetailInfoCardData(
                   icon: Symbols.event,
                   label: 'Due',
-                  value: task.dueAt == null
-                      ? 'None'
-                      : _formatDueAt(task.dueAt!),
+                  value: task.dueAt == null ? 'None' : _formatDueAt(task),
                   isEmpty: task.dueAt == null,
                   valueColor:
                       !_isCompleted &&
                           task.dueAt != null &&
-                          _isDueAtOverdue(
+                          _isTaskOverdue(
                             dateTimeFormatter,
-                            task.dueAt!,
+                            task,
                             DateTime.now(),
                           )
                       ? colorScheme.error
@@ -18987,20 +19088,12 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
     );
   }
 
-  String _formatDueAt(DateTime dueAt) {
-    if (_isDateOnly(dueAt)) {
-      return dateTimeFormatter.formatHumanDate(dueAt);
+  String _formatDueAt(Task task) {
+    final due = task.displayDue(dateTimeFormatter)!;
+    if (task.dueIsDateOnly) {
+      return dateTimeFormatter.formatHumanDate(due);
     }
-    return dateTimeFormatter.formatHumanDateTime(dueAt);
-  }
-
-  bool _isDateOnly(DateTime value) {
-    final utc = value.toUtc();
-    return utc.hour == 0 &&
-        utc.minute == 0 &&
-        utc.second == 0 &&
-        utc.millisecond == 0 &&
-        utc.microsecond == 0;
+    return dateTimeFormatter.formatHumanDateTime(due);
   }
 
   String _recurrenceText(String recurrenceRule) {
@@ -19008,7 +19101,10 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
   }
 
   String _reminderText(DateTime reminderAt) {
-    final lead = reminderLead(reminderAt: reminderAt, dueAt: task.dueAt);
+    final lead = reminderLead(
+      reminderAt: reminderAt,
+      dueAt: task.dueIsDateOnly ? null : task.dueAt,
+    );
     final label = lead == null ? null : reminderLeadLabel(lead);
     return label ?? dateTimeFormatter.formatHumanDateTime(reminderAt);
   }

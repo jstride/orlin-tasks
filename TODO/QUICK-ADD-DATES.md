@@ -18,9 +18,10 @@ step 6).
   preference is **not** fixed here.
 - English only. Pure Dart, no package, fully offline. No reminder is ever created
   from a parsed due date (changelog 9.22).
-- A due time of exactly 00:00 cannot be stored as *timed* (the app reads any
-  00:00 display time as date-only), so `12am`, `0:00`, `00:00` and `midnight`
-  are **not parsed** and stay in the title.
+- `12am`, `0:00`, `00:00` and `midnight` are **not parsed** and stay in the
+  title. This began as a storage limit (a 00:00 due was read as date-only); that
+  limit is gone now that `Task.dueIsDateOnly` is stored, so it is only a choice
+  (see the follow-ups below).
 
 ## Grammar
 
@@ -73,30 +74,28 @@ A bare `9` never parses. `25:00` and `13pm` stay in the title.
       `_NewListCard` were a fixed `height: 170`. Both now use
       `_collectionCardHeight`, which grows with the text scale; the quick-add
       layout test asserts the grid lays out at 2x with no overflow.
-- [ ] **A timed due at exactly 00:00 UTC is read as date-only — confirmed in
-      Perth (UTC+8), where it is 08:00 AWST.** Date-only is *inferred* from the
-      stored value being UTC midnight (`_isDateOnlyDue`, sync's
-      `_looksLikeDateOnly`, `_parseDateOrDateTime`), so a real 08:00 AWST task is
-      indistinguishable from "all day". Observed (scratch widget test, zone
-      `W. Australia Standard Time`): quick-adding `tomorrow 8am` stores
-      `2026-11-20 00:00Z` and the row shows just "Tomorrow", while `9am` stores
-      01:00Z and shows "9:00 AM". The same happens for the Schedule picker, for
-      tasks synced from other CalDAV clients at 08:00 AWST, and — worst — a push
-      writes it back as `DUE;VALUE=DATE`, **dropping the time on the server**.
-      The mirror image west of UTC (unverified): date-only is *displayed* through
-      `toLocal()`, so UTC midnight on the 19th shows as the 18th in UTC−5. One
-      root cause: date-only is a guess from the clock time, not a stored fact.
-      Needs a decision — see the options in the conversation / below.
-
-### Options for the date-only root cause
-
-1. **Store a flag** (`dueIsDateOnly`) on the task: DB migration, set from the
-   CalDAV parser (it knows `VALUE=DATE`), the picker and quick add; replace the
-   heuristics; show date-only dues by their stored calendar day (no `toLocal()`).
-   Fixes both symptoms and every zone. Largest change.
-2. **Move the convention to local midnight** for date-only. Smaller, but
-   existing rows are ambiguous, sync read/write changes, and it only works while
-   a timed 00:00 is never storable.
-3. **Nudge** a timed due that lands on UTC midnight by a second. Tiny, but a
-   hack: it does nothing for tasks arriving from other clients and leaves the
-   display bug.
+- [x] **A timed due at exactly 00:00 UTC was read as date-only — confirmed in
+      Perth (UTC+8), where it is 08:00 AWST. Fixed by storing the flag.**
+      Date-only was *inferred* from the stored value being UTC midnight, so a
+      real 08:00 AWST task looked like "all day": quick-adding `tomorrow 8am`
+      showed just "Tomorrow", and a push wrote it back as `DUE;VALUE=DATE`,
+      dropping the time on the server. West of UTC an all-day due also showed
+      the previous day (it was displayed through `toLocal()`).
+      Now `Task.dueIsDateOnly` is stored (`tasks.due_is_date_only`, with a
+      one-time backfill that uses the cached server copy to correct rows the old
+      guess got wrong). CalDAV sets it from `VALUE=DATE` and writes `VALUE=DATE`
+      only when it is set; the Schedule picker, the task editor and quick add set
+      it explicitly; display, overdue, Today grouping, sorting and notifications
+      read the flag. A date-only due is a zone-less day (`DateTime.utc(y, m, d)`)
+      read by its own year, month and day (`AppDateTimeFormatter.dueInstant`).
+      Related fix in the same area: a date-only due notified at 09:00 **UTC**
+      (5pm in Perth); it is now 09:00 device-local. See ARCHITECTURE.md §Task and
+      DESIGN.md changelog 9.33.
+- [ ] Follow-ups this unlocks (not done): a timed 00:00 is storable now, so the
+      parser could read `12am` / `midnight`, if that is wanted.
+- [x] By hand with a real CalDAV server in Perth: `tomorrow 8am` created in
+      Orlin shows "Tomorrow, 08:00" and syncs to another device as 8am tomorrow
+      (not all-day).
+- [ ] Still by hand: change an all-day task from another client and confirm it
+      stays all-day here (the read side of `VALUE=DATE` is covered by tests, but
+      not yet seen against a real server).

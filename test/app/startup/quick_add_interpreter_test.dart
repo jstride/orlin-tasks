@@ -27,9 +27,11 @@ void main() {
     expect(reading.title, 'Call Ada');
     expect(reading.dueAt, DateTime(2026, 11, 19, 9).toUtc());
     expect(reading.dueLabel, 'Tomorrow, 09:00');
+    expect(reading.dueIsDateOnly, isFalse);
     expect(reading.submission, (
       title: 'Call Ada',
       dueAt: DateTime(2026, 11, 19, 9).toUtc(),
+      dueIsDateOnly: false,
     ));
   });
 
@@ -38,7 +40,21 @@ void main() {
     () {
       final reading = interpreter()('Pay rent tomorrow');
       expect(reading.dueAt, DateTime.utc(2026, 11, 19));
+      expect(reading.dueIsDateOnly, isTrue);
       expect(reading.dueLabel, 'Tomorrow');
+    },
+  );
+
+  test(
+    'a timed due keeps its time even when it is 00:00 UTC (8am in Perth)',
+    () {
+      // 08:00 at UTC+8 is exactly midnight UTC. The flag, not the clock value,
+      // says it is timed, so the label keeps its time. In other zones the same
+      // text simply isn't midnight UTC, which this holds for too.
+      final reading = interpreter()('Call Ada tomorrow 8am');
+      expect(reading.dueIsDateOnly, isFalse);
+      expect(reading.dueAt, DateTime(2026, 11, 19, 8).toUtc());
+      expect(reading.dueLabel, 'Tomorrow, 08:00');
     },
   );
 
@@ -67,6 +83,7 @@ void main() {
     test('no typed date is due today, date-only, with no chip', () {
       final reading = interpreter(defaultsToToday: true)('Buy milk');
       expect(reading.dueAt, DateTime.utc(2026, 11, 18));
+      expect(reading.dueIsDateOnly, isTrue);
       expect(reading.dueLabel, isNull);
     });
 

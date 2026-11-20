@@ -182,6 +182,7 @@ class NotificationReconcilingTaskRepository
     return beforeTask.title != afterTask.title ||
         beforeTask.status != afterTask.status ||
         beforeTask.dueAt != afterTask.dueAt ||
+        beforeTask.dueIsDateOnly != afterTask.dueIsDateOnly ||
         beforeTask.reminderAt != afterTask.reminderAt ||
         beforeTask.completedAt != afterTask.completedAt;
   }
