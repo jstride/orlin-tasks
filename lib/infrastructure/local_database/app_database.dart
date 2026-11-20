@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS app_preferences (
 )
 ''');
 
+    _addDueIsDateOnlyColumn();
     _addColumnIfMissing('tasks', 'reminder_at', 'TEXT');
     _addColumnIfMissing('tasks', 'recurrence_rule', 'TEXT');
     _addColumnIfMissing('tasks', 'priority', 'INTEGER');
@@ -117,6 +118,41 @@ CREATE TABLE IF NOT EXISTS app_preferences (
       "TEXT NOT NULL DEFAULT 'synced'",
     );
     _addColumnIfMissing('accounts', 'is_enabled', 'INTEGER NOT NULL DEFAULT 1');
+  }
+
+  /// Adds `tasks.due_is_date_only` and works out its value for existing rows.
+  ///
+  /// Before this column, "date only" was guessed from a due time of exactly
+  /// 00:00 UTC, which also caught a timed due that lands on midnight UTC (8am in
+  /// Perth) and, in zones west of UTC, showed the wrong day. The one-time
+  /// backfill keeps the old guess for rows with a midnight-UTC due, except where
+  /// the cached server copy shows a timed DUE (`DUE:…T…` or `DUE;TZID=…`), which
+  /// is evidence the guess was wrong. A row with no such evidence stays
+  /// date-only, exactly as it was displayed before.
+  void _addDueIsDateOnlyColumn() {
+    final columns = _database.select('PRAGMA table_info(tasks)');
+    if (columns.any((row) => row['name'] == 'due_is_date_only')) {
+      return;
+    }
+    _database
+      ..execute(
+        'ALTER TABLE tasks ADD COLUMN due_is_date_only '
+        'INTEGER NOT NULL DEFAULT 0',
+      )
+      ..execute(r'''
+UPDATE tasks
+SET due_is_date_only = 1
+WHERE due_at IS NOT NULL
+  AND substr(due_at, 12, 8) = '00:00:00'
+  AND NOT (
+    source_calendar_data IS NOT NULL
+    AND (
+      source_calendar_data LIKE '%' || char(10) || 'DUE;TZID=%'
+      OR source_calendar_data LIKE '%' || char(10) || 'DUE:%T%'
+      OR source_calendar_data LIKE '%' || char(10) || 'DUE;VALUE=DATE-TIME%'
+    )
+  )
+''');
   }
 
   void _addColumnIfMissing(String table, String column, String type) {

@@ -12,7 +12,8 @@ void main() {
         oldDueAt: oldDue,
         newDueAt: newDue,
         toDisplay: display,
-        isDateOnly: dateOnly,
+        oldDueIsDateOnly: oldDue != null && dateOnly(oldDue),
+        newDueIsDateOnly: newDue != null && dateOnly(newDue),
       );
 
   group('reminderLead', () {

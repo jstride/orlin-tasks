@@ -169,4 +169,46 @@ void main() {
     expect(formatter.isAfterDisplayDay(nextUtcDay, sameUtcDay), isTrue);
     expect(formatter.isBeforeDisplayDay(sameUtcDay, nextUtcDay), isTrue);
   });
+
+  group('dueInstant', () {
+    // A date-only due is a zone-less day, held as UTC midnight. Whatever zone
+    // the device or the preference is in, it must read back as the same day.
+    final day = DateTime.utc(2026, 7, 3);
+
+    for (final zone in AppTimeZonePreference.values) {
+      test('a date-only due keeps its own day with the ${zone.name} zone', () {
+        final formatter = AppDateTimeFormatter(
+          AppDateTimePreferences(
+            timeZone: zone,
+            dateFormat: AppDateFormatPreference.iso,
+          ),
+        );
+
+        final shown = formatter.dueInstant(day, dateOnly: true);
+
+        expect(formatter.formatNumericDate(shown), '2026-07-03');
+        expect(formatter.displayDate(shown), DateTime(2026, 7, 3));
+      });
+
+      test('a timed due is left as the instant with the ${zone.name} zone', () {
+        final formatter = AppDateTimeFormatter(
+          AppDateTimePreferences(timeZone: zone),
+        );
+        final instant = DateTime.utc(2026, 7, 3, 0, 30);
+
+        expect(formatter.dueInstant(instant, dateOnly: false), instant);
+      });
+    }
+
+    test('a date-only due reads as today on its own day', () {
+      const formatter = AppDateTimeFormatter(
+        AppDateTimePreferences(timeZone: AppTimeZonePreference.utc),
+      );
+      final shown = formatter.dueInstant(day, dateOnly: true);
+
+      expect(shown.isUtc, isTrue);
+      expect(shown, day);
+      expect(formatter.formatHumanDate(shown, relativeTo: day), 'Today');
+    });
+  });
 }

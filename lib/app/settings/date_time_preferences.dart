@@ -204,6 +204,24 @@ class AppDateTimeFormatter {
     };
   }
 
+  /// A due value placed on the display calendar.
+  ///
+  /// A timed due is an instant and comes back unchanged. A date-only due is a
+  /// calendar day with no zone (`DateTime.utc(y, m, d)`), so converting it like
+  /// an instant would show the previous day west of UTC. It comes back instead as
+  /// midnight of that same day in the display zone, which every other method
+  /// here then reads as the right day.
+  DateTime dueInstant(DateTime dueAt, {required bool dateOnly}) {
+    if (!dateOnly) {
+      return dueAt;
+    }
+    final day = dueAt.toUtc();
+    return switch (preferences.timeZone) {
+      AppTimeZonePreference.system => DateTime(day.year, day.month, day.day),
+      AppTimeZonePreference.utc => DateTime.utc(day.year, day.month, day.day),
+    };
+  }
+
   DateTime displayDate(DateTime dateTime) {
     return DateUtils.dateOnly(displayDateTime(dateTime));
   }

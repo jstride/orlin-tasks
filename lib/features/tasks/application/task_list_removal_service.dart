@@ -67,6 +67,7 @@ class TaskListRemovalService {
         description: task.description,
         status: task.status,
         dueAt: task.dueAt,
+        dueIsDateOnly: task.dueIsDateOnly,
         reminderAt: task.reminderAt,
         recurrenceRule: task.recurrenceRule,
         priority: task.priority,

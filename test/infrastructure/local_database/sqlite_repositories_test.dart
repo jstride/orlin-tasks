@@ -56,6 +56,7 @@ void main() {
     required String uid,
     required String title,
     DateTime? dueAt,
+    bool dueIsDateOnly = false,
     int? manualOrder,
   }) {
     final now = DateTime.utc(2026, 6, 23, 9);
@@ -70,6 +71,7 @@ void main() {
       description: 'Stored locally',
       status: TaskStatus.needsAction,
       dueAt: dueAt,
+      dueIsDateOnly: dueIsDateOnly,
       createdAt: now,
       updatedAt: now,
       lastSyncedAt: now,
@@ -292,6 +294,82 @@ void main() {
     expect(tasks.single.dueAt, dueAt);
     expect(tasks.single.syncStatus, TaskSyncStatus.synced);
     expect(tasks.single.manualOrder, 7);
+  });
+
+  test('keeps a date-only due apart from a timed due at 00:00 UTC', () async {
+    await saveAccount();
+
+    final result = await taskRepository.saveRemoteSnapshot(
+      collections: [collection()],
+      tasks: [
+        task(
+          localId: 'https://example.com/calendars/demo/tasks/day.ics',
+          uid: 'day',
+          title: 'Calendar day',
+          dueAt: DateTime.utc(2026, 7, 3),
+          dueIsDateOnly: true,
+        ),
+        task(
+          // 08:00 in Perth: the same clock value, but a time of day.
+          localId: 'https://example.com/calendars/demo/tasks/timed.ics',
+          uid: 'timed',
+          title: 'Timed at midnight UTC',
+          dueAt: DateTime.utc(2026, 7, 3),
+        ),
+        task(
+          localId: 'https://example.com/calendars/demo/tasks/none.ics',
+          uid: 'none',
+          title: 'No due',
+        ),
+      ],
+    );
+    expect(result, isA<Success<void>>());
+
+    final loadedTasks =
+        (await taskRepository.loadTasks() as Success<List<Task>>).value;
+    final tasks = {for (final loaded in loadedTasks) loaded.uid: loaded};
+    expect(tasks['day']!.dueIsDateOnly, isTrue);
+    expect(tasks['day']!.dueAt, DateTime.utc(2026, 7, 3));
+    expect(tasks['timed']!.dueIsDateOnly, isFalse);
+    expect(tasks['timed']!.dueAt, DateTime.utc(2026, 7, 3));
+    expect(tasks['none']!.dueIsDateOnly, isFalse);
+  });
+
+  test('updating a task can change it between a date and a time', () async {
+    await saveAccount();
+    final original = task(
+      localId: 'https://example.com/calendars/demo/tasks/switch.ics',
+      uid: 'switch',
+      title: 'Switch',
+      dueAt: DateTime.utc(2026, 7, 3),
+      dueIsDateOnly: true,
+    );
+    await taskRepository.saveRemoteSnapshot(
+      collections: [collection()],
+      tasks: [original],
+    );
+
+    await taskRepository.updateTask(
+      original.copyWith(
+        dueAt: DateTime.utc(2026, 7, 3, 1),
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      ),
+    );
+    var loaded =
+        (await taskRepository.loadTasks() as Success<List<Task>>).value.single;
+    expect(loaded.dueIsDateOnly, isFalse);
+
+    await taskRepository.updateTask(
+      loaded.copyWith(
+        dueAt: DateTime.utc(2026, 7, 4),
+        dueIsDateOnly: true,
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      ),
+    );
+    loaded =
+        (await taskRepository.loadTasks() as Success<List<Task>>).value.single;
+    expect(loaded.dueIsDateOnly, isTrue);
+    expect(loaded.dueAt, DateTime.utc(2026, 7, 4));
   });
 
   test('stores and reloads task collection colour metadata', () async {

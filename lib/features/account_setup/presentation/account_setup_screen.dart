@@ -1029,8 +1029,15 @@ class _TaskPreviewItem extends StatelessWidget {
 
   String? _metadataText() {
     final parts = <String>[];
-    if (task.dueAt != null) {
-      parts.add('due ${formatDate(task.dueAt!)}');
+    final dueAt = task.dueAt;
+    if (dueAt != null) {
+      // A date-only due is a zone-less day: show its own day, not its local
+      // conversion (the previous day west of UTC).
+      final day = dueAt.toUtc();
+      final shown = task.dueIsDateOnly
+          ? DateTime(day.year, day.month, day.day)
+          : dueAt;
+      parts.add('due ${formatDate(shown)}');
     }
     if (task.completedAt != null) {
       parts.add('done ${formatDate(task.completedAt!)}');
