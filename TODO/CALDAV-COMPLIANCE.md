@@ -64,9 +64,11 @@ due-date flag change. The rules that now hold are in ARCHITECTURE.md
 
 ## Checked, not a bug
 
-- A task created in Betterbird with *tomorrow* + *All day* and then "vanishing"
-  from Betterbird after an Orlin sync. The cached copy of that task in Orlin was
-  `synced` with the server's own etag and `LAST-MODIFIED` from Betterbird's save,
-  so Orlin had not written to it. It contained `DTSTART;VALUE=DATE` and no `DUE`.
-  Likely a Betterbird task-list filter (a start date, not a due date). Not
-  confirmed; see the follow-up question in the conversation.
+- **A task made all-day in Betterbird vanishes from Betterbird (and iOS
+  Reminders).** Concluded to be a Betterbird bug: adding a task there and then
+  making it all day (tomorrow) makes it disappear. Orlin never wrote to the task;
+  its cached copy was `synced` with the server's own etag and Betterbird's
+  `LAST-MODIFIED`, containing `DTSTART;VALUE=DATE` and no `DUE`. Orlin shows it
+  (as "Due: None") because it models `DUE` only. Not an Orlin issue; nothing to
+  fix here. If it matters later, the related decision is whether Orlin should
+  show start dates (see Open).
