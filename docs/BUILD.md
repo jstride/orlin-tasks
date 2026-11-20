@@ -66,7 +66,10 @@ The scripts auto-detect ignored local credential files when present:
 
 The `-UseDevCredentials` / `--use-dev-credentials` and `-LiveCalDavTests` /
 `--live-caldav-tests` switches remain available when you want the script to fail
-fast if the corresponding file is missing.
+fast if the corresponding file is missing. `-SkipLiveCalDavTests` /
+`--skip-live-caldav-tests` leaves the live smoke test out even when
+`.env.credentials.testing` exists (it cannot be combined with the switch that
+requires it).
 
 Credential files must use disposable accounts or app-specific passwords and
 must never be committed.
