@@ -1598,9 +1598,40 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
       'DESCRIPTION:${_escapeICalendarText(task.title)}',
-      _formatReminderTrigger(reminder),
+      _reminderTrigger(task, reminder),
       'END:VALARM',
     ];
+  }
+
+  /// A reminder as other apps understand it. With a timed due it is an offset
+  /// from the due (`RELATED=END`, RFC 5545 §3.8.6.3), which is how Thunderbird,
+  /// Betterbird and Apple Reminders write "at due time" or "15 minutes before":
+  /// they show those by name instead of as a custom date, and the alarm repeats
+  /// with each occurrence of a repeating task. With no due, or a date-only one
+  /// (no time to measure from), it is the absolute time in UTC.
+  String _reminderTrigger(Task task, DateTime reminder) {
+    final due = task.dueAt;
+    if (due == null || task.dueIsDateOnly) {
+      return _formatReminderTrigger(reminder);
+    }
+    return 'TRIGGER;RELATED=END:'
+        '${_formatTriggerOffset(reminder.difference(due))}';
+  }
+
+  /// [offset] as an iCalendar duration in hours, minutes and seconds only. Days
+  /// are left out on purpose: a day is a calendar unit, so across a daylight
+  /// saving change `P1D` and 24 hours are different instants, and the reminder
+  /// the user chose must come back unchanged.
+  String _formatTriggerOffset(Duration offset) {
+    final totalSeconds = offset.inSeconds.abs();
+    final hours = totalSeconds ~/ 3600;
+    final minutes = totalSeconds % 3600 ~/ 60;
+    final seconds = totalSeconds % 60;
+    final time = StringBuffer();
+    if (hours > 0) time.write('${hours}H');
+    if (minutes > 0) time.write('${minutes}M');
+    if (seconds > 0 || time.isEmpty) time.write('${seconds}S');
+    return '${offset.isNegative ? '-' : ''}PT$time';
   }
 
   /// [alarm] with an absolute trigger that is not UTC rewritten as [instant]

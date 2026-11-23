@@ -698,11 +698,9 @@ END:VCALENDAR</c:calendar-data>
     expect(capturedRequest.body, contains('RRULE:FREQ=WEEKLY'));
     expect(capturedRequest.body, contains('PRIORITY:1'));
     expect(capturedRequest.body, contains('BEGIN:VALARM'));
-    // An absolute trigger must be UTC (RFC 5545 §3.8.6.3): never a TZID.
-    expect(
-      capturedRequest.body,
-      contains('TRIGGER;VALUE=DATE-TIME:20260624T090000Z'),
-    );
+    // With a timed due the reminder is an offset from it (14:00Z due, 09:00Z
+    // reminder); an absolute trigger would have to be UTC, never a TZID.
+    expect(capturedRequest.body, contains('TRIGGER;RELATED=END:-PT5H'));
     expect(capturedRequest.body, isNot(contains('TRIGGER;TZID')));
 
     final success = result as Success<Task>;

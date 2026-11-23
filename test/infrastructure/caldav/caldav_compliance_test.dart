@@ -125,20 +125,106 @@ void main() {
     expect(body, isNot(contains('VTIMEZONE')));
   });
 
-  test('an absolute alarm trigger is always UTC, never a TZID', () async {
-    for (final zone in ['Australia/Perth', 'Europe/London', 'UTC']) {
-      final body = await writtenBody(
-        task(
-          dueAt: DateTime.utc(2026, 7, 3, 1),
-          reminderAt: DateTime.utc(2026, 7, 3, 0, 30),
-          rrule: 'FREQ=DAILY',
-        ),
-        localTimeZoneId: zone,
-      );
+  group('reminder triggers (RFC 5545 §3.8.6.3)', () {
+    final due = DateTime.utc(2026, 7, 3, 1);
 
-      expect(body, contains('TRIGGER;VALUE=DATE-TIME:20260703T003000Z'));
+    Future<String> trigger(Task task) async {
+      final body = await writtenBody(task);
       expect(body, isNot(contains('TRIGGER;TZID')));
+      return RegExp(r'TRIGGER[^\r\n]*').firstMatch(body)!.group(0)!;
     }
+
+    test('a reminder before a timed due is an offset from the due', () async {
+      expect(
+        await trigger(
+          task(
+            dueAt: due,
+            reminderAt: due.subtract(const Duration(minutes: 30)),
+          ),
+        ),
+        'TRIGGER;RELATED=END:-PT30M',
+      );
+    });
+
+    test('a reminder at the due time is a zero offset', () async {
+      expect(
+        await trigger(task(dueAt: due, reminderAt: due)),
+        'TRIGGER;RELATED=END:PT0S',
+      );
+    });
+
+    test('a reminder after the due is a positive offset', () async {
+      expect(
+        await trigger(
+          task(dueAt: due, reminderAt: due.add(const Duration(minutes: 15))),
+        ),
+        'TRIGGER;RELATED=END:PT15M',
+      );
+    });
+
+    test('offsets use hours and minutes, never days', () async {
+      // A day is a calendar unit; 24 hours is an exact instant, so the
+      // reminder the user picked comes back the same across a clock change.
+      expect(
+        await trigger(
+          task(
+            dueAt: due,
+            reminderAt: due.subtract(const Duration(minutes: 90)),
+          ),
+        ),
+        'TRIGGER;RELATED=END:-PT1H30M',
+      );
+      expect(
+        await trigger(
+          task(dueAt: due, reminderAt: due.subtract(const Duration(days: 1))),
+        ),
+        'TRIGGER;RELATED=END:-PT24H',
+      );
+    });
+
+    test('an offset can be read back to the same reminder', () async {
+      final reminder = due.subtract(const Duration(minutes: 45));
+      final body = await writtenBody(task(dueAt: due, reminderAt: reminder));
+
+      expect(hasResolvableCalDavRelativeReminder(body), isTrue);
+    });
+
+    test('with no due the trigger is an absolute UTC time', () async {
+      expect(
+        await trigger(task(reminderAt: DateTime.utc(2026, 7, 3, 0, 30))),
+        'TRIGGER;VALUE=DATE-TIME:20260703T003000Z',
+      );
+    });
+
+    test('with a date-only due the trigger is an absolute UTC time', () async {
+      // There is no time of day on the due to measure an offset from.
+      expect(
+        await trigger(
+          task(
+            dueAt: DateTime.utc(2026, 7, 3),
+            dateOnly: true,
+            reminderAt: DateTime.utc(2026, 7, 3, 1),
+          ),
+        ),
+        'TRIGGER;VALUE=DATE-TIME:20260703T010000Z',
+      );
+    });
+
+    test('a repeating task keeps an offset, in any device zone', () async {
+      for (final zone in ['Australia/Perth', 'Europe/London', 'UTC']) {
+        final body = await writtenBody(
+          task(
+            dueAt: due,
+            reminderAt: due.subtract(const Duration(minutes: 30)),
+            rrule: 'FREQ=DAILY',
+          ),
+          localTimeZoneId: zone,
+        );
+
+        expect(body, contains('TRIGGER;RELATED=END:-PT30M'));
+        expect(body, isNot(contains('TRIGGER;TZID')));
+      }
+    });
   });
 
   group('updating a task from the server copy', () {
@@ -400,7 +486,8 @@ void main() {
         );
 
         expect(body, contains('TRIGGER;RELATED=END:-PT30M'));
-        expect(body, contains('TRIGGER;VALUE=DATE-TIME:20261120T080000Z'));
+        // Two hours before the 10:00 due; the old 09:00 alarm is gone.
+        expect(body, contains('TRIGGER;RELATED=END:-PT2H'));
         expect(body, isNot(contains('20261120T090000Z')));
         expect('BEGIN:VALARM'.allMatches(body), hasLength(2));
       });
@@ -454,7 +541,7 @@ void main() {
         );
 
         expect('BEGIN:VALARM'.allMatches(body), hasLength(2));
-        expect(body, contains('TRIGGER;VALUE=DATE-TIME:20261120T090000Z'));
+        expect(body, contains('TRIGGER;RELATED=END:-PT1H'));
         expect(body, contains('ACTION:AUDIO'));
       });
     });
