@@ -806,7 +806,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 task,
                 dateTimeFormatter: dateTimeFormatter,
               ),
-              onTaskRepeatEdited: _openTaskRepeatPicker,
+              onTaskRepeatEdited: (task) => _openTaskRepeatPicker(
+                task,
+                dateTimeFormatter: dateTimeFormatter,
+              ),
               onTaskReminderEdited: (task) => _openTaskReminderPicker(
                 task,
                 dateTimeFormatter: dateTimeFormatter,
@@ -2018,13 +2021,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Success(saved);
   }
 
-  Future<void> _openTaskRepeatPicker(Task task) async {
+  Future<void> _openTaskRepeatPicker(
+    Task task, {
+    required AppDateTimeFormatter dateTimeFormatter,
+  }) async {
     final result = await _showPickerSurface<String?>(
       context: context,
       builder: (context) => _RepeatPickerDialog(
         taskTitle: task.title,
         initialValue: task.recurrenceRule,
         dueWeekday: _dueSortKey(task)?.weekday,
+        dateTimeFormatter: dateTimeFormatter,
       ),
     );
     if (!mounted || result == _dialogCancelledString) {
@@ -3799,6 +3806,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
         taskTitle: _titleController.text.trim(),
         initialValue: _recurrenceRule,
         dueWeekday: _dueWeekday(),
+        dateTimeFormatter: widget.dateTimeFormatter,
       ),
     );
     if (!mounted || result == _dialogCancelledString) {
@@ -5076,12 +5084,16 @@ class _RemovedListDialogState extends State<_RemovedListDialog> {
 class _RepeatPickerDialog extends StatefulWidget {
   const _RepeatPickerDialog({
     required this.taskTitle,
+    required this.dateTimeFormatter,
     this.initialValue,
     this.dueWeekday,
   });
 
   final String taskTitle;
   final String? initialValue;
+
+  /// Formats the end date, so it reads like every other date in the app.
+  final AppDateTimeFormatter dateTimeFormatter;
 
   /// The weekday the task is due (`DateTime.weekday`, 1 = Monday), or null with
   /// no due date. A weekly repeat with no days chosen yet starts on this day, so
@@ -5207,6 +5219,7 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
                     selectedWeekdays: _weekdays,
                     repeatEnd: _repeatEnd,
                     endDate: _endDate,
+                    dateTimeFormatter: widget.dateTimeFormatter,
                     onIntervalChanged: (_) => setState(() {}),
                     onOccurrenceChanged: (_) => setState(() {}),
                     onWeekdayToggled: _toggleWeekday,
@@ -6725,6 +6738,7 @@ class _RepeatDetails extends StatelessWidget {
     required this.selectedWeekdays,
     required this.repeatEnd,
     required this.endDate,
+    required this.dateTimeFormatter,
     required this.onIntervalChanged,
     required this.onOccurrenceChanged,
     required this.onWeekdayToggled,
@@ -6738,6 +6752,7 @@ class _RepeatDetails extends StatelessWidget {
   final Set<String> selectedWeekdays;
   final _RepeatEnd repeatEnd;
   final DateTime? endDate;
+  final AppDateTimeFormatter dateTimeFormatter;
   final ValueChanged<String> onIntervalChanged;
   final ValueChanged<String> onOccurrenceChanged;
   final ValueChanged<String> onWeekdayToggled;
@@ -6860,7 +6875,7 @@ class _RepeatDetails extends StatelessWidget {
                   child: Text(
                     endDate == null
                         ? 'Choose date'
-                        : localizations.formatCompactDate(endDate!),
+                        : dateTimeFormatter.formatNumericDate(endDate!),
                   ),
                 ),
               if (repeatEnd == _RepeatEnd.after) ...[

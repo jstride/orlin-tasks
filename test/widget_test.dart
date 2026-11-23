@@ -11131,6 +11131,23 @@ void main() {
     // card is allowed to wrap rather than measuring how much of it fits.)
     expect(label.softWrap, isTrue);
     expect(label.maxLines, greaterThan(1));
+
+    // The picker shows the end date the way the label does, not in a second
+    // format of its own.
+    final labelText = label.text.toPlainText();
+    await tester.tap(
+      find
+          .ancestor(of: find.text('Repeat'), matching: find.byType(InkWell))
+          .last,
+    );
+    await tester.pumpAndSettle();
+    final endDateButton = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey('repeat-end-date-button')),
+        matching: find.byType(Text),
+      ),
+    );
+    expect(labelText, endsWith(endDateButton.data!));
   });
 
   testWidgets('editing a date-only due date keeps it date-only', (
