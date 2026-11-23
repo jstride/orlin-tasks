@@ -1566,8 +1566,11 @@ Notifications (alerts).
 (requests OS permission when enabled); **Default reminder time** is a segmented
 control (At due time · 15 min · 1 hour · 1 day before); **Permission & platform
 behaviour** is an info card + outlined **Send test notification**. The lower two
-cards **dim when Task reminders is off** (dependent-control rule above). Copy
-describes user-visible behaviour without leaking internals, and stays
+cards **dim when Task reminders is off** (dependent-control rule above). The
+master switch's supporting text explains that the user must allow notifications
+in the system prompt. Wait for accept/deny without a countdown or app timeout;
+the system owns that dialog, so do not add a competing confirmation dialog.
+Copy describes user-visible behaviour without leaking internals, and stays
 **OS-neutral** — say "your system" rather than naming one platform (or branch the
 string per-platform at runtime); never hard-code "Windows" in shipped copy when
 the app also runs on macOS/Linux.

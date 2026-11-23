@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart';
 import 'package:orlin_tasks/app/settings/notification_preferences.dart';
+import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/logging/app_logger.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/core/time/clock.dart';
@@ -158,7 +159,11 @@ class TaskNotificationService {
       _log.warning(
         'Notification permission request failed message=${error.message}',
       );
-      onFailure?.call('Notifications are off or need permission.');
+      onFailure?.call(
+        error.code == AppErrorCode.validationFailed
+            ? error.message
+            : 'Could not prepare notifications. Please try again.',
+      );
       return Failure(error);
     }
     return const Success(null);
@@ -180,7 +185,11 @@ class TaskNotificationService {
       _log.warning(
         'Notification permission request failed message=${error.message}',
       );
-      onFailure?.call('Notifications are off or need permission.');
+      onFailure?.call(
+        error.code == AppErrorCode.validationFailed
+            ? error.message
+            : 'Could not prepare notifications. Please try again.',
+      );
       return Failure(error);
     }
 
@@ -210,7 +219,11 @@ class TaskNotificationService {
         'summary=overdue message=${error.message}',
       );
       if (showUserFeedback) {
-        onFailure?.call('Notifications are off or need permission.');
+        onFailure?.call(
+          error.code == AppErrorCode.validationFailed
+              ? error.message
+              : 'Could not prepare notifications. Please try again.',
+        );
       }
       return Failure(error);
     }
@@ -297,7 +310,11 @@ class TaskNotificationService {
         'message=${error.message}',
       );
       if (showUserFeedback) {
-        onFailure?.call('Notifications are off or need permission.');
+        onFailure?.call(
+          error.code == AppErrorCode.validationFailed
+              ? error.message
+              : 'Could not prepare notifications. Please try again.',
+        );
       }
       return Failure(error);
     }

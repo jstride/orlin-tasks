@@ -245,8 +245,17 @@ Platform constraints that affect v1:
   reminder category. Scheduling uses inexact reminders by default so the app
   does not require exact-alarm permissions for v1.
 - iOS and macOS permissions are not requested during plugin initialisation;
-  permission prompts are deferred until the app first needs to schedule a task
-  reminder.
+  permission prompts are deferred until reminders are enabled or a test
+  notification is requested. Apple initialization with permission requests
+  disabled returns false in plugin 23.0.2; this is an authorization result,
+  not a setup failure. Explicit permission requests are checked on each use
+  so denial and subsequent changes in system settings are respected.
+  Missing Apple implementations and initialization timeouts fail explicitly
+  and remain retryable. Apple authorization requests wait for the native
+  accept/deny response without a timeout; concurrent requests share that
+  pending response. Diagnostics record the stage and exception type, not task data.
+  iOS forwards notification-center callbacks through FlutterAppDelegate;
+  macOS uses the plugin's existing delegate registration.
 - Notification preferences, such as enabling reminders and choosing the
   due-date fallback timing, are local app preferences stored outside CalDAV
   task fields so they do not affect vTODO interoperability.
