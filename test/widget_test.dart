@@ -1775,9 +1775,12 @@ void main() {
           cachedHomeDataProvider(accountId).overrideWith((ref) async {
             return const CachedHomeData(collections: [], tasks: []);
           }),
-          taskNotificationServiceProvider.overrideWithValue(
-            TaskNotificationService(
+          taskNotificationServiceProvider.overrideWith(
+            (ref) => TaskNotificationService(
               gateway: notificationGateway,
+              onFailure: (message) => ref
+                  .read(taskNotificationFeedbackProvider.notifier)
+                  .show(message),
               rules: const TaskNotificationRules(
                 remindersEnabled: true,
                 dueDateFallbackOffset: Duration(hours: 1),
@@ -1803,7 +1806,7 @@ void main() {
     expect(find.text('Task reminders'), findsOneWidget);
     expect(find.text('Default reminder time'), findsOneWidget);
     expect(find.text('Send test notification'), findsOneWidget);
-    expect(find.textContaining('notification permission'), findsWidgets);
+    expect(find.textContaining('allow notifications'), findsWidgets);
     expect(find.textContaining('your notification settings'), findsOneWidget);
     expect(notificationGateway.testNotifications, 0);
     expect(
@@ -1859,7 +1862,9 @@ void main() {
       expect(left, closeTo(notificationTitleLefts.first, 0.1));
     }
     final supportingLines = [
-      find.text('Requests notification permission when reminders are enabled.'),
+      find.text(
+        'When prompted by your system, allow notifications to receive reminders. You can take your time to choose.',
+      ),
       find.text(
         'Tasks with a due time but no explicit reminder use this timing.',
       ),
@@ -2061,6 +2066,30 @@ void main() {
       0.38,
     );
 
+    notificationGateway.permissionGranted = false;
+    await tester.tap(find.text('Task reminders'));
+    await tester.pumpAndSettle();
+    expect(
+      container
+          .read(notificationPreferencesControllerProvider)
+          .requireValue
+          .remindersEnabled,
+      isFalse,
+    );
+    expect(
+      find.textContaining('Enable access in system settings.'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, 'Task reminders'),
+          )
+          .value,
+      isFalse,
+    );
+
+    notificationGateway.permissionGranted = true;
     await tester.tap(find.text('Task reminders'));
     await tester.pumpAndSettle();
     expect(notificationGateway.permissionRequests, greaterThanOrEqualTo(2));
@@ -13541,6 +13570,7 @@ class _UnusedCredentialStore implements SecureCredentialStore {
 class _RecordingNotificationGateway implements TaskNotificationGateway {
   int prepareRequests = 0;
   int permissionRequests = 0;
+  bool permissionGranted = true;
   final scheduledRequests = <TaskNotificationRequest>[];
   final scheduleVerifyPending = <bool>[];
   final overdueSummaryNotifications = <TaskOverdueSummaryNotification>[];
@@ -13557,6 +13587,14 @@ class _RecordingNotificationGateway implements TaskNotificationGateway {
   @override
   Future<Result<void>> requestPermissionIfNeeded() async {
     permissionRequests += 1;
+    if (!permissionGranted) {
+      return const Failure(
+        AppError(
+          code: AppErrorCode.validationFailed,
+          message: 'Notifications are disabled for orlin. Enable access in system settings.',
+        ),
+      );
+    }
     return const Success(null);
   }
 
