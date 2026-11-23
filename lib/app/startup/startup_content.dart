@@ -12931,7 +12931,7 @@ class _NotificationsSettingsContent extends ConsumerWidget {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 subtitle: _SettingsProse(
-                  'Requests notification permission when reminders are enabled.',
+                  'When prompted by your system, allow notifications to receive reminders. You can take your time to choose.',
                   textStyle: Theme.of(context).textTheme.bodySmall,
                 ),
                 value: preferences.remindersEnabled,
