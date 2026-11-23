@@ -3963,7 +3963,11 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   String _recurrenceLabel(String? recurrenceRule) {
     return recurrenceRule == null
         ? 'Repeat'
-        : _recurrenceSummary(recurrenceRule, fallback: 'Repeat');
+        : _recurrenceSummary(
+            recurrenceRule,
+            fallback: 'Repeat',
+            dateTimeFormatter: widget.dateTimeFormatter,
+          );
   }
 }
 
@@ -5360,9 +5364,24 @@ DateTime? _parseUntilDate(String value) {
       : null;
 }
 
+const _weekdayAbbreviations = <String, String>{
+  'MO': 'Mon',
+  'TU': 'Tue',
+  'WE': 'Wed',
+  'TH': 'Thu',
+  'FR': 'Fri',
+  'SA': 'Sat',
+  'SU': 'Sun',
+};
+
+/// A repeat in words, with what the rule says beyond its frequency: the
+/// weekdays of a weekly repeat and how it ends, e.g.
+/// `Every week on Thu until 25/12/2026`. This is also what a screen reader
+/// announces for the repeat chip, so it is the whole rule, not a shortened one.
 String _recurrenceSummary(
   String recurrenceRule, {
   required String fallback,
+  required AppDateTimeFormatter dateTimeFormatter,
   bool sentence = false,
 }) {
   final parts = _parseRecurrenceRule(recurrenceRule);
@@ -5377,8 +5396,36 @@ String _recurrenceSummary(
   if (unit == null) {
     return fallback;
   }
-  final summary = interval == 1 ? 'Every $unit' : 'Every $interval $unit';
-  return sentence ? 'Repeats ${summary.toLowerCase()}' : summary;
+  final base = interval == 1 ? 'Every $unit' : 'Every $interval $unit';
+  final buffer = StringBuffer(
+    sentence ? 'Repeats ${base.toLowerCase()}' : base,
+  );
+
+  if (parts['FREQ'] == 'WEEKLY') {
+    final days = (parts['BYDAY'] ?? '')
+        .split(',')
+        .where(_weekdayAbbreviations.containsKey)
+        .toSet();
+    if (days.length == _weekdayAbbreviations.length) {
+      buffer.write(' on every day');
+    } else if (days.isNotEmpty) {
+      final names = [
+        for (final entry in _weekdayAbbreviations.entries)
+          if (days.contains(entry.key)) entry.value,
+      ];
+      buffer.write(' on ${names.join(', ')}');
+    }
+  }
+
+  final until = parts['UNTIL'];
+  final lastDay = until == null ? null : _parseUntilDate(until);
+  final count = _positiveRuleNumber(parts['COUNT']);
+  if (lastDay != null) {
+    buffer.write(' until ${dateTimeFormatter.formatNumericDate(lastDay)}');
+  } else if (count != null) {
+    buffer.write(' for $count ${count == 1 ? 'occurrence' : 'occurrences'}');
+  }
+  return buffer.toString();
 }
 
 class _PriorityPickerDialog extends StatefulWidget {
@@ -17102,6 +17149,7 @@ class _TaskRow extends StatelessWidget {
     return _recurrenceSummary(
       recurrenceRule,
       fallback: 'Repeats',
+      dateTimeFormatter: dateTimeFormatter,
       sentence: true,
     );
   }
@@ -19144,7 +19192,11 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
   }
 
   String _recurrenceText(String recurrenceRule) {
-    return _recurrenceSummary(recurrenceRule, fallback: 'Repeats');
+    return _recurrenceSummary(
+      recurrenceRule,
+      fallback: 'Repeats',
+      dateTimeFormatter: dateTimeFormatter,
+    );
   }
 
   String _reminderText(DateTime reminderAt) {
