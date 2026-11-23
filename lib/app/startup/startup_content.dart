@@ -19009,6 +19009,7 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                   value: task.recurrenceRule == null
                       ? 'Does not repeat'
                       : _recurrenceText(task.recurrenceRule!),
+                  valueMaxLines: 4,
                   isEmpty: task.recurrenceRule == null,
                   onPressed: () async {
                     await _commitInlineEdits();
@@ -19307,15 +19308,20 @@ class _TaskDetailInfoGrid extends StatelessWidget {
     final rows = <Widget>[];
     for (var index = 0; index < cards.length; index += columns) {
       final hasPair = columns == 2 && index + 1 < cards.length;
+      // Stretch so a card whose value wraps (the repeat rule) does not leave
+      // its neighbour a different height.
       rows.add(
-        Row(
-          children: [
-            Expanded(child: _TaskDetailInfoCard(data: cards[index])),
-            if (hasPair) ...[
-              const SizedBox(width: 12),
-              Expanded(child: _TaskDetailInfoCard(data: cards[index + 1])),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _TaskDetailInfoCard(data: cards[index])),
+              if (hasPair) ...[
+                const SizedBox(width: 12),
+                Expanded(child: _TaskDetailInfoCard(data: cards[index + 1])),
+              ],
             ],
-          ],
+          ),
         ),
       );
       if (index + columns < cards.length) {
@@ -19339,6 +19345,7 @@ class _TaskDetailInfoCardData {
     this.showIcon = true,
     this.tileColor,
     this.leading,
+    this.valueMaxLines = 1,
   });
 
   final IconData icon;
@@ -19346,6 +19353,10 @@ class _TaskDetailInfoCardData {
   final String value;
   final VoidCallback onPressed;
   final bool isEmpty;
+
+  /// Lines the value may wrap onto before it is cut with an ellipsis. Most
+  /// values are one short phrase; the repeat rule can be a sentence.
+  final int valueMaxLines;
   final Color? iconColor;
   final Color? valueColor;
   final bool showIcon;
@@ -19452,8 +19463,8 @@ class _TaskDetailInfoCardState extends State<_TaskDetailInfoCard> {
                       const SizedBox(height: 2),
                       Text(
                         data.value,
-                        maxLines: 1,
-                        softWrap: false,
+                        maxLines: data.valueMaxLines,
+                        softWrap: data.valueMaxLines > 1,
                         overflow: TextOverflow.ellipsis,
                         style:
                             (data.isEmpty
