@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11121,6 +11122,15 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('2026'), findsWidgets);
+
+    // The card wraps the sentence instead of cutting it off with an ellipsis.
+    final label = tester.renderObject<RenderParagraph>(
+      find.textContaining('Every week on Mon, Thu until '),
+    );
+    // (The test font is far wider than a real one, so this checks that the
+    // card is allowed to wrap rather than measuring how much of it fits.)
+    expect(label.softWrap, isTrue);
+    expect(label.maxLines, greaterThan(1));
   });
 
   testWidgets('editing a date-only due date keeps it date-only', (
