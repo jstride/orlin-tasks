@@ -39,6 +39,47 @@ void main() {
     },
   );
 
+  test('live CalDAV tests run by default and can be switched off', () {
+    final bashScript = File('dev_scripts/bash/clean_validate_run.sh')
+        .readAsStringSync();
+    final windowsScript = File('dev_scripts/windows/clean_validate_run.ps1')
+        .readAsStringSync();
+
+    // The opt-out exists in both scripts...
+    expect(bashScript, contains('--skip-live-caldav-tests)'));
+    expect(windowsScript, contains(r'[switch]$SkipLiveCalDavTests'));
+    // ...conflicts with the switch that requires them...
+    expect(
+      bashScript,
+      contains(
+        '--live-caldav-tests and --skip-live-caldav-tests cannot be used '
+        'together.',
+      ),
+    );
+    expect(
+      windowsScript,
+      contains(
+        '-LiveCalDavTests and -SkipLiveCalDavTests cannot be used together.',
+      ),
+    );
+    // ...and clears the variables so a value already set cannot sneak through.
+    expect(
+      bashScript,
+      contains(
+        'unset ORLIN_RUN_LIVE_CALDAV ORLIN_LIVE_CALDAV_CREDENTIALS_FILE',
+      ),
+    );
+    expect(
+      windowsScript,
+      contains(
+        r'[Environment]::SetEnvironmentVariable($name, $null, "Process")',
+      ),
+    );
+    // PowerShell scopes the variables to the test run so they do not leak into
+    // the terminal that started the script.
+    expect(windowsScript, contains('Restore-LiveCalDavTestEnvironment'));
+  });
+
   test('Windows app-data reset includes the current support directory', () {
     final bashScript = File('dev_scripts/bash/clean_validate_run.sh')
         .readAsStringSync();

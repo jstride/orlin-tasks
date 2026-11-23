@@ -10962,6 +10962,112 @@ void main() {
     });
   }
 
+  // A weekly repeat follows the day the task is due, not a fixed Monday. The
+  // due is in the past on purpose (so the task is listed as overdue on Today):
+  // only its weekday matters here.
+  for (final scenario in [
+    (
+      name: 'a date-only Friday due',
+      due: DateTime.utc(2026, 11, 20),
+      dateOnly: true,
+      rule: 'FREQ=WEEKLY;BYDAY=FR',
+    ),
+    (
+      name: 'a timed Thursday due',
+      due: DateTime(2026, 11, 19, 13).toUtc(),
+      dateOnly: false,
+      rule: 'FREQ=WEEKLY;BYDAY=TH',
+    ),
+    (
+      name: 'a date-only Sunday due',
+      due: DateTime.utc(2026, 11, 15),
+      dateOnly: true,
+      rule: 'FREQ=WEEKLY;BYDAY=SU',
+    ),
+  ]) {
+    testWidgets('weekly repeat defaults to the weekday of ${scenario.name}', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final accountRepository = SqliteAccountRepository(database: database);
+      final taskRepository = SqliteTaskRepository(database: database);
+      final now = DateTime.utc(2026, 7, 3, 10);
+      const accountId = 'account-1';
+      final account = CalDavAccount(
+        accountId: accountId,
+        displayName: 'Fastmail',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      await accountRepository.saveAccount(account);
+      await taskRepository.saveRemoteSnapshot(
+        collections: [
+          TaskCollection(
+            collectionId: 'personal',
+            accountId: accountId,
+            displayName: 'Personal',
+            collectionUrl: Uri.parse('https://caldav.example.com/personal/'),
+          ),
+        ],
+        tasks: [
+          Task(
+            localId: 'task-weekly',
+            accountId: accountId,
+            collectionId: 'personal',
+            uid: 'task-weekly@example.com',
+            title: 'Weekly test task',
+            status: TaskStatus.needsAction,
+            dueAt: scenario.due,
+            dueIsDateOnly: scenario.dateOnly,
+            createdAt: now,
+            updatedAt: now,
+            syncStatus: TaskSyncStatus.synced,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskSyncServiceProvider.overrideWith(
+              (ref) async => _SuccessfulTaskSyncService(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: OrlinTheme.light,
+            darkTheme: OrlinTheme.dark,
+            home: HomeScreen(account: account),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Weekly test task').first);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find
+            .ancestor(of: find.text('Repeat'), matching: find.byType(InkWell))
+            .last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Weekly'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
+      await tester.pumpAndSettle();
+
+      final tasks =
+          (await taskRepository.loadTasks() as Success<List<Task>>).value;
+      expect(tasks.single.recurrenceRule, scenario.rule);
+    });
+  }
+
   testWidgets('editing a date-only due date keeps it date-only', (
     tester,
   ) async {
@@ -12003,7 +12109,12 @@ void main() {
     expect(createdReminder.day, expectedDay);
     expect(createdReminder.hour, 12);
     expect(createdReminder.minute, 45);
-    expect(createdTasks.single.recurrenceRule, 'FREQ=WEEKLY;BYDAY=MO');
+    // "Weekly" repeats on the weekday the task is due.
+    const weekdayCodes = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+    expect(
+      createdTasks.single.recurrenceRule,
+      'FREQ=WEEKLY;BYDAY=${weekdayCodes[createdDue.weekday - 1]}',
+    );
     expect(createdTasks.single.priority, 1);
     expect(syncService.syncCount, 0);
     expect(syncService.pushCount, 1);
