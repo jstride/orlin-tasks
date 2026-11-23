@@ -372,7 +372,9 @@ Suggested fields:
 Due dates are one of two things, and `dueIsDateOnly` says which:
 
 - **Timed** (`dueIsDateOnly == false`): `dueAt` is an instant, stored in UTC.
-  The vTODO is `DUE;TZID=…` (or `DUE:…Z` when the device is on UTC).
+  The vTODO is `DUE:…Z`. A repeating task is the exception: it is written as
+  `DUE;TZID=…` with a matching `VTIMEZONE`, so its time of day follows daylight
+  saving in other apps (see *CalDAV serialization rules*).
 - **Date-only** (`dueIsDateOnly == true`): `dueAt` is a calendar day with no
   time and no zone, held as `DateTime.utc(y, m, d)` so its year, month and day
   read back the same in every zone. The vTODO is `DUE;VALUE=DATE`. It is never
@@ -399,7 +401,8 @@ Interoperable task metadata mappings:
 
 - Due dates use vTODO `DUE`: a `DATE` value (`VALUE=DATE`, or an 8-digit value)
   is a date-only due; a `DATE-TIME` value is a timed due.
-- Reminders use iCalendar `VALARM` with a date-time `TRIGGER`.
+- Reminders use iCalendar `VALARM` with an absolute `TRIGGER` written in UTC
+  (RFC 5545 §3.8.6.3 does not allow a `TZID` on a trigger).
 - Repeat settings use vTODO/iCalendar `RRULE`.
 - Flagged tasks use vTODO `PRIORITY`; any non-zero priority is treated as
   flagged in smart lists, with `1`, `5` and `9` displayed as high, medium and
@@ -585,6 +588,57 @@ The CalDAV implementation should investigate:
 - task list discovery
 
 Do not assume every server supports every optional feature.
+
+### CalDAV serialization rules
+
+What Orlin writes must be valid iCalendar (RFC 5545) that any CalDAV client can
+read. These rules are covered by `test/infrastructure/caldav/`.
+
+- **A `TZID` needs its `VTIMEZONE`.** RFC 5545 §3.2.19 requires a `VTIMEZONE`
+  component in the same calendar object for every `TZID` used. Orlin therefore
+  writes timed dues in **UTC** (`DUE:20261120T000000Z`), which needs none. Only a
+  **repeating** task keeps a zone (so 8am stays 8am across daylight saving), and
+  its object then includes a `VTIMEZONE` generated from the time-zone database
+  (`lib/infrastructure/caldav/icalendar_timezone.dart`).
+- **Zone must be one the database knows.** If the device's zone cannot be
+  resolved to an IANA id, a repeating task is written in UTC instead of with an
+  invalid `TZID`. (Today only a few aliases are resolved, for example Windows'
+  `W. Australia Standard Time`; others fall back to UTC.)
+- **Absolute alarm triggers are UTC.** `TRIGGER;VALUE=DATE-TIME:…Z`, never with a
+  `TZID` (§3.8.6.3).
+- **Date versus date-time.** A `DATE` value is a date-only due, a `DATE-TIME` a
+  timed one (see *Task*). Orlin never writes a date-only due as a midnight
+  date-time.
+- **The app's time-zone setting is display only.** Choosing System or UTC in
+  settings changes how times are shown, never what is written: a UTC instant is
+  the same whichever is chosen.
+- **`DUE` must match `DTSTART`.** RFC 5545 §3.8.2.3 requires a VTODO's `DUE` to
+  be the same kind as its `DTSTART` (date or date-time, UTC or local) and not
+  earlier. Orlin keeps the server's `DTSTART` while it is consistent with the
+  due; otherwise it replaces it with the due (a start date from another app
+  never makes Orlin's write invalid). `DURATION` is dropped when a due is
+  written, since the two must not appear together.
+- **A repeating task has a `DTSTART`.** §3.8.2.4 requires one with an `RRULE`.
+  When there is none, Orlin writes it equal to the due (as Apple Reminders
+  does). This is a deliberate small deviation: §3.8.2.3 says `DUE` must be
+  *later* than `DTSTART`, and equal is what clients accept in practice.
+- **`UNTIL` matches the start (§3.3.10).** A date-only start takes a `DATE`
+  `UNTIL`; a UTC or zoned start takes a UTC one. The repeat picker stores the
+  last day the user chose as a bare date (`UNTIL=20261225`). Sync turns it into
+  a `DATE`, or into the end of that day in the task's zone (else the device's)
+  expressed in UTC, so other apps show the same last day. Reading a UTC `UNTIL`
+  back, the picker shows the day it falls on locally.
+- **Unknown properties and components are kept.** An update re-sends the
+  server's properties Orlin does not model (see `sourceCalendarData`), every
+  `VTIMEZONE` (a kept property may name its `TZID`), and every alarm except the
+  one Orlin shows as the reminder (the last with a `TRIGGER`). An unchanged
+  reminder is re-sent exactly as received; an absolute trigger written earlier
+  with a `TZID` is repaired to UTC.
+- **Lines fold on whole characters, at 75 octets** (§3.1). Folding by UTF-16
+  units can split an emoji and corrupt the title.
+- **`SEQUENCE` is not changed.** RFC 5545 §3.8.7.4 ties it to an organizer
+  making a significant revision; a personal task has no organizer, and the
+  server's value is sent back as received.
 
 Server compatibility should be tested against at least:
 

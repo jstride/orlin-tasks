@@ -2024,6 +2024,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       builder: (context) => _RepeatPickerDialog(
         taskTitle: task.title,
         initialValue: task.recurrenceRule,
+        dueWeekday: _dueSortKey(task)?.weekday,
       ),
     );
     if (!mounted || result == _dialogCancelledString) {
@@ -3797,6 +3798,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
       builder: (context) => _RepeatPickerDialog(
         taskTitle: _titleController.text.trim(),
         initialValue: _recurrenceRule,
+        dueWeekday: _dueWeekday(),
       ),
     );
     if (!mounted || result == _dialogCancelledString) {
@@ -3925,6 +3927,17 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
 
   /// The due field holds either `yyyy-MM-dd` (a date) or `yyyy-MM-dd HH:mm`.
   bool _isDateOnlyText(String value) => _parseDate(value) != null;
+
+  /// The weekday the entered due falls on (`DateTime.weekday`), or null with no
+  /// valid due. A date is read by its own day; a time in the device's zone.
+  int? _dueWeekday() {
+    final text = _dueDateController.text;
+    final due = _parseDateOrDateTime(text);
+    if (due == null) {
+      return null;
+    }
+    return _isDateOnlyText(text) ? due.toUtc().weekday : due.toLocal().weekday;
+  }
 
   String _dueDateLabel() {
     final dueAt = _parseDateOrDateTime(_dueDateController.text);
@@ -5057,10 +5070,19 @@ class _RemovedListDialogState extends State<_RemovedListDialog> {
 }
 
 class _RepeatPickerDialog extends StatefulWidget {
-  const _RepeatPickerDialog({required this.taskTitle, this.initialValue});
+  const _RepeatPickerDialog({
+    required this.taskTitle,
+    this.initialValue,
+    this.dueWeekday,
+  });
 
   final String taskTitle;
   final String? initialValue;
+
+  /// The weekday the task is due (`DateTime.weekday`, 1 = Monday), or null with
+  /// no due date. A weekly repeat with no days chosen yet starts on this day, so
+  /// "Weekly" on a Friday task repeats on Fridays.
+  final int? dueWeekday;
 
   @override
   State<_RepeatPickerDialog> createState() => _RepeatPickerDialogState();
@@ -5113,7 +5135,14 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       );
     }
     if (_weekdays.isEmpty) {
-      _weekdays.add('MO');
+      // With a due date, repeat on its weekday; without one there is no day to
+      // follow, so Monday as before.
+      final dueWeekday = widget.dueWeekday;
+      _weekdays.add(
+        dueWeekday != null && dueWeekday >= 1 && dueWeekday <= 7
+            ? _canonicalWeekdayOrder[dueWeekday - 1]
+            : 'MO',
+      );
     }
     final until = parts['UNTIL'];
     if (until != null) {
@@ -5263,11 +5292,14 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       case _RepeatEnd.never:
         break;
       case _RepeatEnd.onDate:
+        // A bare calendar date: the last day the user chose, in their own
+        // day. Sync turns it into the matching RFC 5545 UNTIL for the task
+        // (a DATE, or the end of that local day in UTC).
         final date = _endDate!;
         parts.add(
           'UNTIL=${date.year.toString().padLeft(4, '0')}'
           '${date.month.toString().padLeft(2, '0')}'
-          '${date.day.toString().padLeft(2, '0')}T235959Z',
+          '${date.day.toString().padLeft(2, '0')}',
         );
         break;
       case _RepeatEnd.after:
@@ -5297,6 +5329,21 @@ int? _positiveRuleNumber(String? value) {
 }
 
 DateTime? _parseUntilDate(String value) {
+  // A UTC UNTIL (what servers and other apps send for a timed repeat) is an
+  // instant: the day it falls on here is the one to show.
+  final utc = RegExp(r'^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$')
+      .firstMatch(value.trim());
+  if (utc != null) {
+    final local = DateTime.utc(
+      int.parse(utc.group(1)!),
+      int.parse(utc.group(2)!),
+      int.parse(utc.group(3)!),
+      int.parse(utc.group(4)!),
+      int.parse(utc.group(5)!),
+      int.parse(utc.group(6)!),
+    ).toLocal();
+    return DateTime(local.year, local.month, local.day);
+  }
   final digits = value.replaceAll(RegExp('[^0-9]'), '');
   if (digits.length < 8) {
     return null;
