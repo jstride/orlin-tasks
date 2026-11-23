@@ -2024,6 +2024,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       builder: (context) => _RepeatPickerDialog(
         taskTitle: task.title,
         initialValue: task.recurrenceRule,
+        dueWeekday: _dueSortKey(task)?.weekday,
       ),
     );
     if (!mounted || result == _dialogCancelledString) {
@@ -3797,6 +3798,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
       builder: (context) => _RepeatPickerDialog(
         taskTitle: _titleController.text.trim(),
         initialValue: _recurrenceRule,
+        dueWeekday: _dueWeekday(),
       ),
     );
     if (!mounted || result == _dialogCancelledString) {
@@ -3925,6 +3927,17 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
 
   /// The due field holds either `yyyy-MM-dd` (a date) or `yyyy-MM-dd HH:mm`.
   bool _isDateOnlyText(String value) => _parseDate(value) != null;
+
+  /// The weekday the entered due falls on (`DateTime.weekday`), or null with no
+  /// valid due. A date is read by its own day; a time in the device's zone.
+  int? _dueWeekday() {
+    final text = _dueDateController.text;
+    final due = _parseDateOrDateTime(text);
+    if (due == null) {
+      return null;
+    }
+    return _isDateOnlyText(text) ? due.toUtc().weekday : due.toLocal().weekday;
+  }
 
   String _dueDateLabel() {
     final dueAt = _parseDateOrDateTime(_dueDateController.text);
@@ -5057,10 +5070,19 @@ class _RemovedListDialogState extends State<_RemovedListDialog> {
 }
 
 class _RepeatPickerDialog extends StatefulWidget {
-  const _RepeatPickerDialog({required this.taskTitle, this.initialValue});
+  const _RepeatPickerDialog({
+    required this.taskTitle,
+    this.initialValue,
+    this.dueWeekday,
+  });
 
   final String taskTitle;
   final String? initialValue;
+
+  /// The weekday the task is due (`DateTime.weekday`, 1 = Monday), or null with
+  /// no due date. A weekly repeat with no days chosen yet starts on this day, so
+  /// "Weekly" on a Friday task repeats on Fridays.
+  final int? dueWeekday;
 
   @override
   State<_RepeatPickerDialog> createState() => _RepeatPickerDialogState();
@@ -5113,7 +5135,14 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       );
     }
     if (_weekdays.isEmpty) {
-      _weekdays.add('MO');
+      // With a due date, repeat on its weekday; without one there is no day to
+      // follow, so Monday as before.
+      final dueWeekday = widget.dueWeekday;
+      _weekdays.add(
+        dueWeekday != null && dueWeekday >= 1 && dueWeekday <= 7
+            ? _canonicalWeekdayOrder[dueWeekday - 1]
+            : 'MO',
+      );
     }
     final until = parts['UNTIL'];
     if (until != null) {
