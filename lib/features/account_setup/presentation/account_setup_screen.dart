@@ -710,7 +710,7 @@ class _FirstRunNotificationsPanel extends StatelessWidget {
             ),
             title: const Text('Enable task reminders'),
             subtitle: Text(
-              'orlin will ask this device for notification access now.',
+              'When prompted by your system, allow notifications to receive reminders. You can take your time to choose.',
               style: Theme.of(context).textTheme.bodySmall
                   ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
