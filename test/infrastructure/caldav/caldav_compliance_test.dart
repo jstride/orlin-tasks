@@ -294,17 +294,53 @@ void main() {
         expect(body, contains('UNTIL=20261231T235959Z'));
       });
 
-      test('a bare-date UNTIL on a timed repeat becomes UTC', () async {
+      test(
+        'a bare-date UNTIL on a timed repeat ends that day in UTC',
+        () async {
+          final body = await updatedBody(
+            task(
+              dueAt: DateTime.utc(2026, 11, 21, 1),
+              rrule: 'FREQ=DAILY;UNTIL=20261231',
+            ),
+            source: serverCopy(),
+            localTimeZoneId: 'UTC',
+          );
+
+          // The end of 31 Dec on the device, in UTC (the test machine's zone).
+          final expected = formatFloatingDateTime(
+            DateTime(2026, 12, 31, 23, 59, 59).toUtc(),
+          );
+          expect(body, contains('UNTIL=${expected}Z'));
+        },
+      );
+
+      test('the last day chosen is the last day in the task zone', () async {
+        // Perth is UTC+8: the end of 25 Dec there is 15:59:59 UTC. Writing
+        // 23:59:59Z showed the series ending on 26 Dec in other apps.
         final body = await updatedBody(
           task(
-            dueAt: DateTime.utc(2026, 11, 21, 1),
-            rrule: 'FREQ=DAILY;UNTIL=20261231',
+            dueAt: DateTime.utc(2026, 11, 26, 1, 40),
+            rrule: 'FREQ=WEEKLY;BYDAY=TH;UNTIL=20261225',
           ),
           source: serverCopy(),
-          localTimeZoneId: 'UTC',
         );
 
-        expect(body, contains('UNTIL=20261231T235959Z'));
+        expect(body, contains('DTSTART;TZID=Australia/Perth:20261126T094000'));
+        expect(body, contains('UNTIL=20261225T155959Z'));
+      });
+
+      test('a bare-date UNTIL on a date-only repeat stays a DATE', () async {
+        final body = await updatedBody(
+          task(
+            dueAt: DateTime.utc(2026, 11, 26),
+            dateOnly: true,
+            rrule: 'FREQ=WEEKLY;BYDAY=TH;UNTIL=20261225',
+          ),
+          source: serverCopy(),
+        );
+
+        expect(body, contains('UNTIL=20261225'));
+        expect(body, isNot(contains('UNTIL=20261225T')));
       });
 
       test("the server's VTIMEZONE is kept and not duplicated", () async {

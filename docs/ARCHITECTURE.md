@@ -614,8 +614,11 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   does). This is a deliberate small deviation: §3.8.2.3 says `DUE` must be
   *later* than `DTSTART`, and equal is what clients accept in practice.
 - **`UNTIL` matches the start (§3.3.10).** A date-only start takes a `DATE`
-  `UNTIL`; a UTC or zoned start takes a UTC one. The repeat picker writes a UTC
-  `UNTIL`, so it is converted when the due is date-only.
+  `UNTIL`; a UTC or zoned start takes a UTC one. The repeat picker stores the
+  last day the user chose as a bare date (`UNTIL=20261225`). Sync turns it into
+  a `DATE`, or into the end of that day in the task's zone (else the device's)
+  expressed in UTC, so other apps show the same last day. Reading a UTC `UNTIL`
+  back, the picker shows the day it falls on locally.
 - **Unknown properties and components are kept.** An update re-sends the
   server's properties Orlin does not model (see `sourceCalendarData`), every
   `VTIMEZONE` (a kept property may name its `TZID`), and every alarm except the
