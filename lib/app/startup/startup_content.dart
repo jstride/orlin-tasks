@@ -5292,11 +5292,14 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       case _RepeatEnd.never:
         break;
       case _RepeatEnd.onDate:
+        // A bare calendar date: the last day the user chose, in their own
+        // day. Sync turns it into the matching RFC 5545 UNTIL for the task
+        // (a DATE, or the end of that local day in UTC).
         final date = _endDate!;
         parts.add(
           'UNTIL=${date.year.toString().padLeft(4, '0')}'
           '${date.month.toString().padLeft(2, '0')}'
-          '${date.day.toString().padLeft(2, '0')}T235959Z',
+          '${date.day.toString().padLeft(2, '0')}',
         );
         break;
       case _RepeatEnd.after:
@@ -5326,6 +5329,21 @@ int? _positiveRuleNumber(String? value) {
 }
 
 DateTime? _parseUntilDate(String value) {
+  // A UTC UNTIL (what servers and other apps send for a timed repeat) is an
+  // instant: the day it falls on here is the one to show.
+  final utc = RegExp(r'^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$')
+      .firstMatch(value.trim());
+  if (utc != null) {
+    final local = DateTime.utc(
+      int.parse(utc.group(1)!),
+      int.parse(utc.group(2)!),
+      int.parse(utc.group(3)!),
+      int.parse(utc.group(4)!),
+      int.parse(utc.group(5)!),
+      int.parse(utc.group(6)!),
+    ).toLocal();
+    return DateTime(local.year, local.month, local.day);
+  }
   final digits = value.replaceAll(RegExp('[^0-9]'), '');
   if (digits.length < 8) {
     return null;

@@ -102,7 +102,9 @@ ICalDateLine? parseDateLine(String line) {
 
 /// [rule] with its `UNTIL` made the same kind as `DTSTART` (RFC 5545 §3.3.10:
 /// a date with a date, UTC with a UTC or TZID start). Orlin's repeat picker
-/// writes a UTC `UNTIL`, which is wrong beside a date-only due.
+/// writes a bare date, the last day the user chose; with a timed start that
+/// becomes the end of that day in the task's zone (or the device's), expressed
+/// in UTC, so other apps show the same day.
 ///
 /// [zone] is the zone of a [ICalDateKind.zoned] start, used to place a bare date
 /// or a local time. Anything it cannot convert is left alone.
@@ -150,11 +152,11 @@ String? _untilFor(String raw, ICalDateKind kind, tz.Location? zone) {
       final hour = hasTime ? int.parse(parts.group(4)!) : 23;
       final minute = hasTime ? int.parse(parts.group(5)!) : 59;
       final second = hasTime ? int.parse(parts.group(6)!) : 59;
+      // A zone-less UNTIL is a wall-clock time in the user's day, so with no
+      // zone to place it in, the device's own is used.
       final instant = kind == ICalDateKind.zoned && zone != null
           ? tz.TZDateTime(zone, year, month, day, hour, minute, second).toUtc()
-          : hasTime
-          ? DateTime(year, month, day, hour, minute, second).toUtc()
-          : DateTime.utc(year, month, day, hour, minute, second);
+          : DateTime(year, month, day, hour, minute, second).toUtc();
       return '${formatFloatingDateTime(instant)}Z';
   }
 }

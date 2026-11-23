@@ -30,6 +30,11 @@ due-date flag change. The rules that now hold are in ARCHITECTURE.md
       §3.8.2.4). It now gets one, equal to the due.
 - [x] **`UNTIL` of the wrong kind** (§3.3.10). The repeat picker writes a UTC
       `UNTIL`, invalid beside a date-only due; it is now matched to the start.
+- [x] **Repeat end date came out a day late in other apps.** The picker wrote
+      the chosen day as `23:59:59Z` (UTC), which is the next morning east of
+      UTC (25 Dec in Perth showed as 26 Dec in iOS Reminders). It now stores a
+      bare date and sync writes the end of that local day in UTC. A task saved
+      by an earlier build keeps its old rule until its repeat is saved again.
 - [x] **Updates dropped the server's alarms and `VTIMEZONE`.** Other clients'
       alarms are kept, an unchanged reminder is sent back as received, and every
       `VTIMEZONE` is kept so a preserved `TZID` stays valid. An alarm trigger
