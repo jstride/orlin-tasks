@@ -392,8 +392,10 @@ Interoperable task metadata mappings:
 
 - Due dates use vTODO `DUE`: a `DATE` value (`VALUE=DATE`, or an 8-digit value)
   is a date-only due; a `DATE-TIME` value is a timed due.
-- Reminders use iCalendar `VALARM` with an absolute `TRIGGER` written in UTC
-  (RFC 5545 §3.8.6.3 does not allow a `TZID` on a trigger).
+- Reminders use iCalendar `VALARM`. With a timed due the `TRIGGER` is an offset
+  from the due (`RELATED=END`); otherwise it is an absolute time in UTC (RFC 5545
+  §3.8.6.3 does not allow a `TZID` on a trigger). See *CalDAV serialization
+  rules*.
 - Repeat settings use vTODO/iCalendar `RRULE`.
 - Flagged tasks use vTODO `PRIORITY`; any non-zero priority is treated as
   flagged in smart lists, with `1`, `5` and `9` displayed as high, medium and
@@ -595,8 +597,16 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   resolved to an IANA id, a repeating task is written in UTC instead of with an
   invalid `TZID`. (Today only a few aliases are resolved, for example Windows'
   `W. Australia Standard Time`; others fall back to UTC.)
-- **Absolute alarm triggers are UTC.** `TRIGGER;VALUE=DATE-TIME:…Z`, never with a
-  `TZID` (§3.8.6.3).
+- **A reminder is an offset from a timed due.** Written as
+  `TRIGGER;RELATED=END:-PT15M` (`PT0S` at the due time), which Thunderbird,
+  Betterbird and Apple Reminders show as "at due time" / "15 minutes before"
+  rather than a custom date, and which repeats with each occurrence of a
+  repeating task. The offset is hours, minutes and seconds only, never days, so
+  it is the exact instant the user chose across a daylight-saving change. Orlin
+  still stores the reminder as an absolute time and turns it into an offset on
+  write; relative triggers from other apps were already read the same way.
+- **Absolute alarm triggers are UTC.** With no due, or a date-only one (no time
+  to measure from), `TRIGGER;VALUE=DATE-TIME:…Z`, never with a `TZID` (§3.8.6.3).
 - **Date versus date-time.** A `DATE` value is a date-only due, a `DATE-TIME` a
   timed one (see *Task*). Orlin never writes a date-only due as a midnight
   date-time.
