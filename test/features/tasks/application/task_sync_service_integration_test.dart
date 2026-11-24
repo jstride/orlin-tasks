@@ -721,7 +721,10 @@ class _SyncHarness {
     final credentialStore = _MemoryCredentialStore();
     final syncService = TaskSyncService(
       taskRepository: taskRepository,
-      calDavService: HttpCalDavDiscoveryService(client: client),
+      calDavService: HttpCalDavDiscoveryService(
+        client: client,
+        localTimeZoneId: 'Australia/Perth',
+      ),
       credentialStore: credentialStore,
     );
 

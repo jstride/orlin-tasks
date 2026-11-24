@@ -66,12 +66,46 @@ void main() {
     );
   }
 
-  test('a non-repeating timed due is UTC and needs no VTIMEZONE', () async {
+  test('a timed due is written in the device zone with its VTIMEZONE', () async {
+    // Apple Reminders labels a UTC time "GMT", so a zone is written even for a
+    // task that does not repeat.
     final body = await writtenBody(task(dueAt: DateTime.utc(2026, 7, 3, 1)));
 
-    expect(body, contains('DUE:20260703T010000Z'));
-    expect(body, isNot(contains('TZID')));
-    expect(body, isNot(contains('VTIMEZONE')));
+    expect(body, contains('DUE;TZID=Australia/Perth:20260703T090000'));
+    expect(body, contains('TZID:Australia/Perth'));
+    expect(body, contains('BEGIN:VTIMEZONE'));
+    expect(body, isNot(contains('DUE:20260703T010000Z')));
+  });
+
+  test(
+    'a timed due on a UTC device is a UTC instant with no VTIMEZONE',
+    () async {
+      final body = await writtenBody(
+        task(dueAt: DateTime.utc(2026, 7, 3, 1)),
+        localTimeZoneId: 'UTC',
+      );
+
+      expect(body, contains('DUE:20260703T010000Z'));
+      expect(body, isNot(contains('TZID')));
+      expect(body, isNot(contains('VTIMEZONE')));
+    },
+  );
+
+  test('a timed due in a zone with daylight saving keeps local time', () async {
+    // 1 July 03:00 UTC is 04:00 in London (BST) and 23:00 the day before in
+    // New York (EDT).
+    final due = DateTime.utc(2026, 7, 1, 3);
+    final london = await writtenBody(
+      task(dueAt: due),
+      localTimeZoneId: 'Europe/London',
+    );
+    final newYork = await writtenBody(
+      task(dueAt: due),
+      localTimeZoneId: 'America/New_York',
+    );
+
+    expect(london, contains('DUE;TZID=Europe/London:20260701T040000'));
+    expect(newYork, contains('DUE;TZID=America/New_York:20260630T230000'));
   });
 
   test('a date-only due is a DATE value', () async {
@@ -281,8 +315,11 @@ void main() {
             source: serverCopy(properties: 'DTSTART;VALUE=DATE:20261121\r\n'),
           );
 
-          expect(body, contains('DUE:20261121T010000Z'));
-          expect(body, contains('DTSTART:20261121T010000Z'));
+          expect(body, contains('DUE;TZID=Australia/Perth:20261121T090000'));
+          expect(
+            body,
+            contains('DTSTART;TZID=Australia/Perth:20261121T090000'),
+          );
           expect(body, isNot(contains('DTSTART;VALUE=DATE')));
         },
       );
