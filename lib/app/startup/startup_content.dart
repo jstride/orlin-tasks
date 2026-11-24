@@ -806,7 +806,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 task,
                 dateTimeFormatter: dateTimeFormatter,
               ),
-              onTaskRepeatEdited: _openTaskRepeatPicker,
+              onTaskRepeatEdited: (task) => _openTaskRepeatPicker(
+                task,
+                dateTimeFormatter: dateTimeFormatter,
+              ),
               onTaskReminderEdited: (task) => _openTaskReminderPicker(
                 task,
                 dateTimeFormatter: dateTimeFormatter,
@@ -2018,13 +2021,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Success(saved);
   }
 
-  Future<void> _openTaskRepeatPicker(Task task) async {
+  Future<void> _openTaskRepeatPicker(
+    Task task, {
+    required AppDateTimeFormatter dateTimeFormatter,
+  }) async {
     final result = await _showPickerSurface<String?>(
       context: context,
       builder: (context) => _RepeatPickerDialog(
         taskTitle: task.title,
         initialValue: task.recurrenceRule,
         dueWeekday: _dueSortKey(task)?.weekday,
+        dateTimeFormatter: dateTimeFormatter,
       ),
     );
     if (!mounted || result == _dialogCancelledString) {
@@ -3799,6 +3806,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
         taskTitle: _titleController.text.trim(),
         initialValue: _recurrenceRule,
         dueWeekday: _dueWeekday(),
+        dateTimeFormatter: widget.dateTimeFormatter,
       ),
     );
     if (!mounted || result == _dialogCancelledString) {
@@ -3963,7 +3971,11 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   String _recurrenceLabel(String? recurrenceRule) {
     return recurrenceRule == null
         ? 'Repeat'
-        : _recurrenceSummary(recurrenceRule, fallback: 'Repeat');
+        : _recurrenceSummary(
+            recurrenceRule,
+            fallback: 'Repeat',
+            dateTimeFormatter: widget.dateTimeFormatter,
+          );
   }
 }
 
@@ -5072,12 +5084,16 @@ class _RemovedListDialogState extends State<_RemovedListDialog> {
 class _RepeatPickerDialog extends StatefulWidget {
   const _RepeatPickerDialog({
     required this.taskTitle,
+    required this.dateTimeFormatter,
     this.initialValue,
     this.dueWeekday,
   });
 
   final String taskTitle;
   final String? initialValue;
+
+  /// Formats the end date, so it reads like every other date in the app.
+  final AppDateTimeFormatter dateTimeFormatter;
 
   /// The weekday the task is due (`DateTime.weekday`, 1 = Monday), or null with
   /// no due date. A weekly repeat with no days chosen yet starts on this day, so
@@ -5203,6 +5219,7 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
                     selectedWeekdays: _weekdays,
                     repeatEnd: _repeatEnd,
                     endDate: _endDate,
+                    dateTimeFormatter: widget.dateTimeFormatter,
                     onIntervalChanged: (_) => setState(() {}),
                     onOccurrenceChanged: (_) => setState(() {}),
                     onWeekdayToggled: _toggleWeekday,
@@ -5360,9 +5377,24 @@ DateTime? _parseUntilDate(String value) {
       : null;
 }
 
+const _weekdayAbbreviations = <String, String>{
+  'MO': 'Mon',
+  'TU': 'Tue',
+  'WE': 'Wed',
+  'TH': 'Thu',
+  'FR': 'Fri',
+  'SA': 'Sat',
+  'SU': 'Sun',
+};
+
+/// A repeat in words, with what the rule says beyond its frequency: the
+/// weekdays of a weekly repeat and how it ends, e.g.
+/// `Every week on Thu until 25/12/2026`. This is also what a screen reader
+/// announces for the repeat chip, so it is the whole rule, not a shortened one.
 String _recurrenceSummary(
   String recurrenceRule, {
   required String fallback,
+  required AppDateTimeFormatter dateTimeFormatter,
   bool sentence = false,
 }) {
   final parts = _parseRecurrenceRule(recurrenceRule);
@@ -5377,8 +5409,36 @@ String _recurrenceSummary(
   if (unit == null) {
     return fallback;
   }
-  final summary = interval == 1 ? 'Every $unit' : 'Every $interval $unit';
-  return sentence ? 'Repeats ${summary.toLowerCase()}' : summary;
+  final base = interval == 1 ? 'Every $unit' : 'Every $interval $unit';
+  final buffer = StringBuffer(
+    sentence ? 'Repeats ${base.toLowerCase()}' : base,
+  );
+
+  if (parts['FREQ'] == 'WEEKLY') {
+    final days = (parts['BYDAY'] ?? '')
+        .split(',')
+        .where(_weekdayAbbreviations.containsKey)
+        .toSet();
+    if (days.length == _weekdayAbbreviations.length) {
+      buffer.write(' on every day');
+    } else if (days.isNotEmpty) {
+      final names = [
+        for (final entry in _weekdayAbbreviations.entries)
+          if (days.contains(entry.key)) entry.value,
+      ];
+      buffer.write(' on ${names.join(', ')}');
+    }
+  }
+
+  final until = parts['UNTIL'];
+  final lastDay = until == null ? null : _parseUntilDate(until);
+  final count = _positiveRuleNumber(parts['COUNT']);
+  if (lastDay != null) {
+    buffer.write(' until ${dateTimeFormatter.formatNumericDate(lastDay)}');
+  } else if (count != null) {
+    buffer.write(' for $count ${count == 1 ? 'occurrence' : 'occurrences'}');
+  }
+  return buffer.toString();
 }
 
 class _PriorityPickerDialog extends StatefulWidget {
@@ -6678,6 +6738,7 @@ class _RepeatDetails extends StatelessWidget {
     required this.selectedWeekdays,
     required this.repeatEnd,
     required this.endDate,
+    required this.dateTimeFormatter,
     required this.onIntervalChanged,
     required this.onOccurrenceChanged,
     required this.onWeekdayToggled,
@@ -6691,6 +6752,7 @@ class _RepeatDetails extends StatelessWidget {
   final Set<String> selectedWeekdays;
   final _RepeatEnd repeatEnd;
   final DateTime? endDate;
+  final AppDateTimeFormatter dateTimeFormatter;
   final ValueChanged<String> onIntervalChanged;
   final ValueChanged<String> onOccurrenceChanged;
   final ValueChanged<String> onWeekdayToggled;
@@ -6813,7 +6875,7 @@ class _RepeatDetails extends StatelessWidget {
                   child: Text(
                     endDate == null
                         ? 'Choose date'
-                        : localizations.formatCompactDate(endDate!),
+                        : dateTimeFormatter.formatNumericDate(endDate!),
                   ),
                 ),
               if (repeatEnd == _RepeatEnd.after) ...[
@@ -17102,6 +17164,7 @@ class _TaskRow extends StatelessWidget {
     return _recurrenceSummary(
       recurrenceRule,
       fallback: 'Repeats',
+      dateTimeFormatter: dateTimeFormatter,
       sentence: true,
     );
   }
@@ -18961,6 +19024,7 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                   value: task.recurrenceRule == null
                       ? 'Does not repeat'
                       : _recurrenceText(task.recurrenceRule!),
+                  valueMaxLines: 4,
                   isEmpty: task.recurrenceRule == null,
                   onPressed: () async {
                     await _commitInlineEdits();
@@ -19144,7 +19208,11 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
   }
 
   String _recurrenceText(String recurrenceRule) {
-    return _recurrenceSummary(recurrenceRule, fallback: 'Repeats');
+    return _recurrenceSummary(
+      recurrenceRule,
+      fallback: 'Repeats',
+      dateTimeFormatter: dateTimeFormatter,
+    );
   }
 
   String _reminderText(DateTime reminderAt) {
@@ -19255,15 +19323,20 @@ class _TaskDetailInfoGrid extends StatelessWidget {
     final rows = <Widget>[];
     for (var index = 0; index < cards.length; index += columns) {
       final hasPair = columns == 2 && index + 1 < cards.length;
+      // Stretch so a card whose value wraps (the repeat rule) does not leave
+      // its neighbour a different height.
       rows.add(
-        Row(
-          children: [
-            Expanded(child: _TaskDetailInfoCard(data: cards[index])),
-            if (hasPair) ...[
-              const SizedBox(width: 12),
-              Expanded(child: _TaskDetailInfoCard(data: cards[index + 1])),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _TaskDetailInfoCard(data: cards[index])),
+              if (hasPair) ...[
+                const SizedBox(width: 12),
+                Expanded(child: _TaskDetailInfoCard(data: cards[index + 1])),
+              ],
             ],
-          ],
+          ),
         ),
       );
       if (index + columns < cards.length) {
@@ -19287,6 +19360,7 @@ class _TaskDetailInfoCardData {
     this.showIcon = true,
     this.tileColor,
     this.leading,
+    this.valueMaxLines = 1,
   });
 
   final IconData icon;
@@ -19294,6 +19368,10 @@ class _TaskDetailInfoCardData {
   final String value;
   final VoidCallback onPressed;
   final bool isEmpty;
+
+  /// Lines the value may wrap onto before it is cut with an ellipsis. Most
+  /// values are one short phrase; the repeat rule can be a sentence.
+  final int valueMaxLines;
   final Color? iconColor;
   final Color? valueColor;
   final bool showIcon;
@@ -19400,8 +19478,8 @@ class _TaskDetailInfoCardState extends State<_TaskDetailInfoCard> {
                       const SizedBox(height: 2),
                       Text(
                         data.value,
-                        maxLines: 1,
-                        softWrap: false,
+                        maxLines: data.valueMaxLines,
+                        softWrap: data.valueMaxLines > 1,
                         overflow: TextOverflow.ellipsis,
                         style:
                             (data.isEmpty

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9718,7 +9719,11 @@ void main() {
     );
     await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Every 2 weeks'), findsOneWidget);
+    // The label spells out the days and the end, not just "Every 2 weeks".
+    expect(
+      find.text('Every 2 weeks on Mon, Thu for 3 occurrences'),
+      findsOneWidget,
+    );
 
     // With no due date there is nothing to be "before", so the reminder
     // picker explains that and offers only a custom date and time.
@@ -10971,18 +10976,21 @@ void main() {
       due: DateTime.utc(2026, 11, 20),
       dateOnly: true,
       rule: 'FREQ=WEEKLY;BYDAY=FR',
+      label: 'Every week on Fri',
     ),
     (
       name: 'a timed Thursday due',
       due: DateTime(2026, 11, 19, 13).toUtc(),
       dateOnly: false,
       rule: 'FREQ=WEEKLY;BYDAY=TH',
+      label: 'Every week on Thu',
     ),
     (
       name: 'a date-only Sunday due',
       due: DateTime.utc(2026, 11, 15),
       dateOnly: true,
       rule: 'FREQ=WEEKLY;BYDAY=SU',
+      label: 'Every week on Sun',
     ),
   ]) {
     testWidgets('weekly repeat defaults to the weekday of ${scenario.name}', (
@@ -11065,8 +11073,111 @@ void main() {
       final tasks =
           (await taskRepository.loadTasks() as Success<List<Task>>).value;
       expect(tasks.single.recurrenceRule, scenario.rule);
+      // The repeat card names the day, so it is clear which one was chosen.
+      expect(find.text(scenario.label), findsOneWidget);
     });
   }
+
+  testWidgets('the repeat label includes the weekdays and the last day', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final database = AppDatabase.inMemory();
+    addTearDown(database.close);
+    final accountRepository = SqliteAccountRepository(database: database);
+    final taskRepository = SqliteTaskRepository(database: database);
+    final now = DateTime.utc(2026, 7, 3, 10);
+    const accountId = 'account-1';
+    final account = CalDavAccount(
+      accountId: accountId,
+      displayName: 'Fastmail',
+      serverUrl: Uri.parse('https://caldav.example.com'),
+      createdAt: now,
+      updatedAt: now,
+    );
+    await accountRepository.saveAccount(account);
+    await taskRepository.saveRemoteSnapshot(
+      collections: [
+        TaskCollection(
+          collectionId: 'personal',
+          accountId: accountId,
+          displayName: 'Personal',
+          collectionUrl: Uri.parse('https://caldav.example.com/personal/'),
+        ),
+      ],
+      tasks: [
+        Task(
+          localId: 'task-until',
+          accountId: accountId,
+          collectionId: 'personal',
+          uid: 'task-until@example.com',
+          title: 'Ends on a date',
+          status: TaskStatus.needsAction,
+          dueAt: DateTime.utc(2026, 11, 20),
+          dueIsDateOnly: true,
+          recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=20261225',
+          createdAt: now,
+          updatedAt: now,
+          syncStatus: TaskSyncStatus.synced,
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWith((ref) async => database),
+          taskSyncServiceProvider.overrideWith(
+            (ref) async => _SuccessfulTaskSyncService(),
+          ),
+        ],
+        child: MaterialApp(
+          theme: OrlinTheme.light,
+          darkTheme: OrlinTheme.dark,
+          home: HomeScreen(account: account),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ends on a date').first);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Every week on Mon, Thu until '),
+      findsOneWidget,
+    );
+    expect(find.textContaining('2026'), findsWidgets);
+
+    // The card wraps the sentence instead of cutting it off with an ellipsis.
+    final label = tester.renderObject<RenderParagraph>(
+      find.textContaining('Every week on Mon, Thu until '),
+    );
+    // (The test font is far wider than a real one, so this checks that the
+    // card is allowed to wrap rather than measuring how much of it fits.)
+    expect(label.softWrap, isTrue);
+    expect(label.maxLines, greaterThan(1));
+
+    // The picker shows the end date the way the label does, not in a second
+    // format of its own.
+    final labelText = label.text.toPlainText();
+    await tester.tap(
+      find
+          .ancestor(of: find.text('Repeat'), matching: find.byType(InkWell))
+          .last,
+    );
+    await tester.pumpAndSettle();
+    final endDateButton = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey('repeat-end-date-button')),
+        matching: find.byType(Text),
+      ),
+    );
+    expect(labelText, endsWith(endDateButton.data!));
+  });
 
   testWidgets('editing a date-only due date keeps it date-only', (
     tester,
