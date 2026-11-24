@@ -856,10 +856,12 @@ ${todo('no-due', 'PRIORITY:5')}
         password: 'secret',
       );
 
-      // A timed due is written as a UTC instant: valid anywhere, no VTIMEZONE.
-      expect(capturedRequest.body, contains('DUE:20260703T000000Z'));
+      // Written as wall-clock time in the device zone, never as a DATE.
+      expect(
+        capturedRequest.body,
+        contains('DUE;TZID=Australia/Perth:20260703T080000'),
+      );
       expect(capturedRequest.body, isNot(contains('VALUE=DATE:')));
-      expect(capturedRequest.body, isNot(contains('TZID')));
     },
   );
 
