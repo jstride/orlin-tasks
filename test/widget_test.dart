@@ -12137,6 +12137,9 @@ void main() {
     await _chooseReminderOption(tester, '15 minutes before');
     await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
     await tester.pumpAndSettle();
+    // The chip reads like the task detail card, not as a raw date and time.
+    expect(find.text('15 minutes before'), findsOneWidget);
+    expect(find.text('Remind'), findsNothing);
     await tester.tap(find.text('Repeat'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Weekly'));
