@@ -3965,7 +3965,16 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     if (reminderAt == null) {
       return 'Remind';
     }
-    return widget.dateTimeFormatter.formatNumericDateTime(reminderAt);
+    // The same wording as the task detail card: "At due time" or "15 minutes
+    // before" when the reminder is a tidy lead from a timed due, else its own
+    // date and time.
+    final lead = reminderLead(
+      reminderAt: reminderAt,
+      dueAt: _parseDateTime(_dueDateController.text),
+    );
+    final leadLabel = lead == null ? null : reminderLeadLabel(lead);
+    return leadLabel ??
+        widget.dateTimeFormatter.formatNumericDateTime(reminderAt);
   }
 
   String _recurrenceLabel(String? recurrenceRule) {
