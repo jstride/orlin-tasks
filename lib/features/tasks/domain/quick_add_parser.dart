@@ -148,7 +148,7 @@ const _maxRelativeCount = 999;
 final _wordsPattern = RegExp(r'\S+');
 final _hourOnlyPattern = RegExp(r'^\d{1,2}([:.]\d{2})?$');
 final _twelveHourPattern = RegExp(r'^(\d{1,2})(?:[:.](\d{2}))?(am|pm)$');
-final _twentyFourHourPattern = RegExp(r'^(\d{1,2}):(\d{2})$');
+final _twentyFourHourPattern = RegExp(r'^(\d{1,2})[:.](\d{2})$');
 final _dayOfMonthPattern = RegExp(r'^(\d{1,2})(?:st|nd|rd|th)?$');
 final _countPattern = RegExp(r'^\d{1,3}$');
 
