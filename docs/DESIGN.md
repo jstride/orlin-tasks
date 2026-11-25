@@ -685,9 +685,9 @@ for a permanently-docked text field beside an on-screen keyboard, so
   Ada*, due tomorrow 09:00. English only, parsed on-device (no service, no
   package). Only a trailing phrase is read, so `Call the 5pm club` keeps its
   title; a lead-in `at` / `on` / `by` / `due` is removed with it.
-  - **Reads:** a time (`9am`, `9:30pm`, `9.30am`, `9 am`, `21:00`, `noon`), a
-    day (`today`, `tomorrow`, `tmrw`, a weekday or `next <weekday>` — always the
-    next one **after** today; `in 3 days`, `in 2 weeks`; a month and day —
+  - **Reads:** a time (`9am`, `9:30pm`, `9.30am`, `9 am`, `21:00`, `11.15`,
+    `noon`), a day (`today`, `tomorrow`, `tmrw`, a weekday or `next <weekday>` —
+    always the next one **after** today; `in 3 days`, `in 2 weeks`; a month and day —
     `20 nov`, `nov 20`, `20th November`, the next time it comes round, today
     counting), or both in either order, optionally joined by `at` / `on`
     (`tomorrow at 9am`, `9am friday`, `nov 20 at 9am`, `in 3 days 9am`).

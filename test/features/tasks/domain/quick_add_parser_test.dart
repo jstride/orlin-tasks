@@ -29,6 +29,14 @@ void main() {
       expect(parse('Call Ada 9am').due, timed(2026, 11, 19, 9));
     });
 
+    test('a dotted time follows the same rollover as a colon time', () {
+      const input = 'Update the exhibit guide 11.15';
+      final result = parse(input, at: DateTime(2026, 11, 18, 10));
+      expect(result.title, 'Update the exhibit guide');
+      expect(result.due, timed(2026, 11, 18, 11, 15));
+      expect(parse(input).due, timed(2026, 11, 19, 11, 15));
+    });
+
     test('the current minute counts as passed', () {
       expect(parse('Call Ada 2pm').due, timed(2026, 11, 19, 14));
     });
@@ -394,6 +402,9 @@ void main() {
       'tomorrow 9am call Ada',
       'Call Ada 9',
       'Call Ada 25:00',
+      'Call Ada 24.15',
+      'Call Ada 11.60',
+      'Call Ada 11.1',
       'Call Ada 13pm',
       'Call Ada 0pm',
       'Call Ada 9:75am',

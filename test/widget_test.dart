@@ -12654,6 +12654,41 @@ void main() {
       expect(find.byKey(chipKey), findsNothing);
     });
 
+    testWidgets('today with a dotted time shows a chip and saves a timed due', (
+      tester,
+    ) async {
+      final repository = await pumpPersonalList(tester);
+      final localNow = DateTime.now();
+
+      await tester.enterText(
+        find.byKey(fieldKey),
+        'Update the exhibit guide today 11.15',
+      );
+      await tester.pump();
+      final chip = find.byKey(chipKey);
+      expect(chip, findsOneWidget);
+      expect(
+        find.descendant(of: chip, matching: find.textContaining('Today')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: chip, matching: find.textContaining('11:15')),
+        findsOneWidget,
+      );
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      final tasks = await storedTasks(repository);
+      expect(tasks, hasLength(1));
+      expect(tasks.single.title, 'Update the exhibit guide');
+      expect(tasks.single.dueIsDateOnly, isFalse);
+      expect(
+        tasks.single.dueAt,
+        DateTime(localNow.year, localNow.month, localNow.day, 11, 15).toUtc(),
+      );
+    });
+
     testWidgets('a date-only phrase saves a date-only due', (tester) async {
       final repository = await pumpPersonalList(tester);
       final localNow = DateTime.now();
