@@ -726,6 +726,11 @@ for a permanently-docked text field beside an on-screen keyboard, so
     or Esc), then dates are read again.
   - **Today view:** with no date typed, a quick-added task is still due today
     (date-only), as before; a typed date or time replaces that.
+  - **New task dialog and sheet:** the title uses the same parser and shows a
+    dismissible preview beside Due. Saving with the preview applies the due
+    and removes the phrase from the title. Dismissing the preview or confirming
+    a choice in Schedule keeps the typed words. The preview also supplies the
+    due to the Repeat and Remind pickers.
 - **List targeting mirrors the FAB's default-list rule** (§Tasks settings —
   default list for new tasks): inside a **single user list's** detail pane the
   new task always goes to **that list** (unambiguous); on **Today** or a smart
