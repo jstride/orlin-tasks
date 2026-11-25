@@ -9210,7 +9210,7 @@ void main() {
     );
   });
 
-  testWidgets('add task dialog saves a list changed from Family to Work', (
+  testWidgets('add task dialog saves a typed due and a changed list', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -9304,11 +9304,32 @@ void main() {
     await tester.tap(find.text('Work').last);
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Task title'),
-      'Set up session',
-    );
+    final titleField = find.widgetWithText(TextFormField, 'Task title');
+    final preview = find.byType(QuickAddDueChip);
+    final today = DateTime.now();
+    const titleWithDue = 'Set up session today 11.15';
+    await tester.enterText(titleField, 'Book hall 11am');
     await tester.pump();
+    expect(preview, findsOneWidget);
+
+    await tester.enterText(titleField, titleWithDue);
+    await tester.pump();
+    expect(preview, findsOneWidget);
+    expect(tester.widget<QuickAddDueChip>(preview).label, contains('Today'));
+    expect(tester.widget<QuickAddDueChip>(preview).label, contains('11:15'));
+
+    await tester.tap(find.textContaining('11:15'));
+    await tester.pumpAndSettle();
+    expect(preview, findsNothing);
+    expect(
+      tester.widget<TextFormField>(titleField).controller!.text,
+      titleWithDue,
+    );
+
+    await tester.enterText(titleField, '');
+    await tester.enterText(titleField, titleWithDue);
+    await tester.pump();
+    expect(preview, findsOneWidget);
     expect(newTaskSave().onPressed, isNotNull);
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
@@ -9325,6 +9346,12 @@ void main() {
       (task) => task.title == 'Set up session',
     );
     expect(createdTask.collectionId, work.collectionId);
+    expect(
+      createdTask.dueAt,
+      DateTime(today.year, today.month, today.day, 11, 15).toUtc(),
+    );
+    expect(createdTask.dueIsDateOnly, isFalse);
+    expect(createdTask.reminderAt, isNull);
   });
 
   testWidgets('shows the ambient glance while background sync is running', (
@@ -12131,6 +12158,12 @@ void main() {
     expect(find.textContaining('Set ·'), findsNothing);
     await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
     await tester.pumpAndSettle();
+    final titleField = find.widgetWithText(TextFormField, 'Task title');
+    await tester.enterText(titleField, 'Draft release notes tomorrow 11am');
+    await tester.pump();
+    expect(find.byType(QuickAddDueChip), findsNothing);
+    await tester.enterText(titleField, 'Draft release notes');
+    await tester.pump();
     await tester.tap(find.text('Remind'));
     await tester.pumpAndSettle();
     expect(find.byType(DropdownMenu<int>), findsOneWidget);
