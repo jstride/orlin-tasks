@@ -11948,6 +11948,19 @@ void main() {
     final editorColorScheme = Theme.of(tester.element(editorDialog))
         .colorScheme;
 
+    // The List field leads with the selected list's colour dot, never a
+    // generic outlined circle (which reads as an unchecked radio button).
+    final listDot = find.descendant(
+      of: editorDialog,
+      matching: find.byKey(const ValueKey('task-editor-list-dot')),
+    );
+    expect(listDot, findsOneWidget);
+    expect(tester.getSize(listDot), const Size(9, 9));
+    expect(
+      find.descendant(of: editorDialog, matching: find.byIcon(Symbols.circle)),
+      findsNothing,
+    );
+
     void expectTaskEditorFilledField(Finder field) {
       final inputDecorator = tester.widget<InputDecorator>(
         find.descendant(of: field, matching: find.byType(InputDecorator)),
