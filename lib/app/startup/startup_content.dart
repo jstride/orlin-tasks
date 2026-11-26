@@ -216,6 +216,14 @@ bool _isCompactWidth(double width) {
   return _windowSizeClassForWidth(width) == _WindowSizeClass.compact;
 }
 
+/// Bottom padding for a scrolling page body. Compact windows float the add FAB
+/// (56dp, 16dp from the bottom) over the content, so the end of the scroll
+/// reserves the FAB plus a 16dp gap and the last row can scroll clear of it
+/// (M3). Wider windows put add in the rail and keep the plain 32dp end padding.
+double _pageBottomPadding(BuildContext context) {
+  return _isCompactWidth(MediaQuery.sizeOf(context).width) ? 88 : 32;
+}
+
 bool _hasDetailPaneForWidth(double width) {
   return switch (_windowSizeClassForWidth(width)) {
     _WindowSizeClass.compact || _WindowSizeClass.medium => false,
@@ -7910,11 +7918,11 @@ class _TodayHome extends StatelessWidget {
           Expanded(
             child: ListView(
               key: const PageStorageKey<String>('today-task-list-scroll'),
-              padding: const EdgeInsets.fromLTRB(
+              padding: EdgeInsets.fromLTRB(
                 kAppHorizontalContentMargin,
                 0,
                 kAppHorizontalContentMargin,
-                32,
+                _pageBottomPadding(context),
               ),
               children: [
                 _TodayAnimatedTaskGroups(
@@ -9695,7 +9703,7 @@ class _ListsHome extends StatelessWidget {
           hasDetailPane ? 32 : kAppHorizontalContentMargin,
           0,
           kAppHorizontalContentMargin,
-          32,
+          _pageBottomPadding(context),
         ),
         children: [
           _PageHeader(
@@ -11300,11 +11308,11 @@ class _SettingsHome extends ConsumerWidget {
       if (!isSectionOpen) {
         return ListView(
           key: const ValueKey('settings-section-index'),
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             kAppHorizontalContentMargin,
             0,
             kAppHorizontalContentMargin,
-            32,
+            _pageBottomPadding(context),
           ),
           children: [
             _PageHeader(
@@ -11362,11 +11370,11 @@ class _SettingsHome extends ConsumerWidget {
         alignment: Alignment.topLeft,
         child: SingleChildScrollView(
           key: const ValueKey('settings-section-page'),
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             kAppHorizontalContentMargin,
             0,
             kAppHorizontalContentMargin,
-            32,
+            _pageBottomPadding(context),
           ),
           child: ContentWidthConstraint(
             contentKey: const ValueKey('settings-detail-content'),
@@ -17871,21 +17879,34 @@ class _AppMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
+    if (isSheet) {
+      // The sheet is already the surface (surfaceContainerLow, extra-large top
+      // corners), so the menu adds no second container of its own. It sits on
+      // the app's 24dp content margin rather than the floating menu's 12dp, and
+      // scrolls because a modal sheet is capped below the full screen height.
+      return _AppMenuInset(
+        horizontal: kAppHorizontalContentMargin,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 8, bottom: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      );
+    }
+
     final menu = Material(
       color: colorScheme.surfaceContainer,
-      // M3 menu: elevation level 2 (3dp). The bottom-sheet variant is tonal.
-      elevation: isSheet ? 0 : 3,
+      // M3 menu: elevation level 2 (3dp).
+      elevation: 3,
       shadowColor: colorScheme.shadow,
       surfaceTintColor: Colors.transparent,
-      borderRadius: BorderRadius.circular(
-        isSheet ? OrlinRadii.xl : OrlinRadii.xs,
-      ),
+      borderRadius: BorderRadius.circular(OrlinRadii.xs),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          minWidth: isSheet ? double.infinity : minWidth,
-          maxWidth: isSheet ? double.infinity : maxWidth,
-        ),
+        constraints: BoxConstraints(minWidth: minWidth, maxWidth: maxWidth),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Column(
@@ -17896,9 +17917,29 @@ class _AppMenu extends StatelessWidget {
         ),
       ),
     );
-    // A bottom sheet has its own reveal; every other menu fades and expands in.
-    return isSheet ? menu : _MenuReveal(child: menu);
+    return _MenuReveal(child: menu);
   }
+}
+
+/// The horizontal inset menu rows and section labels sit on: 12dp in a floating
+/// menu (M3 menu item padding), the app's 24dp content margin in a bottom sheet.
+class _AppMenuInset extends InheritedWidget {
+  const _AppMenuInset({required this.horizontal, required super.child});
+
+  static const double menu = 12;
+
+  final double horizontal;
+
+  static double of(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<_AppMenuInset>()
+            ?.horizontal ??
+        menu;
+  }
+
+  @override
+  bool updateShouldNotify(_AppMenuInset oldWidget) =>
+      horizontal != oldWidget.horizontal;
 }
 
 /// The shared menu entrance: a quick fade with a slight vertical expand from the
@@ -17946,8 +17987,11 @@ class _AppMenuSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
+    final inset = _AppMenuInset.of(context);
+    // The trailing TextButton carries 8dp of its own padding, so its label
+    // lands on the same edge as the rows' trailing controls.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+      padding: EdgeInsets.fromLTRB(inset, 8, inset - 8, 6),
       child: Row(
         children: [
           Expanded(
@@ -18175,7 +18219,9 @@ class _AppMenuRow extends StatelessWidget {
         child: SizedBox(
           height: 48,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: EdgeInsets.symmetric(
+              horizontal: _AppMenuInset.of(context),
+            ),
             child: Row(
               children: [
                 SizedBox(
@@ -19647,55 +19693,30 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        ShaderMask(
-                          blendMode: BlendMode.dstIn,
-                          shaderCallback: (bounds) {
-                            final width = math.max(bounds.width, 1.0);
-                            final leadingStop = _showLeadingFade
-                                ? (_fadeWidth / width).clamp(0.0, 0.5)
-                                : 0.0;
-                            final trailingStop = _showTrailingFade
-                                ? ((width - _fadeWidth) / width).clamp(0.5, 1.0)
-                                : 1.0;
-                            return LinearGradient(
-                              colors: [
-                                _showLeadingFade
-                                    ? Colors.transparent
-                                    : Colors.white,
-                                Colors.white,
-                                Colors.white,
-                                _showTrailingFade
-                                    ? Colors.transparent
-                                    : Colors.white,
-                              ],
-                              stops: [0, leadingStop, trailingStop, 1],
-                            ).createShader(bounds);
-                          },
-                          child: SingleChildScrollView(
-                            key: const ValueKey('today-collection-chip-scroll'),
-                            controller: _scrollController,
-                            scrollDirection: Axis.horizontal,
-                            clipBehavior: Clip.hardEdge,
-                            child: FocusTraversalGroup(
-                              policy: OrderedTraversalPolicy(),
-                              child: AnimatedSize(
-                                duration: chipAnimationDuration,
-                                curve: OrlinMotion.curve,
-                                alignment: Alignment.centerLeft,
-                                child: Row(
-                                  children: [
-                                    for (final chip in widget.chips) ...[
-                                      _animatedChip(
-                                        chip: chip,
-                                        duration: chipAnimationDuration,
-                                      ),
-                                      if (chip != widget.chips.last)
-                                        const SizedBox(width: 8),
-                                    ],
-                                    if (widget.chips.isNotEmpty)
-                                      const SizedBox(width: _fadeWidth),
+                        SingleChildScrollView(
+                          key: const ValueKey('today-collection-chip-scroll'),
+                          controller: _scrollController,
+                          scrollDirection: Axis.horizontal,
+                          clipBehavior: Clip.hardEdge,
+                          child: FocusTraversalGroup(
+                            policy: OrderedTraversalPolicy(),
+                            child: AnimatedSize(
+                              duration: chipAnimationDuration,
+                              curve: OrlinMotion.curve,
+                              alignment: Alignment.centerLeft,
+                              child: Row(
+                                children: [
+                                  for (final chip in widget.chips) ...[
+                                    _animatedChip(
+                                      chip: chip,
+                                      duration: chipAnimationDuration,
+                                    ),
+                                    if (chip != widget.chips.last)
+                                      const SizedBox(width: 8),
                                   ],
-                                ),
+                                  if (widget.chips.isNotEmpty)
+                                    const SizedBox(width: _fadeWidth),
+                                ],
                               ),
                             ),
                           ),
@@ -19706,11 +19727,7 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
                               'today-collection-chip-leading-fade',
                             ),
                             alignment: Alignment.centerLeft,
-                            colors: [
-                              colorScheme.surface,
-                              colorScheme.surface,
-                              Colors.transparent,
-                            ],
+                            colors: [colorScheme.surface, Colors.transparent],
                             width: _fadeWidth,
                           ),
                         if (_showTrailingFade)
@@ -19719,11 +19736,7 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
                               'today-collection-chip-trailing-fade',
                             ),
                             alignment: Alignment.centerRight,
-                            colors: [
-                              Colors.transparent,
-                              colorScheme.surface,
-                              colorScheme.surface,
-                            ],
+                            colors: [Colors.transparent, colorScheme.surface],
                             width: _fadeWidth,
                           ),
                       ],
@@ -19889,7 +19902,6 @@ class _ChipScrollFade extends StatelessWidget {
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
                 colors: colors,
-                stops: const [0, 0.35, 1],
               ),
             ),
             child: SizedBox(width: width, height: 40),
