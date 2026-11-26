@@ -406,6 +406,12 @@ The primary UI unit. Everything else supports it.
   target** (not a 48dp disc: it reads as too large against an 18dp box). The
   detail-title checkbox is the same component.
 - title `bodyLarge`/`bodyMedium` `onSurface`; metadata `bodySmall` `onSurfaceVariant`
+- **Accounts never appear in task views.** The metadata line is due · list
+  only — never the CalDAV account name, even with several accounts. The same
+  holds for every surface outside Settings: Today, Lists, list cards, task
+  detail and the task editor. Accounts are set up and managed in **Settings →
+  Accounts** only; elsewhere a task is identified by its list (name + colour
+  dot), and the list is what the person filters by.
 - completed: title strikethrough, `onSurfaceVariant`, item opacity 0.6
 
 ### today grouping
@@ -755,7 +761,9 @@ second line: it changes the header's height as the filter set changes.
 1. lists that have tasks in the current view (the today/list *context*), and
 2. any currently-**selected** list (the user's *intent*),
 
-plus **All**, always pinned first as the reset. Derive (1) from a stable snapshot
+plus **All**, always pinned first as the reset. There is **no account filter** —
+the list chips are the only filter, whatever the number of accounts (§task item:
+accounts never appear in task views). Derive (1) from a stable snapshot
 (the whole view incl. completed, recomputed on view entry — not live on every
 checkbox tick, so chips don't flicker as tasks complete), and order them stably:
 selected lists that have tasks first, then the rest in list order, with a
@@ -2303,7 +2311,7 @@ and offering exactly two outcomes as radio rows:
 With no other list there is nothing to move to, so the dialog says so and only the
 destructive choice remains (still behind its confirmation). **An empty list**
 (no tasks) loses nothing, so it gets a calm one-step dialog instead — "…is no
-longer in your account and has no tasks. Remove it from this device?" with
+longer on your server and has no tasks. Remove it from this device?" with
 **Decide later** / **Remove list** (a normal filled button): no options, no
 warning, no second confirmation. When **several** lists are asked about in a row,
 each dialog's header carries a "1 of 2" subtitle and the next opens after a short
@@ -2576,6 +2584,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.37 | 2026-11 | **§task item / §chips — accounts stay in Settings.** With more than one account, Today and Lists showed a second "All accounts · Me · …" chip row above the list chips (a wrapping row, undocumented, with a different selected style), and every task's metadata, list card, list row and the task editor added the account name. All of it is removed: the list chips are the only filter, the metadata line is due · list, and accounts appear only in **Settings → Accounts**. The "List removed" dialog now says "no longer on your server" rather than naming the account |
 | 9.36 | 2026-11 | **§repeat label — the repeat chip and card spell out the days and the end.** "Every week" hid which weekdays a repeat ran on and when it stopped, so a Thursday-until-Christmas task read the same as an open-ended Monday one. The label (editor chip, task detail card, list tooltip) is now e.g. `Every week on Thu until 25/12/2026`, `Every 2 weeks on Mon, Thu for 3 occurrences`, or `Every week on every day`; daily, monthly and yearly repeats add only the end. It is plain text rather than a "Custom" chip, which would tell the reader less; because the chip text is the whole rule, screen readers announce all of it. Dates follow the date-format setting. The detail card lets this value wrap onto up to four lines (paired cards stay the same height) rather than cutting it with an ellipsis. The Repeat dialog's end-date button uses the same formatter, so the date reads identically in the dialog, chip and card. |
 | 9.35 | 2026-11 | **§repeat picker — "Ends on a date" is the last day in your own day.** The picker wrote the chosen day as `UNTIL=…T235959Z` (UTC), which is the next morning east of UTC: 25 Dec in Perth showed as 26 Dec in iOS Reminders. It now stores the bare date and sync writes the end of that day in the task zone as UTC (a `DATE` for an all-day repeat). Reading a UTC `UNTIL` back shows the day it falls on locally. Repeats saved by earlier builds keep their old rule until re-saved. Rationale: `docs/ARCHITECTURE.md` "CalDAV serialization rules". |
 | 9.34 | 2026-11 | **§repeat picker — "Weekly" repeats on the task's due weekday, not always Monday.** The weekday chips pre-selected Monday whatever the due date, so a Friday task saved as Weekly was written `FREQ=WEEKLY;BYDAY=MO` and other apps showed "every Monday" (and, per RFC 5545, a `DTSTART` that does not match the rule is undefined). With a due date the picker now pre-selects that date's weekday (a date-only due by its own day, a timed due in the device zone); with no due date it stays Monday. A rule that already has `BYDAY` is untouched. No visual change |
