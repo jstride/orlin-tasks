@@ -662,6 +662,11 @@ context; it must not introduce a second navigation into the new task's detail.
   is still the unambiguous submit action.
 - A failed save keeps the user's context and reports the error; it never navigates
   as if creation succeeded.
+- **The List field shows the list's colour dot.** It leads with the selected
+  list's filled 9px colour dot (the same dot and colour as the row's trailing
+  marker and the chip), and each option in the dropdown carries its own dot. Never
+  a generic glyph: an outlined `circle` in `primary` reads as an unchecked radio
+  button and shows green for every list.
 
 ### quick add (list view)
 
@@ -2608,6 +2613,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.39 | 2026-11 | **§task creation flow — the editor's List field leads with the list's colour dot.** It showed an outlined `primary` circle for every list (green even for a pink list, and read as an unchecked radio), and the dropdown options had no dots. The field now shows the selected list's colour dot, and every option has its own, matching the rows, chips and Lists screen (and the mute-to-theme setting) |
 | 9.38 | 2026-11 | **§view options / §chips / §FAB — compact padding fixes.** The compact view-options sheet reused the floating menu's 12dp item padding (labels at 12, dots ~19, checkboxes ~15 from the edge) and drew the menu's own rounded `surfaceContainer` inside the sheet; it now sits on the **24dp content margin**, draws no inner surface, and **scrolls** (Sort by was clipped under the sheet's height cap with many lists). The chip-row edge fade was a shader mask plus an overlay that was solid for two-thirds of its width, so chips vanished ~37dp short of the margin; it is now **one even 56dp gradient**. Compact scroll bodies end with **88dp** so the last row clears the FAB |
 | 9.37 | 2026-11 | **§task item / §chips — accounts stay in Settings.** With more than one account, Today and Lists showed a second "All accounts · Me · …" chip row above the list chips (a wrapping row, undocumented, with a different selected style), and every task's metadata, list card, list row and the task editor added the account name. All of it is removed: the list chips are the only filter, the metadata line is due · list, and accounts appear only in **Settings → Accounts**. The "List removed" dialog now says "no longer on your server" rather than naming the account |
 | 9.36 | 2026-11 | **§repeat label — the repeat chip and card spell out the days and the end.** "Every week" hid which weekdays a repeat ran on and when it stopped, so a Thursday-until-Christmas task read the same as an open-ended Monday one. The label (editor chip, task detail card, list tooltip) is now e.g. `Every week on Thu until 25/12/2026`, `Every 2 weeks on Mon, Thu for 3 occurrences`, or `Every week on every day`; daily, monthly and yearly repeats add only the end. It is plain text rather than a "Custom" chip, which would tell the reader less; because the chip text is the whole rule, screen readers announce all of it. Dates follow the date-format setting. The detail card lets this value wrap onto up to four lines (paired cards stay the same height) rather than cutting it with an ellipsis. The Repeat dialog's end-date button uses the same formatter, so the date reads identically in the dialog, chip and card. |

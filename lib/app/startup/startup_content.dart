@@ -1367,11 +1367,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
 
+    final muteToTheme =
+        (ref.read(calendarColorPreferencesControllerProvider).value ??
+                const CalendarColorPreferences())
+            .muteToTheme;
     final result = await _showPickerSurface<_TaskEditorResult>(
       context: context,
       builder: (context) {
         return _TaskEditorDialog(
           collections: collections,
+          muteToTheme: muteToTheme,
           initialTask: task,
           initialCollectionId: initialCollectionId,
           dateTimeFormatter: dateTimeFormatter,
@@ -3378,11 +3383,16 @@ class _TaskEditorDialog extends StatefulWidget {
   const _TaskEditorDialog({
     required this.collections,
     required this.dateTimeFormatter,
+    this.muteToTheme = false,
     this.initialTask,
     this.initialCollectionId,
   });
 
   final List<TaskCollection> collections;
+
+  /// Whether list colours are muted to the theme (Settings → Appearance), so
+  /// the List field's dots match the rows, chips and Lists screen.
+  final bool muteToTheme;
   final AppDateTimeFormatter dateTimeFormatter;
   final Task? initialTask;
   final String? initialCollectionId;
@@ -3402,6 +3412,21 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   int? _priority;
 
   bool get _isEditing => widget.initialTask != null;
+
+  Color _collectionColor(ColorScheme colorScheme, String collectionId) {
+    final index = widget.collections.indexWhere(
+      (collection) => collection.collectionId == collectionId,
+    );
+    if (index < 0) {
+      return colorScheme.primary;
+    }
+    return _collectionAccentColorForCollection(
+      colorScheme: colorScheme,
+      collection: widget.collections[index],
+      fallbackIndex: index,
+      muteToTheme: widget.muteToTheme,
+    );
+  }
 
   @override
   void initState() {
@@ -3579,9 +3604,15 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
                   initialValue: _collectionId,
                   decoration: _taskEditorFieldDecoration(
                     context,
-                    prefixIcon: Icon(
-                      Symbols.circle,
-                      color: colorScheme.primary,
+                    // A list is identified by its colour dot everywhere else
+                    // (rows, chips, Lists), so the field leads with the
+                    // selected list's dot rather than a generic glyph.
+                    prefixIcon: Center(
+                      widthFactor: 1,
+                      child: _IdentityDot(
+                        key: const ValueKey('task-editor-list-dot'),
+                        color: _collectionColor(colorScheme, _collectionId),
+                      ),
                     ),
                     labelText: 'List',
                   ),
@@ -3589,7 +3620,24 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
                     for (final collection in widget.collections)
                       DropdownMenuItem(
                         value: collection.collectionId,
-                        child: Text(collection.displayName),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _IdentityDot(
+                              color: _collectionColor(
+                                colorScheme,
+                                collection.collectionId,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Flexible(
+                              child: Text(
+                                collection.displayName,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                   ],
                   selectedItemBuilder: (context) => [
