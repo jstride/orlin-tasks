@@ -638,6 +638,11 @@ dismiss left, confirm right.
 - icon `add` (Material Symbols Outlined)
 - compact: bottom-right, 16 from edge. Medium/expanded: promoted to the top of
   the `NavigationRail`.
+- **compact scroll bodies clear it.** The FAB floats over the content, so every
+  scrolling page body under it (Today, Lists, Settings) ends with **88dp** of
+  bottom padding — the 56dp FAB, its 16dp offset and a 16dp gap — so the last
+  row's trailing flag and list dot can scroll out from under it (M3). Wider
+  windows have no floating FAB and keep the plain 32dp end padding.
 
 ### task creation flow
 
@@ -865,6 +870,10 @@ never wrap to a second line. When the strip overflows:
 - fade the scrolling edge: a ~48–56px `surface` → transparent gradient over the
   right edge (and the left once scrolled away from the start), `pointer-events:
   none`. The fade is the scroll cue — do **not** show a scrollbar on the strip.
+  It is **one even gradient across its whole width**, ending on the content
+  margin: no solid `surface` band inside it, and not stacked on a second fade (a
+  shader mask under an overlay). Either one cuts the chips off well short of the
+  margin — a 56px fade that is solid for its last two-thirds hides ~37px of chip.
 - **all pointer inputs must scroll it horizontally:** trackpad swipe, **mouse
   wheel translated to horizontal** (vertical wheel delta → horizontal offset when
   hovering the strip), and **click-drag** (include `PointerDeviceKind.mouse` in
@@ -897,6 +906,21 @@ row and competes with the filter chips). They live in a single **overflow menu**
   wired through; that reads as disabled. Set the checkbox `fillColor` to
   `primary` (checked) so “on” is unambiguous. Radios follow M3 defaults
   (`primary` selected ring + dot).
+
+**Compact: the same menu as a bottom sheet — on the sheet's metrics, not the
+menu's.** Below 600dp the menu opens as a modal bottom sheet (`surfaceContainerLow`,
+extra-large top corners, drag handle). The rows and section labels are the same
+widgets, but in the sheet:
+
+- they sit on the app's **24dp content margin** on both edges — section labels,
+  leading dots/checkboxes and trailing checkboxes, and the **Clear** label all share
+  it. The floating menu's 12dp item padding is a menu metric; reused inside a
+  full-width sheet it puts every edge half the margin in from the screen edge;
+- the menu draws **no surface of its own** — the sheet is the surface. A rounded
+  `surfaceContainer` panel inside the sheet is a card-in-a-sheet bug;
+- the content **scrolls**. A modal sheet is capped below the full screen height,
+  so with many lists (or large text) Sort by would otherwise be clipped out of
+  reach.
 
 This keeps the header to title + count + filter chips, and scales as view options
 grow. Filter chips (which *subset the data*) and view options (which *reshape the
@@ -2584,6 +2608,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.38 | 2026-11 | **§view options / §chips / §FAB — compact padding fixes.** The compact view-options sheet reused the floating menu's 12dp item padding (labels at 12, dots ~19, checkboxes ~15 from the edge) and drew the menu's own rounded `surfaceContainer` inside the sheet; it now sits on the **24dp content margin**, draws no inner surface, and **scrolls** (Sort by was clipped under the sheet's height cap with many lists). The chip-row edge fade was a shader mask plus an overlay that was solid for two-thirds of its width, so chips vanished ~37dp short of the margin; it is now **one even 56dp gradient**. Compact scroll bodies end with **88dp** so the last row clears the FAB |
 | 9.37 | 2026-11 | **§task item / §chips — accounts stay in Settings.** With more than one account, Today and Lists showed a second "All accounts · Me · …" chip row above the list chips (a wrapping row, undocumented, with a different selected style), and every task's metadata, list card, list row and the task editor added the account name. All of it is removed: the list chips are the only filter, the metadata line is due · list, and accounts appear only in **Settings → Accounts**. The "List removed" dialog now says "no longer on your server" rather than naming the account |
 | 9.36 | 2026-11 | **§repeat label — the repeat chip and card spell out the days and the end.** "Every week" hid which weekdays a repeat ran on and when it stopped, so a Thursday-until-Christmas task read the same as an open-ended Monday one. The label (editor chip, task detail card, list tooltip) is now e.g. `Every week on Thu until 25/12/2026`, `Every 2 weeks on Mon, Thu for 3 occurrences`, or `Every week on every day`; daily, monthly and yearly repeats add only the end. It is plain text rather than a "Custom" chip, which would tell the reader less; because the chip text is the whole rule, screen readers announce all of it. Dates follow the date-format setting. The detail card lets this value wrap onto up to four lines (paired cards stay the same height) rather than cutting it with an ellipsis. The Repeat dialog's end-date button uses the same formatter, so the date reads identically in the dialog, chip and card. |
 | 9.35 | 2026-11 | **§repeat picker — "Ends on a date" is the last day in your own day.** The picker wrote the chosen day as `UNTIL=…T235959Z` (UTC), which is the next morning east of UTC: 25 Dec in Perth showed as 26 Dec in iOS Reminders. It now stores the bare date and sync writes the end of that day in the task zone as UTC (a `DATE` for an all-day repeat). Reading a UTC `UNTIL` back shows the day it falls on locally. Repeats saved by earlier builds keep their old rule until re-saved. Rationale: `docs/ARCHITECTURE.md` "CalDAV serialization rules". |

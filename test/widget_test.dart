@@ -5191,8 +5191,13 @@ void main() {
     final mediumFadeGradient =
         (mediumFadeBox.decoration as BoxDecoration).gradient! as LinearGradient;
     expect(tester.getSize(find.byWidget(mediumFadeBox)).width, 56);
-    expect(mediumFadeGradient.colors.last, colorScheme.surface);
-    expect(mediumFadeGradient.stops, const [0, 0.35, 1]);
+    // One even fade across the whole 56dp: no solid band that would hide the
+    // chips short of the content margin.
+    expect(mediumFadeGradient.colors, [
+      Colors.transparent,
+      colorScheme.surface,
+    ]);
+    expect(mediumFadeGradient.stops, isNull);
   });
 
   testWidgets('today normalizes a persisted all-list filter to All', (
@@ -10368,11 +10373,45 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // Compact floats the add FAB over the list, so the end of the scroll
+    // reserves room for the last row to clear it.
+    final todayList = tester.widget<ListView>(
+      find.byKey(const PageStorageKey<String>('today-task-list-scroll')),
+    );
+    expect((todayList.padding! as EdgeInsets).bottom, 88);
+
     // Today's view options open as a bottom sheet on compact.
     await tester.tap(find.byKey(const ValueKey('today-view-options-button')));
     await tester.pumpAndSettle();
+    final sheet = find.byKey(const ValueKey('today-view-options-sheet'));
+    expect(sheet, findsOneWidget);
+
+    // The sheet sits on the app's 24dp content margin (not the floating
+    // menu's 12dp), draws no second surface inside the sheet, and scrolls so
+    // every section stays reachable under the sheet's height cap.
+    expect(tester.getTopLeft(find.text('VIEW')).dx, 24);
     expect(
-      find.byKey(const ValueKey('today-view-options-sheet')),
+      tester
+          .getTopLeft(
+            find.byKey(const ValueKey('app-menu-checkbox-Show completed')),
+          )
+          .dx,
+      24,
+    );
+    expect(
+      tester
+          .getTopRight(
+            find.byKey(const ValueKey('app-menu-row-trailing-show-completed')),
+          )
+          .dx,
+      500 - 24,
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.byType(Material)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.byType(Scrollable)),
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('sheet-drag-handle')), findsOneWidget);
