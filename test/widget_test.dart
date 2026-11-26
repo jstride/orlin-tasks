@@ -2463,6 +2463,20 @@ void main() {
       isTrue,
     );
     expect(tester.getSize(statusHeader).height, 36);
+    // The status readout matches the action labels' 14 size (regular weight —
+    // it is a readout, not an action) and wraps rather than truncating a
+    // warning after a few words.
+    final statusLabel = tester.widget<Text>(
+      find.byKey(const ValueKey('sync-popover-status-label')),
+    );
+    final actionLabel = tester.widget<Text>(find.text('Sync now'));
+    final actionStyle = DefaultTextStyle.of(
+      tester.element(find.text('Sync now')),
+    ).style.merge(actionLabel.style);
+    expect(statusLabel.style?.fontSize, 14);
+    expect(statusLabel.style?.fontSize, actionStyle.fontSize);
+    expect(statusLabel.style?.fontWeight, FontWeight.w400);
+    expect(statusLabel.maxLines, 3);
     final popoverSurface = find.byKey(
       const ValueKey('sync-glance-popover-surface'),
     );
@@ -10380,6 +10394,23 @@ void main() {
     );
     expect((todayList.padding! as EdgeInsets).bottom, 88);
 
+    // Header controls sit on the title's optical centre — 2dp below its line
+    // box, onto the lowercase x-height band — and the supporting line has
+    // clear air under the title (DESIGN.md §page header).
+    final todayTitle = find.text('Today').first;
+    final todayOptions = find.byKey(
+      const ValueKey('today-view-options-button'),
+    );
+    expect(
+      tester.getCenter(todayOptions).dy - tester.getCenter(todayTitle).dy,
+      closeTo(2, 0.1),
+    );
+    final todaySummary = find.textContaining(' · ').first;
+    expect(
+      tester.getTopLeft(todaySummary).dy - tester.getBottomLeft(todayTitle).dy,
+      greaterThanOrEqualTo(5.5),
+    );
+
     // Today's view options open as a bottom sheet on compact.
     await tester.tap(find.byKey(const ValueKey('today-view-options-button')));
     await tester.pumpAndSettle();
@@ -10730,6 +10761,139 @@ void main() {
     );
     expect(moreActionsMenuRect.right, closeTo(moreActionsButtonRect.right, 4));
   });
+
+  testWidgets(
+    'compact task detail shows each edit at once and never reverts an earlier one',
+    (tester) async {
+      tester.view.physicalSize = const Size(500, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final accountRepository = SqliteAccountRepository(database: database);
+      final taskRepository = SqliteTaskRepository(database: database);
+      final now = DateTime.utc(2026, 6, 23, 10);
+      const accountId = 'account-1';
+      const collectionId = 'personal';
+      final account = CalDavAccount(
+        accountId: accountId,
+        displayName: 'Fastmail',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      await accountRepository.saveAccount(account);
+      await taskRepository.saveRemoteSnapshot(
+        collections: [
+          TaskCollection(
+            collectionId: collectionId,
+            accountId: accountId,
+            displayName: 'Personal',
+            collectionUrl: Uri.parse('https://caldav.example.com/personal/'),
+          ),
+        ],
+        tasks: [
+          Task(
+            localId: 'task-1',
+            accountId: accountId,
+            collectionId: collectionId,
+            uid: 'task-1@example.com',
+            title: 'Pack a bag',
+            status: TaskStatus.needsAction,
+            etag: '"v1"',
+            createdAt: now,
+            updatedAt: now,
+            syncStatus: TaskSyncStatus.synced,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskSyncServiceProvider.overrideWith((ref) async {
+              return _SuccessfulTaskSyncService();
+            }),
+          ],
+          child: MaterialApp(
+            theme: OrlinTheme.light,
+            darkTheme: OrlinTheme.dark,
+            home: HomeScreen(account: account),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lists').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Personal').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pack a bag').first);
+      await tester.pumpAndSettle();
+
+      Finder tileFor(String label) => find
+          .ancestor(of: find.text(label), matching: find.byType(InkWell))
+          .first;
+      expect(
+        find.descendant(of: tileFor('Due'), matching: find.text('None')),
+        findsOneWidget,
+      );
+
+      // Schedule it from the full-screen detail page.
+      await tester.tap(tileFor('Due'));
+      await tester.pumpAndSettle();
+      // The Time switch's track ends on the same edge as the Quick set rows
+      // (no M3 side padding left over) and keeps its 48dp target height.
+      final timeSwitch = find.byKey(const ValueKey('schedule-time-switch'));
+      final morning = find.ancestor(
+        of: find.text('Morning'),
+        matching: find.byType(OutlinedButton),
+      );
+      expect(
+        tester.getRect(timeSwitch).right,
+        closeTo(tester.getRect(morning).right, 0.1),
+      );
+      expect(tester.getSize(timeSwitch).height, greaterThanOrEqualTo(48));
+
+      await tester.tap(find.byKey(const ValueKey('schedule-day-25')));
+      await tester.pumpAndSettle();
+      final scheduleSave = find.widgetWithText(FilledButton, 'Save').last;
+      await tester.ensureVisible(scheduleSave);
+      await tester.pumpAndSettle();
+      await tester.tap(scheduleSave);
+      await tester.pumpAndSettle();
+
+      // The open page follows the saved task rather than the copy it opened
+      // with: the new due shows without leaving the page.
+      expect(find.text('Pack a bag'), findsWidgets);
+      expect(
+        find.descendant(of: tileFor('Due'), matching: find.text('None')),
+        findsNothing,
+      );
+
+      // A second edit from the same page keeps the first.
+      await tester.tap(tileFor('Priority'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('priority-option-1')));
+      await tester.pumpAndSettle();
+      final save = find.widgetWithText(FilledButton, 'Save');
+      if (save.evaluate().isNotEmpty) {
+        await tester.ensureVisible(save.last);
+        await tester.pumpAndSettle();
+        await tester.tap(save.last);
+        await tester.pumpAndSettle();
+      }
+
+      final tasks =
+          (await taskRepository.loadTasks() as Success<List<Task>>).value;
+      final saved = tasks.single;
+      expect(saved.dueAt, isNotNull);
+      expect(saved.dueAt!.toLocal().day, 25);
+      expect(saved.priority, 1);
+    },
+  );
 
   testWidgets(
     'today retains task detail when a due-date edit removes the selected row',

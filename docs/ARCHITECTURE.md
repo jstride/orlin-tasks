@@ -469,6 +469,13 @@ How conflicts and ETags behave today:
   return the new ETag, the client asks for it (PROPFIND `getetag`); if that also
   fails the ETag is cleared rather than kept, because a stale `If-Match` would be
   rejected and look like a server conflict on the next edit.
+- A detail edit (title, notes, list, due, repeat, reminder, priority, Undo of a
+  due change) is applied to the **latest stored copy** of the task, taking only
+  the fields that edit owns (`_mergeDetailEdit`). The UI may hold an older
+  snapshot — an open detail page, an Undo snackbar — and saving that whole
+  snapshot would revert earlier edits and send an outdated ETag, which the
+  server rejects as a conflict. The compact task-detail page also follows the
+  live cached task by `localId`, so it never shows a stale copy.
 
 - A push the server refuses for good (HTTP 404 / 405 / 410 — typically a task
   created in a list that no longer exists) does **not** abort the sync. The task is

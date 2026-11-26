@@ -194,6 +194,18 @@ const double _desktopSettingsListPaneWidth = 300;
 const double _pageHeaderTopOffset = 28;
 const double _pageHeaderTitleRowHeight = 40;
 const double _pageHeaderSupportingRowHeight = 24;
+
+/// Controls that share a row with a `headlineMedium` page title are centred on
+/// its line box, which is its cap height. Most titles are mostly lowercase
+/// ("Today", "Your lists"), and their visual centre is the x-height band,
+/// about 2.5dp lower. This drops the controls onto that optical centre
+/// (DESIGN.md §page header — one optical centre). Task detail, whose title
+/// is a wrapping task name with its own checkbox, aligns its controls itself.
+const double _pageHeaderControlOpticalDrop = 2;
+
+/// The space above a page header's supporting line. The line is 20 tall in its
+/// 24dp row, so this takes the row's spare space and nothing below moves.
+const double _pageHeaderSupportingGap = 4;
 const double _menuHeaderHeight = 36;
 
 _WindowSizeClass _windowSizeClassForWidth(double width) {
@@ -2069,15 +2081,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final latestTask = await _latestTaskSnapshot(repository, task.localId);
     final taskToSave = latestTask == null
         ? task
-        : task.copyWith(
-            title: source == 'title' ? task.title : latestTask.title,
-            description: source == 'notes'
-                ? task.description
-                : latestTask.description,
-            clearDescription: source == 'notes'
-                ? task.description == null
-                : latestTask.description == null,
-          );
+        : _mergeDetailEdit(latest: latestTask, edited: task, source: source);
     final now = DateTime.now().toUtc();
     final result = await repository.updateTask(
       taskToSave.copyWith(
@@ -4029,6 +4033,68 @@ DateTime? _reminderFollowingDue({
 
 /// [task] with a new due date, its reminder moved along with it. [dateOnly] says
 /// whether [dueAt] is a calendar day rather than an instant.
+/// Applies one detail edit to the latest stored copy of the task.
+///
+/// The edited task may have been built from an older snapshot (an open detail
+/// page, an Undo snackbar). Only the fields the edit [source] owns are taken
+/// from it; everything else — the other fields, the ETag and the sync
+/// metadata — comes from [latest]. A stale snapshot therefore can never revert
+/// an earlier edit or send an outdated `If-Match` to the server.
+Task _mergeDetailEdit({
+  required Task latest,
+  required Task edited,
+  required String source,
+}) {
+  return switch (source) {
+    'title' => latest.copyWith(title: edited.title),
+    'notes' => latest.copyWith(
+      description: edited.description,
+      clearDescription: edited.description == null,
+    ),
+    'update-list' => latest.copyWith(collectionId: edited.collectionId),
+    'update-due' || 'undo-due' => latest.copyWith(
+      dueAt: edited.dueAt,
+      dueIsDateOnly: edited.dueIsDateOnly,
+      clearDueAt: edited.dueAt == null,
+      reminderAt: edited.reminderAt,
+      clearReminderAt: edited.reminderAt == null,
+    ),
+    'update-repeat' => latest.copyWith(
+      recurrenceRule: edited.recurrenceRule,
+      clearRecurrenceRule: edited.recurrenceRule == null,
+    ),
+    'update-reminder' => latest.copyWith(
+      reminderAt: edited.reminderAt,
+      clearReminderAt: edited.reminderAt == null,
+    ),
+    'update-priority' => latest.copyWith(
+      priority: edited.priority,
+      clearPriority: edited.priority == null,
+    ),
+    _ => _unknownDetailEdit(latest: latest, edited: edited, source: source),
+  };
+}
+
+/// Fallback for an edit source [_mergeDetailEdit] does not know: keep the
+/// edited fields but always send the latest sync metadata.
+Task _unknownDetailEdit({
+  required Task latest,
+  required Task edited,
+  required String source,
+}) {
+  assert(false, 'Add "$source" to _mergeDetailEdit.');
+  return edited.copyWith(
+    remoteUri: latest.remoteUri,
+    etag: latest.etag,
+    clearEtag: latest.etag == null,
+    lastSyncedAt: latest.lastSyncedAt,
+    clearLastSyncedAt: latest.lastSyncedAt == null,
+    syncStatus: latest.syncStatus,
+    sourceCalendarData: latest.sourceCalendarData,
+    clearSourceCalendarData: latest.sourceCalendarData == null,
+  );
+}
+
 Task _taskWithDue(
   Task task,
   DateTime? dueAt, {
@@ -4376,16 +4442,25 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.allowDateOnly) ...[
-          Row(
-            children: [
-              Expanded(child: Text('Time', style: theme.textTheme.labelSmall)),
-              Switch(
-                value: _hasTime,
-                onChanged: (value) => setState(() => _hasTime = value),
-              ),
-            ],
+          // The switch drops M3's 4dp side padding so its track ends on the
+          // content edge with the Quick set rows; it stays 48dp tall, and the
+          // 4dp gap below makes label → time boxes match the other sections.
+          MergeSemantics(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('Time', style: theme.textTheme.labelSmall),
+                ),
+                Switch(
+                  key: const ValueKey('schedule-time-switch'),
+                  padding: EdgeInsets.zero,
+                  value: _hasTime,
+                  onChanged: (value) => setState(() => _hasTime = value),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 4),
           if (!_hasTime)
             _AllDayTimePanel(onTap: () => setState(() => _hasTime = true)),
           if (!_hasTime) const SizedBox.shrink(),
@@ -8231,20 +8306,19 @@ class _TodayHome extends StatelessWidget {
       context: context,
       task: task,
       completionViewState: taskCompletionViewState,
-      collectionName: _collectionNameFor(task),
-      collectionColor: _collectionColorFor(context, task),
+      collectionNameFor: _collectionNameFor,
+      collectionColorFor: _collectionColorFor,
       dateTimeFormatter: dateTimeFormatter,
-      onEditList: () => onTaskListEdited(task),
-      onEditDue: () => onTaskDueEdited(task),
-      onEditRepeat: () => onTaskRepeatEdited(task),
-      onEditReminder: () => onTaskReminderEdited(task),
-      onEditPriority: () => onTaskPriorityEdited(task),
-      onDuplicate: () => onTaskDuplicated(task),
-      onTitleChanged: (title) => onTaskTitleEdited(task, title),
-      onNotesChanged: (notes) => onTaskNotesEdited(task, notes),
-      onToggleCompleted: (isCompleted) =>
-          onTaskCompletionToggled(task, isCompleted: isCompleted),
-      onDelete: () => onTaskDeleted(task),
+      onEditList: onTaskListEdited,
+      onEditDue: onTaskDueEdited,
+      onEditRepeat: onTaskRepeatEdited,
+      onEditReminder: onTaskReminderEdited,
+      onEditPriority: onTaskPriorityEdited,
+      onDuplicate: onTaskDuplicated,
+      onTitleChanged: onTaskTitleEdited,
+      onNotesChanged: onTaskNotesEdited,
+      onToggleCompleted: onTaskCompletionToggled,
+      onDelete: onTaskDeleted,
       onRetrySync: onSync,
       isSyncing: isSyncing,
     );
@@ -10205,20 +10279,19 @@ class _ListsHome extends StatelessWidget {
       context: context,
       task: task,
       completionViewState: taskCompletionViewState,
-      collectionName: _collectionNameFor(task),
-      collectionColor: _collectionColorFor(context, task),
+      collectionNameFor: _collectionNameFor,
+      collectionColorFor: _collectionColorFor,
       dateTimeFormatter: dateTimeFormatter,
-      onEditList: () => onTaskListEdited(task),
-      onEditDue: () => onTaskDueEdited(task),
-      onEditRepeat: () => onTaskRepeatEdited(task),
-      onEditReminder: () => onTaskReminderEdited(task),
-      onEditPriority: () => onTaskPriorityEdited(task),
-      onDuplicate: () => onTaskDuplicated(task),
-      onTitleChanged: (title) => onTaskTitleEdited(task, title),
-      onNotesChanged: (notes) => onTaskNotesEdited(task, notes),
-      onToggleCompleted: (isCompleted) =>
-          onTaskCompletionToggled(task, isCompleted: isCompleted),
-      onDelete: () => onTaskDeleted(task),
+      onEditList: onTaskListEdited,
+      onEditDue: onTaskDueEdited,
+      onEditRepeat: onTaskRepeatEdited,
+      onEditReminder: onTaskReminderEdited,
+      onEditPriority: onTaskPriorityEdited,
+      onDuplicate: onTaskDuplicated,
+      onTitleChanged: onTaskTitleEdited,
+      onNotesChanged: onTaskNotesEdited,
+      onToggleCompleted: onTaskCompletionToggled,
+      onDelete: onTaskDeleted,
       onRetrySync: onSync,
       isSyncing: isSyncing,
     );
@@ -15126,11 +15199,13 @@ class _SyncGlancePopover extends StatelessWidget {
             key: const ValueKey('sync-popover-status-header'),
             constraints: const BoxConstraints(minHeight: _menuHeaderHeight),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
                     width: 24,
+                    height: 20,
                     child: Center(
                       child: Icon(
                         _syncStateIcon(syncState),
@@ -15149,11 +15224,16 @@ class _SyncGlancePopover extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        // bodyMedium: the same 14 size as the action
+                        // labels, regular weight because it is a readout,
+                        // not an action. A warning wraps rather than being
+                        // cut to "Sync completed with warnin…".
                         Text(
+                          key: const ValueKey('sync-popover-status-label'),
                           _syncStateDetailLabel(syncState),
-                          maxLines: 1,
+                          maxLines: 3,
                           overflow: TextOverflow.ellipsis,
-                          style: textTheme.labelSmall?.copyWith(
+                          style: textTheme.bodyMedium?.copyWith(
                             color: isFailed
                                 ? colorScheme.error
                                 : colorScheme.onSurfaceVariant,
@@ -15700,7 +15780,15 @@ class _PageHeader extends StatelessWidget {
               height: supportingRowHeight,
               child: supporting == null
                   ? null
-                  : Align(alignment: Alignment.topLeft, child: supporting),
+                  : Padding(
+                      padding: const EdgeInsets.only(
+                        top: _pageHeaderSupportingGap,
+                      ),
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: supporting,
+                      ),
+                    ),
             ),
           ],
         );
@@ -15735,7 +15823,13 @@ class _PageHeader extends StatelessWidget {
                   children: [
                     if (effectiveLeading != null)
                       Padding(
-                        padding: EdgeInsets.only(top: lift),
+                        padding: EdgeInsets.only(
+                          top:
+                              lift +
+                              (overlayTrailingActions
+                                  ? 0
+                                  : _pageHeaderControlOpticalDrop),
+                        ),
                         child: effectiveLeading,
                       ),
                     if (leading != null) const SizedBox(width: 8),
@@ -15764,7 +15858,12 @@ class _PageHeader extends StatelessWidget {
                     ),
                     if (!overlayTrailingActions &&
                         effectiveTrailingActions.isNotEmpty)
-                      trailingGroup(),
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          top: _pageHeaderControlOpticalDrop,
+                        ),
+                        child: trailingGroup(),
+                      ),
                   ],
                 ),
         );
@@ -17121,64 +17220,87 @@ class _TaskSyncRetryPanel extends StatelessWidget {
   }
 }
 
+/// Opens the full-screen task detail on compact windows.
+///
+/// The page follows the live cached task (by `localId`) rather than the
+/// snapshot it was opened with, so an edit made from the page — a new due
+/// date, list or title — shows straight away, and every action receives the
+/// current task, never a stale copy.
 Future<void> _openCompactTaskDetail({
   required BuildContext context,
   required Task task,
   required _TaskCompletionViewState completionViewState,
-  required String collectionName,
-  required Color collectionColor,
+  required String Function(Task task) collectionNameFor,
+  required Color Function(BuildContext context, Task task) collectionColorFor,
   required AppDateTimeFormatter dateTimeFormatter,
-  required VoidCallback onEditList,
-  required VoidCallback onEditDue,
-  required VoidCallback onEditRepeat,
-  required VoidCallback onEditReminder,
-  required VoidCallback onEditPriority,
-  required VoidCallback onDuplicate,
-  required Future<void> Function(String title) onTitleChanged,
-  required Future<void> Function(String notes) onNotesChanged,
-  required Future<bool> Function(bool isCompleted) onToggleCompleted,
-  required VoidCallback onDelete,
+  required ValueChanged<Task> onEditList,
+  required ValueChanged<Task> onEditDue,
+  required ValueChanged<Task> onEditRepeat,
+  required ValueChanged<Task> onEditReminder,
+  required ValueChanged<Task> onEditPriority,
+  required ValueChanged<Task> onDuplicate,
+  required Future<void> Function(Task task, String title) onTitleChanged,
+  required Future<void> Function(Task task, String notes) onNotesChanged,
+  required Future<bool> Function(Task task, {required bool isCompleted})
+  onToggleCompleted,
+  required ValueChanged<Task> onDelete,
   required VoidCallback onRetrySync,
   required bool isSyncing,
 }) {
   final bulkSelectionScope = _BulkSelectionScope.maybeOf(context);
+  var current = task;
   return Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (context) => _preserveBulkSelectionScope(
         bulkSelectionScope,
-        Scaffold(
-          body: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                kAppHorizontalContentMargin,
-                0,
-                kAppHorizontalContentMargin,
-                32,
+        Consumer(
+          builder: (context, ref, _) {
+            final tasks = ref.watch(cachedTaskChangesProvider).value;
+            if (tasks != null) {
+              for (final candidate in tasks) {
+                if (candidate.localId == task.localId) {
+                  current = candidate;
+                  break;
+                }
+              }
+            }
+            final live = current;
+            return Scaffold(
+              body: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    kAppHorizontalContentMargin,
+                    0,
+                    kAppHorizontalContentMargin,
+                    32,
+                  ),
+                  child: _TaskDetailPane(
+                    task: live,
+                    completionViewState: completionViewState,
+                    collectionName: collectionNameFor(live),
+                    collectionColor: collectionColorFor(context, live),
+                    dateTimeFormatter: dateTimeFormatter,
+                    onEditList: () => onEditList(current),
+                    onEditDue: () => onEditDue(current),
+                    onEditRepeat: () => onEditRepeat(current),
+                    onEditReminder: () => onEditReminder(current),
+                    onEditPriority: () => onEditPriority(current),
+                    onDuplicate: () => onDuplicate(current),
+                    onTitleChanged: (title) => onTitleChanged(current, title),
+                    onNotesChanged: (notes) => onNotesChanged(current, notes),
+                    onToggleCompleted: (isCompleted) =>
+                        onToggleCompleted(current, isCompleted: isCompleted),
+                    onDelete: () => onDelete(current),
+                    onRetrySync: onRetrySync,
+                    isSyncing: isSyncing,
+                    onClose: () => Navigator.of(context).pop(),
+                    leadingIcon: Symbols.arrow_back,
+                    leadingTooltip: 'Back',
+                  ),
+                ),
               ),
-              child: _TaskDetailPane(
-                task: task,
-                completionViewState: completionViewState,
-                collectionName: collectionName,
-                collectionColor: collectionColor,
-                dateTimeFormatter: dateTimeFormatter,
-                onEditList: onEditList,
-                onEditDue: onEditDue,
-                onEditRepeat: onEditRepeat,
-                onEditReminder: onEditReminder,
-                onEditPriority: onEditPriority,
-                onDuplicate: onDuplicate,
-                onTitleChanged: onTitleChanged,
-                onNotesChanged: onNotesChanged,
-                onToggleCompleted: onToggleCompleted,
-                onDelete: onDelete,
-                onRetrySync: onRetrySync,
-                isSyncing: isSyncing,
-                onClose: () => Navigator.of(context).pop(),
-                leadingIcon: Symbols.arrow_back,
-                leadingTooltip: 'Back',
-              ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     ),
