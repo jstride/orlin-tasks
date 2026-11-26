@@ -779,7 +779,7 @@ void main() {
     expect(find.byKey(const ValueKey('today-column-layout')), findsOneWidget);
   });
 
-  testWidgets('multi-account home switches account filter and settings cards', (
+  testWidgets('multi-account home keeps accounts out of the task views', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -875,10 +875,13 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('today-detail-drawer-close')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Work').first);
-    await tester.pumpAndSettle();
 
-    expect(find.text('Personal errand'), findsNothing);
+    // Accounts are a Settings concern: no account filter chips and no account
+    // names in task metadata, even with more than one account.
+    expect(find.text('All accounts'), findsNothing);
+    expect(find.text('Personal'), findsNothing);
+    expect(find.text('Work'), findsNothing);
+    expect(find.text('Personal errand'), findsWidgets);
     expect(find.text('Work follow-up'), findsWidgets);
 
     await tester.tap(find.text('Settings').first);
@@ -11707,10 +11710,7 @@ void main() {
 
       expect(find.byKey(const ValueKey('removed-list-dialog')), findsOneWidget);
       expect(find.text('List removed'), findsOneWidget);
-      expect(
-        find.textContaining('no longer in your Fastmail account'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('no longer on your server'), findsOneWidget);
       expect(find.textContaining('2 tasks on this device'), findsOneWidget);
       expect(
         find.textContaining('1 of them with a change that has not synced'),

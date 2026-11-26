@@ -512,7 +512,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   _SettingsSection _settingsSection = _SettingsSection.accounts;
   bool _isSettingsSectionOpen = false;
   String? _selectedTaskId;
-  String? _selectedAccountId;
   String? _selectedListId;
   String? _lastSelectedListId;
   _SmartListType? _selectedSmartListType;
@@ -525,7 +524,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final Set<String> _departingTaskIds = {};
   final _taskCompletionViewState = _TaskCompletionViewState();
   final _bulkSelectionController = _BulkSelectionController();
-  String? _todayChipSnapshotAccountId;
   List<String>? _todayChipSnapshotCollectionIds;
   Set<String>? _todayActiveFilterOverride;
   bool _isPeekingAllTodayLists = false;
@@ -579,7 +577,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (!mounted || !next.hasValue || next.value == previous?.value) {
         return;
       }
-      _todayChipSnapshotAccountId = null;
       _todayChipSnapshotCollectionIds = null;
     });
 
@@ -645,19 +642,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               _rehydrateNotifications(data.tasks, value, dateTimeFormatter);
             }
             _scheduleSyncStateFromTasks(data.tasks);
-            final accountCollections = _filterCollections(
-              data.collections,
-              _selectedAccountId,
-            );
             final hiddenCollectionIds =
                 listVisibilityPreferences.hiddenCollectionIds;
-            final filteredCollections = accountCollections
+            final filteredCollections = data.collections
                 .where(
                   (collection) =>
                       !hiddenCollectionIds.contains(collection.collectionId),
                 )
                 .toList(growable: false);
-            final filteredTasks = _filterTasks(data.tasks, _selectedAccountId)
+            final filteredTasks = data.tasks
                 .where(
                   (task) =>
                       task.syncStatus != TaskSyncStatus.pendingDelete &&
@@ -726,7 +719,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               tasks: filteredTasks,
               destination: _destination,
               selectedTaskId: _selectedTaskId,
-              selectedAccountId: _selectedAccountId,
               todayViewPreferences: effectiveTodayViewPreferences,
               savedTodayListFilter: savedTodayListFilter,
               isPeekingAllTodayLists: isPeekingAllTodayLists,
@@ -840,7 +832,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onTodayShowCompletedChanged: todayViewController.setShowCompleted,
               onTodaySortModeChanged: todayViewController.setSortMode,
               onBrowseLists: () => _selectDestination(_HomeDestination.lists),
-              onAccountFilterChanged: _setAccountFilter,
               onListSelected: (collection) {
                 _bulkSelectionController.clear();
                 setState(() {
@@ -878,7 +869,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onListHidden: (collection) {
                 setState(() {
                   _selectedTaskId = null;
-                  _todayChipSnapshotAccountId = null;
                   _todayChipSnapshotCollectionIds = null;
                   if (_selectedListId == collection.collectionId) {
                     _selectedListId = null;
@@ -890,7 +880,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               },
               onListUnhidden: (collectionId) {
                 setState(() {
-                  _todayChipSnapshotAccountId = null;
                   _todayChipSnapshotCollectionIds = null;
                 });
                 unawaited(listVisibilityController.unhide(collectionId));
@@ -1001,27 +990,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         );
       },
     );
-  }
-
-  List<TaskCollection> _filterCollections(
-    List<TaskCollection> collections,
-    String? accountId,
-  ) {
-    if (accountId == null) {
-      return collections;
-    }
-    return collections
-        .where((collection) => collection.accountId == accountId)
-        .toList(growable: false);
-  }
-
-  List<Task> _filterTasks(List<Task> tasks, String? accountId) {
-    if (accountId == null) {
-      return tasks;
-    }
-    return tasks
-        .where((task) => task.accountId == accountId)
-        .toList(growable: false);
   }
 
   void _scheduleSyncStateFromTasks(List<Task> tasks) {
@@ -1233,8 +1201,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     List<Task> tasks,
     AppDateTimeFormatter dateTimeFormatter,
   ) {
-    if (_todayChipSnapshotCollectionIds != null &&
-        _todayChipSnapshotAccountId == _selectedAccountId) {
+    if (_todayChipSnapshotCollectionIds != null) {
       return _todayChipSnapshotCollectionIds!;
     }
 
@@ -1252,7 +1219,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         .map((collection) => collection.collectionId)
         .toList(growable: false);
 
-    _todayChipSnapshotAccountId = _selectedAccountId;
     _todayChipSnapshotCollectionIds = snapshot;
     return snapshot;
   }
@@ -1267,17 +1233,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         (due != null && dateTimeFormatter.isSameDisplayDay(due, today)) ||
         (task.reminderAt != null &&
             dateTimeFormatter.isSameDisplayDay(task.reminderAt!, today));
-  }
-
-  void _setAccountFilter(String? accountId) {
-    setState(() {
-      _selectedAccountId = accountId;
-      _selectedListId = null;
-      _selectedTaskId = null;
-      _todayChipSnapshotAccountId = null;
-      _todayChipSnapshotCollectionIds = null;
-    });
-    unawaited(_clearTodayListFilter());
   }
 
   Future<void> _openAddAccountDialog() async {
@@ -1409,10 +1364,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       builder: (context) {
         return _TaskEditorDialog(
           collections: collections,
-          accountNames: {
-            for (final account in widget.allAccounts)
-              account.accountId: account.displayName,
-          },
           initialTask: task,
           initialCollectionId: initialCollectionId,
           dateTimeFormatter: dateTimeFormatter,
@@ -2619,12 +2570,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     _log.info('Removed account account=${account.accountId}');
     setState(() {
-      if (_selectedAccountId == account.accountId) {
-        _selectedAccountId = null;
-      }
       _selectedListId = null;
       _selectedTaskId = null;
-      _todayChipSnapshotAccountId = null;
       _todayChipSnapshotCollectionIds = null;
       _accountSyncStatuses.remove(account.accountId);
     });
@@ -3040,7 +2987,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         context: context,
         builder: (context) => _RemovedListDialog(
           removed: removed,
-          accountName: account.displayName,
           otherLists: otherLists,
           position: index + 1,
           total: pending.length,
@@ -3235,7 +3181,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
       _destination = destination;
       if (destination == _HomeDestination.today) {
-        _todayChipSnapshotAccountId = null;
         _todayChipSnapshotCollectionIds = null;
         _todayActiveFilterOverride = null;
         _isPeekingAllTodayLists = false;
@@ -3424,14 +3369,12 @@ class _TaskEditorResult {
 class _TaskEditorDialog extends StatefulWidget {
   const _TaskEditorDialog({
     required this.collections,
-    required this.accountNames,
     required this.dateTimeFormatter,
     this.initialTask,
     this.initialCollectionId,
   });
 
   final List<TaskCollection> collections;
-  final Map<String, String> accountNames;
   final AppDateTimeFormatter dateTimeFormatter;
   final Task? initialTask;
   final String? initialCollectionId;
@@ -3542,14 +3485,6 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final selectedCollection = widget.collections.firstWhere(
-      (collection) => collection.collectionId == _collectionId,
-      orElse: () => widget.collections.first,
-    );
-    final selectedAccountName = widget.accountNames.length > 1
-        ? widget.accountNames[selectedCollection.accountId]
-        : null;
-
     return _PickerSurface(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 600),
@@ -3677,16 +3612,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
                 const SizedBox(height: 28),
                 Row(
                   children: [
-                    if (selectedAccountName == null)
-                      const Spacer()
-                    else
-                      Expanded(
-                        child: Text(
-                          selectedAccountName,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
+                    const Spacer(),
                     TextButton(
                       onPressed: () => Navigator.of(context).pop(),
                       child: const Text('Cancel'),
@@ -4897,14 +4823,12 @@ class _RemovedListChoice {
 class _RemovedListDialog extends StatefulWidget {
   const _RemovedListDialog({
     required this.removed,
-    required this.accountName,
     required this.otherLists,
     this.position = 1,
     this.total = 1,
   });
 
   final RemovedTaskList removed;
-  final String accountName;
 
   /// Which list this is of how many being asked about in a row ("1 of 2"), so
   /// a second dialog right after the first is not mistaken for the same one.
@@ -4929,9 +4853,8 @@ class _RemovedListDialogState extends State<_RemovedListDialog> {
     if (_isEmpty) {
       // Nothing to lose, so no options and no warning — just say what is
       // happening to the list.
-      return '"${removed.collection.displayName}" is no longer in your '
-          '${widget.accountName} account and has no tasks. Remove it from this '
-          'device?';
+      return '"${removed.collection.displayName}" is no longer on your '
+          'server and has no tasks. Remove it from this device?';
     }
     final tasks = removed.taskCount == 1
         ? '1 task'
@@ -4941,8 +4864,8 @@ class _RemovedListDialogState extends State<_RemovedListDialog> {
       1 => ', 1 of them with a change that has not synced',
       final count => ', $count of them with changes that have not synced',
     };
-    return '"${removed.collection.displayName}" is no longer in your '
-        '${widget.accountName} account, so it cannot sync. It still has '
+    return '"${removed.collection.displayName}" is no longer on your '
+        'server, so it cannot sync. It still has '
         '$tasks on this device$unsynced. Nothing is deleted until you choose.';
   }
 
@@ -7232,7 +7155,6 @@ class _HomeDestinationView extends StatelessWidget {
     required this.tasks,
     required this.destination,
     required this.selectedTaskId,
-    required this.selectedAccountId,
     required this.todayViewPreferences,
     required this.savedTodayListFilter,
     required this.isPeekingAllTodayLists,
@@ -7275,7 +7197,6 @@ class _HomeDestinationView extends StatelessWidget {
     required this.onTaskDeleted,
     required this.onSync,
     required this.isSyncing,
-    required this.onAccountFilterChanged,
     required this.onTodayChipFilterToggled,
     required this.onTodayMenuListFilterToggled,
     required this.onTodayListFilterCleared,
@@ -7312,7 +7233,6 @@ class _HomeDestinationView extends StatelessWidget {
   final List<Task> tasks;
   final _HomeDestination destination;
   final String? selectedTaskId;
-  final String? selectedAccountId;
   final TodayViewPreferences todayViewPreferences;
   final Set<String> savedTodayListFilter;
   final bool isPeekingAllTodayLists;
@@ -7361,7 +7281,6 @@ class _HomeDestinationView extends StatelessWidget {
   final ValueChanged<Task> onTaskDeleted;
   final VoidCallback onSync;
   final bool isSyncing;
-  final ValueChanged<String?> onAccountFilterChanged;
   final ValueChanged<String> onTodayChipFilterToggled;
   final ValueChanged<String> onTodayMenuListFilterToggled;
   final VoidCallback onTodayListFilterCleared;
@@ -7419,7 +7338,6 @@ class _HomeDestinationView extends StatelessWidget {
           collections: collections,
           tasks: tasks,
           selectedTaskId: selectedTaskId,
-          selectedAccountId: selectedAccountId,
           preferences: todayViewPreferences,
           isPeekingAllLists: isPeekingAllTodayLists,
           chipCollectionIds: todayChipCollectionIds,
@@ -7446,7 +7364,6 @@ class _HomeDestinationView extends StatelessWidget {
           onTaskDeleted: onTaskDeleted,
           onSync: onSync,
           isSyncing: isSyncing,
-          onAccountFilterChanged: onAccountFilterChanged,
           onChipFilterToggled: onTodayChipFilterToggled,
           onMenuListFilterToggled: onTodayMenuListFilterToggled,
           onListFilterCleared: onTodayListFilterCleared,
@@ -7460,7 +7377,6 @@ class _HomeDestinationView extends StatelessWidget {
           collections: collections,
           tasks: tasks,
           selectedTaskId: selectedTaskId,
-          selectedAccountId: selectedAccountId,
           selectedCollectionId: selectedListId,
           selectedSmartListType: selectedSmartListType,
           expandedCompletedListIds: expandedCompletedListIds,
@@ -7490,7 +7406,6 @@ class _HomeDestinationView extends StatelessWidget {
           onTaskDeleted: onTaskDeleted,
           onSync: onSync,
           isSyncing: isSyncing,
-          onAccountFilterChanged: onAccountFilterChanged,
           onCollectionSelected: onListSelected,
           onCollectionSelectionCleared: onListSelectionCleared,
           onSmartListSelected: onSmartListSelected,
@@ -7732,7 +7647,6 @@ class _TodayHome extends StatelessWidget {
     required this.collections,
     required this.tasks,
     required this.selectedTaskId,
-    required this.selectedAccountId,
     required this.preferences,
     required this.isPeekingAllLists,
     required this.chipCollectionIds,
@@ -7759,7 +7673,6 @@ class _TodayHome extends StatelessWidget {
     required this.onTaskDeleted,
     required this.onSync,
     required this.isSyncing,
-    required this.onAccountFilterChanged,
     required this.onChipFilterToggled,
     required this.onMenuListFilterToggled,
     required this.onListFilterCleared,
@@ -7773,7 +7686,6 @@ class _TodayHome extends StatelessWidget {
   final List<TaskCollection> collections;
   final List<Task> tasks;
   final String? selectedTaskId;
-  final String? selectedAccountId;
   final TodayViewPreferences preferences;
   final bool isPeekingAllLists;
   final List<String> chipCollectionIds;
@@ -7806,7 +7718,6 @@ class _TodayHome extends StatelessWidget {
   final ValueChanged<Task> onTaskDeleted;
   final VoidCallback onSync;
   final bool isSyncing;
-  final ValueChanged<String?> onAccountFilterChanged;
   final ValueChanged<String> onChipFilterToggled;
   final ValueChanged<String> onMenuListFilterToggled;
   final VoidCallback onListFilterCleared;
@@ -7903,9 +7814,6 @@ class _TodayHome extends StatelessWidget {
       for (final collection in collections)
         collection.collectionId: collection.displayName,
     };
-    final accountNames = {
-      for (final account in accounts) account.accountId: account.displayName,
-    };
     final collectionColors = {
       for (final indexed in collections.indexed)
         indexed.$2.collectionId: _collectionAccentColorForCollection(
@@ -7990,14 +7898,6 @@ class _TodayHome extends StatelessWidget {
               children: [
                 todayHeader,
                 const SizedBox(height: 16),
-                if (accounts.length > 1) ...[
-                  _AccountFilterChips(
-                    accounts: accounts,
-                    selectedAccountId: selectedAccountId,
-                    onChanged: onAccountFilterChanged,
-                  ),
-                  const SizedBox(height: 12),
-                ],
                 _TodayCollectionChipRow(
                   chips: chipData,
                   onAllSelected: onAllListsSelected,
@@ -8030,9 +7930,7 @@ class _TodayHome extends StatelessWidget {
                   selectedCollections: selectedCollections,
                   hasIncompleteUndatedTasks: hasIncompleteUndatedTasks,
                   collectionNames: collectionNames,
-                  accountNames: accountNames,
                   collectionColors: collectionColors,
-                  showAccountName: accounts.length > 1,
                   showCollectionIdentity: selectedCollections.length != 1,
                   selectedTaskId: selectedTask?.localId,
                   anchorGroup: hasDetailPane ? selectedTaskGroup : null,
@@ -8060,14 +7958,6 @@ class _TodayHome extends StatelessWidget {
       children: [
         todayHeader,
         const SizedBox(height: 16),
-        if (accounts.length > 1) ...[
-          _AccountFilterChips(
-            accounts: accounts,
-            selectedAccountId: selectedAccountId,
-            onChanged: onAccountFilterChanged,
-          ),
-          const SizedBox(height: 12),
-        ],
         _TodayCollectionChipRow(
           chips: chipData,
           onAllSelected: onAllListsSelected,
@@ -8090,9 +7980,6 @@ class _TodayHome extends StatelessWidget {
                   completionViewState: taskCompletionViewState,
                   collectionName:
                       collectionNames[selectedTask.collectionId] ?? 'Tasks',
-                  accountName: accounts.length > 1
-                      ? accountNames[selectedTask.accountId]
-                      : null,
                   collectionColor:
                       collectionColors[selectedTask.collectionId] ??
                       colorScheme.primary,
@@ -8164,9 +8051,7 @@ class _TodayHome extends StatelessWidget {
                       selectedCollections: selectedCollections,
                       hasIncompleteUndatedTasks: hasIncompleteUndatedTasks,
                       collectionNames: collectionNames,
-                      accountNames: accountNames,
                       collectionColors: collectionColors,
-                      showAccountName: accounts.length > 1,
                       showCollectionIdentity: selectedCollections.length != 1,
                       selectedTaskId: selectedTask?.localId,
                       pendingTaskCompletionStates: pendingTaskCompletionStates,
@@ -8291,7 +8176,6 @@ class _TodayHome extends StatelessWidget {
       task: task,
       completionViewState: taskCompletionViewState,
       collectionName: _collectionNameFor(task),
-      accountName: accounts.length > 1 ? _accountNameFor(task) : null,
       collectionColor: _collectionColorFor(context, task),
       dateTimeFormatter: dateTimeFormatter,
       onEditList: () => onTaskListEdited(task),
@@ -8317,15 +8201,6 @@ class _TodayHome extends StatelessWidget {
       }
     }
     return 'Tasks';
-  }
-
-  String? _accountNameFor(Task task) {
-    for (final account in accounts) {
-      if (account.accountId == task.accountId) {
-        return account.displayName;
-      }
-    }
-    return null;
   }
 
   Color _collectionColorFor(BuildContext context, Task task) {
@@ -8518,9 +8393,7 @@ class _TodayTaskColumns extends StatelessWidget {
     required this.selectedCollections,
     required this.hasIncompleteUndatedTasks,
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     required this.showCollectionIdentity,
     required this.selectedTaskId,
     required this.pendingTaskCompletionStates,
@@ -8545,9 +8418,7 @@ class _TodayTaskColumns extends StatelessWidget {
   final List<TaskCollection> selectedCollections;
   final bool hasIncompleteUndatedTasks;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final bool showCollectionIdentity;
   final String? selectedTaskId;
   final Map<String, bool> pendingTaskCompletionStates;
@@ -8615,9 +8486,7 @@ class _TodayTaskColumns extends StatelessWidget {
               group: entry.$1,
               tasks: entry.$2,
               collectionNames: collectionNames,
-              accountNames: accountNames,
               collectionColors: collectionColors,
-              showAccountName: showAccountName,
               showCollectionIdentity: showCollectionIdentity,
               selectedTaskId: selectedTaskId,
               pendingTaskCompletionStates: pendingTaskCompletionStates,
@@ -8688,9 +8557,7 @@ class _TodayTaskColumn extends StatefulWidget {
     required this.group,
     required this.tasks,
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     required this.showCollectionIdentity,
     required this.selectedTaskId,
     required this.pendingTaskCompletionStates,
@@ -8707,9 +8574,7 @@ class _TodayTaskColumn extends StatefulWidget {
   final TodayGroup group;
   final List<Task> tasks;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final bool showCollectionIdentity;
   final String? selectedTaskId;
   final Map<String, bool> pendingTaskCompletionStates;
@@ -8957,9 +8822,7 @@ class _TodayTaskColumnState extends State<_TodayTaskColumn> {
                                 tasks: widget.tasks,
                                 taskRowKeys: _taskRowKeys,
                                 collectionNames: widget.collectionNames,
-                                accountNames: widget.accountNames,
                                 collectionColors: widget.collectionColors,
-                                showAccountName: widget.showAccountName,
                                 showCollectionName:
                                     widget.showCollectionIdentity &&
                                     widget.group != TodayGroup.completed,
@@ -9145,9 +9008,7 @@ class _TodayAnimatedTaskGroups extends StatefulWidget {
     required this.selectedCollections,
     required this.hasIncompleteUndatedTasks,
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     required this.showCollectionIdentity,
     required this.selectedTaskId,
     this.anchorGroup,
@@ -9172,9 +9033,7 @@ class _TodayAnimatedTaskGroups extends StatefulWidget {
   final List<TaskCollection> selectedCollections;
   final bool hasIncompleteUndatedTasks;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final bool showCollectionIdentity;
   final String? selectedTaskId;
   final TodayGroup? anchorGroup;
@@ -9366,9 +9225,7 @@ class _TodayAnimatedTaskGroupsState extends State<_TodayAnimatedTaskGroups> {
                 isWarning: group == TodayGroup.overdue,
                 tasks: tasksByGroup[group]!,
                 collectionNames: widget.collectionNames,
-                accountNames: widget.accountNames,
                 collectionColors: widget.collectionColors,
-                showAccountName: widget.showAccountName,
                 showCollectionName:
                     widget.showCollectionIdentity &&
                     group != TodayGroup.completed,
@@ -9510,7 +9367,6 @@ class _ListsHome extends StatelessWidget {
     required this.collections,
     required this.tasks,
     required this.selectedTaskId,
-    required this.selectedAccountId,
     required this.selectedCollectionId,
     required this.selectedSmartListType,
     required this.expandedCompletedListIds,
@@ -9540,7 +9396,6 @@ class _ListsHome extends StatelessWidget {
     required this.onTaskDeleted,
     required this.onSync,
     required this.isSyncing,
-    required this.onAccountFilterChanged,
     required this.onCollectionSelected,
     required this.onCollectionSelectionCleared,
     required this.onSmartListSelected,
@@ -9557,7 +9412,6 @@ class _ListsHome extends StatelessWidget {
   final List<TaskCollection> collections;
   final List<Task> tasks;
   final String? selectedTaskId;
-  final String? selectedAccountId;
   final String? selectedCollectionId;
   final _SmartListType? selectedSmartListType;
   final Set<String> expandedCompletedListIds;
@@ -9592,7 +9446,6 @@ class _ListsHome extends StatelessWidget {
   final ValueChanged<Task> onTaskDeleted;
   final VoidCallback onSync;
   final bool isSyncing;
-  final ValueChanged<String?> onAccountFilterChanged;
   final ValueChanged<TaskCollection> onCollectionSelected;
   final VoidCallback onCollectionSelectionCleared;
   final ValueChanged<_SmartListType> onSmartListSelected;
@@ -9615,9 +9468,6 @@ class _ListsHome extends StatelessWidget {
     final collectionNames = {
       for (final collection in collections)
         collection.collectionId: collection.displayName,
-    };
-    final accountNames = {
-      for (final account in accounts) account.accountId: account.displayName,
     };
     final collectionColors = {
       for (final indexed in collections.indexed)
@@ -9674,9 +9524,6 @@ class _ListsHome extends StatelessWidget {
               completionViewState: taskCompletionViewState,
               collectionName:
                   collectionNames[selectedTask.collectionId] ?? 'Tasks',
-              accountName: accounts.length > 1
-                  ? accountNames[selectedTask.accountId]
-                  : null,
               collectionColor:
                   collectionColors[selectedTask.collectionId] ??
                   colorScheme.primary,
@@ -9742,9 +9589,7 @@ class _ListsHome extends StatelessWidget {
                                 pendingTaskCompletionStates,
                             departingTaskIds: departingTaskIds,
                             collectionNames: collectionNames,
-                            accountNames: accountNames,
                             collectionColors: collectionColors,
-                            showAccountName: accounts.length > 1,
                             showCompleted: expandedCompletedListIds.contains(
                               selectedCollection.collectionId,
                             ),
@@ -9787,9 +9632,7 @@ class _ListsHome extends StatelessWidget {
                                 pendingTaskCompletionStates,
                             departingTaskIds: departingTaskIds,
                             collectionNames: collectionNames,
-                            accountNames: accountNames,
                             collectionColors: collectionColors,
-                            showAccountName: accounts.length > 1,
                             selectedTaskId: selectedTask?.localId,
                             sortMode:
                                 smartListSortModes[selectedSmartListType] ??
@@ -9831,12 +9674,9 @@ class _ListsHome extends StatelessWidget {
       return _FewListsOverview(
         accounts: accounts,
         collections: collections,
-        accountNames: accountNames,
         tasks: tasks,
-        selectedAccountId: selectedAccountId,
         dateTimeFormatter: dateTimeFormatter,
         calendarColorPreferences: calendarColorPreferences,
-        onAccountFilterChanged: onAccountFilterChanged,
         onCollectionSelected: handleCollectionSelected,
         selectedSmartListType: selectedSmartListType,
         onSmartListSelected: handleSmartListSelected,
@@ -9871,14 +9711,6 @@ class _ListsHome extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 24),
-          if (accounts.length > 1) ...[
-            _AccountFilterChips(
-              accounts: accounts,
-              selectedAccountId: selectedAccountId,
-              onChanged: onAccountFilterChanged,
-            ),
-            const SizedBox(height: 18),
-          ],
           const _ListsSectionLabel(label: 'SMART LISTS'),
           const SizedBox(height: 10),
           _SmartListsRows(
@@ -9909,8 +9741,6 @@ class _ListsHome extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 7),
                 child: _CollectionCard(
                   collection: collection,
-                  accountName: accountNames[collection.accountId],
-                  showAccountName: accounts.length > 1,
                   taskCount: _activeTaskCountFor(collection),
                   isSelected:
                       selectedCollection?.collectionId ==
@@ -9945,9 +9775,6 @@ class _ListsHome extends StatelessWidget {
                       task: task,
                       collectionName:
                           collectionNames[task.collectionId] ?? 'Tasks',
-                      accountName: accounts.length > 1
-                          ? accountNames[task.accountId]
-                          : null,
                       collectionColor:
                           collectionColors[task.collectionId] ??
                           colorScheme.primary,
@@ -9982,9 +9809,6 @@ class _ListsHome extends StatelessWidget {
                       task: task,
                       collectionName:
                           collectionNames[task.collectionId] ?? 'Tasks',
-                      accountName: accounts.length > 1
-                          ? accountNames[task.accountId]
-                          : null,
                       collectionColor:
                           collectionColors[task.collectionId] ??
                           colorScheme.primary,
@@ -10045,9 +9869,7 @@ class _ListsHome extends StatelessWidget {
                               pendingTaskCompletionStates,
                           departingTaskIds: departingTaskIds,
                           collectionNames: collectionNames,
-                          accountNames: accountNames,
                           collectionColors: collectionColors,
-                          showAccountName: accounts.length > 1,
                           showCompleted: expandedCompletedListIds.contains(
                             selectedCollection.collectionId,
                           ),
@@ -10083,9 +9905,7 @@ class _ListsHome extends StatelessWidget {
                               pendingTaskCompletionStates,
                           departingTaskIds: departingTaskIds,
                           collectionNames: collectionNames,
-                          accountNames: accountNames,
                           collectionColors: collectionColors,
-                          showAccountName: accounts.length > 1,
                           selectedTaskId: selectedTask?.localId,
                           sortMode:
                               smartListSortModes[selectedSmartListType] ??
@@ -10172,10 +9992,6 @@ class _ListsHome extends StatelessWidget {
               for (final collection in collections)
                 collection.collectionId: collection.displayName,
             };
-            final accountNames = {
-              for (final account in accounts)
-                account.accountId: account.displayName,
-            };
             final collectionColors = {
               for (final indexed in collections.indexed)
                 indexed.$2.collectionId: _collectionAccentColorForCollection(
@@ -10210,9 +10026,7 @@ class _ListsHome extends StatelessWidget {
                     pendingTaskCompletionStates: pendingTaskCompletionStates,
                     departingTaskIds: departingTaskIds,
                     collectionNames: collectionNames,
-                    accountNames: accountNames,
                     collectionColors: collectionColors,
-                    showAccountName: accounts.length > 1,
                     showCompleted: showCompleted,
                     sortMode: sortMode,
                     dateTimeFormatter: dateTimeFormatter,
@@ -10261,10 +10075,6 @@ class _ListsHome extends StatelessWidget {
               for (final collection in collections)
                 collection.collectionId: collection.displayName,
             };
-            final accountNames = {
-              for (final account in accounts)
-                account.accountId: account.displayName,
-            };
             final collectionColors = {
               for (final indexed in collections.indexed)
                 indexed.$2.collectionId: _collectionAccentColorForCollection(
@@ -10304,9 +10114,7 @@ class _ListsHome extends StatelessWidget {
                     pendingTaskCompletionStates: pendingTaskCompletionStates,
                     departingTaskIds: departingTaskIds,
                     collectionNames: collectionNames,
-                    accountNames: accountNames,
                     collectionColors: collectionColors,
-                    showAccountName: accounts.length > 1,
                     sortMode: sortMode,
                     dateTimeFormatter: dateTimeFormatter,
                     onTaskSelected: (task) => _selectTask(routeContext, task),
@@ -10342,7 +10150,6 @@ class _ListsHome extends StatelessWidget {
       task: task,
       completionViewState: taskCompletionViewState,
       collectionName: _collectionNameFor(task),
-      accountName: accounts.length > 1 ? _accountNameFor(task) : null,
       collectionColor: _collectionColorFor(context, task),
       dateTimeFormatter: dateTimeFormatter,
       onEditList: () => onTaskListEdited(task),
@@ -10368,15 +10175,6 @@ class _ListsHome extends StatelessWidget {
       }
     }
     return 'Tasks';
-  }
-
-  String? _accountNameFor(Task task) {
-    for (final account in accounts) {
-      if (account.accountId == task.accountId) {
-        return account.displayName;
-      }
-    }
-    return null;
   }
 
   Color _collectionColorFor(BuildContext context, Task task) {
@@ -10554,12 +10352,9 @@ class _FewListsOverview extends StatelessWidget {
   const _FewListsOverview({
     required this.accounts,
     required this.collections,
-    required this.accountNames,
     required this.tasks,
-    required this.selectedAccountId,
     required this.dateTimeFormatter,
     required this.calendarColorPreferences,
-    required this.onAccountFilterChanged,
     required this.onCollectionSelected,
     required this.selectedSmartListType,
     required this.onSmartListSelected,
@@ -10569,12 +10364,9 @@ class _FewListsOverview extends StatelessWidget {
 
   final List<CalDavAccount> accounts;
   final List<TaskCollection> collections;
-  final Map<String, String> accountNames;
   final List<Task> tasks;
-  final String? selectedAccountId;
   final AppDateTimeFormatter dateTimeFormatter;
   final CalendarColorPreferences calendarColorPreferences;
-  final ValueChanged<String?> onAccountFilterChanged;
   final ValueChanged<TaskCollection> onCollectionSelected;
   final _SmartListType? selectedSmartListType;
   final ValueChanged<_SmartListType> onSmartListSelected;
@@ -10608,19 +10400,9 @@ class _FewListsOverview extends StatelessWidget {
                   ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
           ),
-          if (accounts.length > 1) ...[
-            const SizedBox(height: 18),
-            _AccountFilterChips(
-              accounts: accounts,
-              selectedAccountId: selectedAccountId,
-              onChanged: onAccountFilterChanged,
-            ),
-          ],
           const SizedBox(height: 30),
           _CollectionCardGrid(
             collections: collections,
-            accountNames: accountNames,
-            showAccountName: accounts.length > 1,
             calendarColorPreferences: calendarColorPreferences,
             activeTaskCountFor: activeTaskCountFor,
             todayTaskCountFor: todayTaskCountFor,
@@ -10666,8 +10448,6 @@ class _ListsSectionLabel extends StatelessWidget {
 class _CollectionCardGrid extends StatelessWidget {
   const _CollectionCardGrid({
     required this.collections,
-    required this.accountNames,
-    required this.showAccountName,
     required this.calendarColorPreferences,
     required this.activeTaskCountFor,
     required this.todayTaskCountFor,
@@ -10675,8 +10455,6 @@ class _CollectionCardGrid extends StatelessWidget {
   });
 
   final List<TaskCollection> collections;
-  final Map<String, String> accountNames;
-  final bool showAccountName;
   final CalendarColorPreferences calendarColorPreferences;
   final int Function(TaskCollection collection) activeTaskCountFor;
   final int Function(TaskCollection collection) todayTaskCountFor;
@@ -10696,8 +10474,6 @@ class _CollectionCardGrid extends StatelessWidget {
               width: itemWidth,
               child: _LargeCollectionCard(
                 collection: indexed.$2,
-                accountName: accountNames[indexed.$2.accountId],
-                showAccountName: showAccountName,
                 taskCount: activeTaskCountFor(indexed.$2),
                 todayCount: todayTaskCountFor(indexed.$2),
                 muteToTheme: calendarColorPreferences.muteToTheme,
@@ -10727,8 +10503,6 @@ double _collectionCardHeight(BuildContext context) {
 class _LargeCollectionCard extends StatelessWidget {
   const _LargeCollectionCard({
     required this.collection,
-    required this.accountName,
-    required this.showAccountName,
     required this.taskCount,
     required this.todayCount,
     required this.muteToTheme,
@@ -10737,8 +10511,6 @@ class _LargeCollectionCard extends StatelessWidget {
   });
 
   final TaskCollection collection;
-  final String? accountName;
-  final bool showAccountName;
   final int taskCount;
   final int todayCount;
   final bool muteToTheme;
@@ -10800,7 +10572,6 @@ class _LargeCollectionCard extends StatelessWidget {
                   _collectionCardSubtitle(
                     taskCount: taskCount,
                     todayCount: todayCount,
-                    accountName: showAccountName ? accountName : null,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -10967,12 +10738,10 @@ class _NewListRow extends StatelessWidget {
 String _collectionCardSubtitle({
   required int taskCount,
   required int todayCount,
-  required String? accountName,
 }) {
   final taskLabel = '$taskCount task${taskCount == 1 ? '' : 's'}';
   final todayLabel = todayCount > 0 ? ' · $todayCount today' : '';
-  final accountLabel = accountName == null ? '' : ' · $accountName';
-  return '$taskLabel$todayLabel$accountLabel';
+  return '$taskLabel$todayLabel';
 }
 
 class _SmartListsRows extends StatelessWidget {
@@ -11230,8 +10999,6 @@ class _SmartListRow extends StatelessWidget {
 class _CollectionCard extends StatelessWidget {
   const _CollectionCard({
     required this.collection,
-    required this.accountName,
-    required this.showAccountName,
     required this.taskCount,
     required this.isSelected,
     required this.muteToTheme,
@@ -11240,8 +11007,6 @@ class _CollectionCard extends StatelessWidget {
   });
 
   final TaskCollection collection;
-  final String? accountName;
-  final bool showAccountName;
   final int taskCount;
   final bool isSelected;
   final bool muteToTheme;
@@ -11299,15 +11064,6 @@ class _CollectionCard extends StatelessWidget {
                             : colorScheme.onSurface,
                       ),
                     ),
-                    if (showAccountName && accountName != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        accountName!,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: colorScheme.tertiary),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -16180,9 +15936,7 @@ class _TaskGroup extends StatefulWidget {
     required this.tasks,
     this.taskRowKeys = const {},
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     this.showCollectionName = true,
     required this.selectedTaskId,
     this.pendingTaskCompletionStates = const {},
@@ -16203,9 +15957,7 @@ class _TaskGroup extends StatefulWidget {
   final List<Task> tasks;
   final Map<String, GlobalKey> taskRowKeys;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final bool showCollectionName;
   final String? selectedTaskId;
   final Map<String, bool> pendingTaskCompletionStates;
@@ -16252,9 +16004,6 @@ class _TaskGroupState extends State<_TaskGroup> {
               task: task,
               collectionName:
                   widget.collectionNames[task.collectionId] ?? 'Tasks',
-              accountName: widget.showAccountName
-                  ? widget.accountNames[task.accountId]
-                  : null,
               collectionColor:
                   widget.collectionColors[task.collectionId] ??
                   colorScheme.primary,
@@ -16724,7 +16473,6 @@ class _TaskRow extends StatelessWidget {
   const _TaskRow({
     required this.task,
     required this.collectionName,
-    this.accountName,
     required this.collectionColor,
     required this.showCollectionName,
     required this.dateTimeFormatter,
@@ -16743,7 +16491,6 @@ class _TaskRow extends StatelessWidget {
 
   final Task task;
   final String collectionName;
-  final String? accountName;
   final Color collectionColor;
   final bool showCollectionName;
   final AppDateTimeFormatter dateTimeFormatter;
@@ -17030,10 +16777,6 @@ class _TaskRow extends StatelessWidget {
       addRecurrenceIcon();
     }
 
-    if (accountName != null) {
-      addSeparator();
-      addText(accountName!);
-    }
     if (showCollectionName) {
       addSeparator();
       addText(collectionName);
@@ -17327,7 +17070,6 @@ Future<void> _openCompactTaskDetail({
   required Task task,
   required _TaskCompletionViewState completionViewState,
   required String collectionName,
-  required String? accountName,
   required Color collectionColor,
   required AppDateTimeFormatter dateTimeFormatter,
   required VoidCallback onEditList,
@@ -17361,7 +17103,6 @@ Future<void> _openCompactTaskDetail({
                 task: task,
                 completionViewState: completionViewState,
                 collectionName: collectionName,
-                accountName: accountName,
                 collectionColor: collectionColor,
                 dateTimeFormatter: dateTimeFormatter,
                 onEditList: onEditList,
@@ -17501,9 +17242,7 @@ class _ListDetailPane extends StatelessWidget {
     required this.pendingTaskCompletionStates,
     required this.departingTaskIds,
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     required this.showCompleted,
     this.selectedTaskId,
     required this.sortMode,
@@ -17524,9 +17263,7 @@ class _ListDetailPane extends StatelessWidget {
   final Map<String, bool> pendingTaskCompletionStates;
   final Set<String> departingTaskIds;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final bool showCompleted;
   final String? selectedTaskId;
   final _ListSortMode sortMode;
@@ -17648,9 +17385,7 @@ class _ListDetailPane extends StatelessWidget {
                   title: 'Active · ${activeTasks.length}',
                   tasks: activeTasks,
                   collectionNames: collectionNames,
-                  accountNames: accountNames,
                   collectionColors: collectionColors,
-                  showAccountName: showAccountName,
                   showCollectionName: false,
                   showIdentityDot: false,
                   selectedTaskId: selectedTaskId,
@@ -17673,9 +17408,7 @@ class _ListDetailPane extends StatelessWidget {
                   title: '',
                   tasks: completedTasks,
                   collectionNames: collectionNames,
-                  accountNames: accountNames,
                   collectionColors: collectionColors,
-                  showAccountName: showAccountName,
                   showCollectionName: false,
                   showIdentityDot: false,
                   selectedTaskId: selectedTaskId,
@@ -17702,9 +17435,7 @@ class _SmartListDetailPane extends StatelessWidget {
     required this.pendingTaskCompletionStates,
     required this.departingTaskIds,
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     this.selectedTaskId,
     required this.sortMode,
     required this.dateTimeFormatter,
@@ -17722,9 +17453,7 @@ class _SmartListDetailPane extends StatelessWidget {
   final Map<String, bool> pendingTaskCompletionStates;
   final Set<String> departingTaskIds;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final String? selectedTaskId;
   final _ListSortMode sortMode;
   final AppDateTimeFormatter dateTimeFormatter;
@@ -17821,9 +17550,7 @@ class _SmartListDetailPane extends StatelessWidget {
                   title: 'Active · ${activeTasks.length}',
                   tasks: activeTasks,
                   collectionNames: collectionNames,
-                  accountNames: accountNames,
                   collectionColors: collectionColors,
-                  showAccountName: showAccountName,
                   showCollectionName: true,
                   showIdentityDot: true,
                   selectedTaskId: selectedTaskId,
@@ -18559,7 +18286,6 @@ class _TaskDetailPane extends ConsumerStatefulWidget {
     required this.task,
     required this.completionViewState,
     required this.collectionName,
-    this.accountName,
     required this.collectionColor,
     required this.dateTimeFormatter,
     required this.onEditList,
@@ -18582,7 +18308,6 @@ class _TaskDetailPane extends ConsumerStatefulWidget {
   final Task task;
   final _TaskCompletionViewState completionViewState;
   final String collectionName;
-  final String? accountName;
   final Color collectionColor;
   final AppDateTimeFormatter dateTimeFormatter;
   final VoidCallback onEditList;
@@ -20454,40 +20179,6 @@ class _IdentityDot extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(color: color, shape: BoxShape.circle),
       ),
-    );
-  }
-}
-
-class _AccountFilterChips extends StatelessWidget {
-  const _AccountFilterChips({
-    required this.accounts,
-    required this.selectedAccountId,
-    required this.onChanged,
-  });
-
-  final List<CalDavAccount> accounts;
-  final String? selectedAccountId;
-  final ValueChanged<String?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        _FilterChip(
-          label: 'All accounts',
-          isSelected: selectedAccountId == null,
-          onSelected: () => onChanged(null),
-        ),
-        ...accounts.map(
-          (account) => _FilterChip(
-            label: account.displayName,
-            isSelected: selectedAccountId == account.accountId,
-            onSelected: () => onChanged(account.accountId),
-          ),
-        ),
-      ],
     );
   }
 }
