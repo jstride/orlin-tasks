@@ -1180,7 +1180,10 @@ menus cannot drift apart. The shell owns *all* invariants:
   state layer off the corners — the corner-band bug), divider style, row height +
   inline padding, and the **`labelLarge` (14 · 500) row label** — the M3 menu-item
   type, not `bodyLarge`. The **sync popover is this same shell** (status header
-  row, then action rows), not a separate surface;
+  row, then action rows), not a separate surface. Its status header is a
+  readout in **`bodyMedium` (14 · 400)** — the action labels' size, regular weight —
+  wrapping to **three lines** with its glyph on the first, never an 11sp label cut
+  to "Sync completed with warnin…";
 - **anchoring** — menu top-right corner → the trigger's state-layer circle (see
   above), opens **below** the trigger, never over it;
 - a fixed-width **leading slot** and fixed-width **trailing slot**, both
@@ -1721,6 +1724,10 @@ compact. Shared anatomy:
 - footer follows the **dialog action button** rule above: text `Cancel` left,
   filled `Save` right; a destructive/utility action (e.g. "Clear date") sits far
   left as a text button
+- **The Time switch row** (date picker, `allowDateOnly`): the switch drops M3's
+  4dp side padding so its track ends on the content edge with the Quick set rows,
+  keeps its 48dp target height, and is merged with the "Time" label into one
+  semantic control; label → time boxes is 4dp below that 48dp row.
 - **Seed the time field at the next 5-minute increment**, not the exact current
   minute. When opening the time picker on an empty task, the initial value rounds
   **up** to the next :05 (07:52 → **07:55**) — round *up*, never nearest, so a
@@ -1793,6 +1800,13 @@ symptoms of forking it.
   downward beneath a row of controls that does not move. Three controls on three
   centres a few px apart is the tell that each is being aligned to a different box
   (the title block's top, the checkbox's own line box, the header's padding).
+  That centre is **optical, not the line box**: a `headlineMedium` line box centres
+  on the cap height, but page titles are mostly lowercase ("Today", "Your lists"),
+  so controls sharing the title's row drop **2dp** onto the x-height band.
+  Task detail aligns its own controls to its wrapping title and takes no drop.
+- **The supporting line sits 4dp below the title row** — inside its reserved 24dp
+  row (the line is 20 tall), so the gap opens without moving anything below. A
+  date line touching the title's descenders reads as one cramped block.
 - **The trailing group ends at the shared trailing margin** — the same margin the
   pane's rows and cards end at (§layout — content-width rule; the row hairline is
   inset 14dp inside it, §bulk selection).
@@ -2613,6 +2627,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.40 | 2026-11 | **§page header / §menus / §pickers — screenshot fixes, and an open task page now follows its task.** Page-header controls sharing the title's row drop 2dp onto the title's optical (x-height) centre — they sat on the cap height and read high beside "Today"; the supporting line gets 4dp under the title from its own row's spare space. The sync popover's status header was `labelSmall` (11) beside 14sp actions and truncated warnings to one line; it is now `bodyMedium`, wrapping to three lines. The Schedule picker's Time switch no longer sits 4dp inside the content edge (M3 side padding) and its row no longer leaves a 26dp gap above the time boxes. Behaviour: the compact full-screen task detail showed the copy of the task it opened with, so a new due date did not appear until you left the page, and a second edit from it sent that stale copy (old ETag → a 412 "changed on the server" warning, and other fields reverted). It now follows the live task, and detail edits apply only their own fields to the latest stored copy (ARCHITECTURE.md §conflicts) |
 | 9.39 | 2026-11 | **§task creation flow — the editor's List field leads with the list's colour dot.** It showed an outlined `primary` circle for every list (green even for a pink list, and read as an unchecked radio), and the dropdown options had no dots. The field now shows the selected list's colour dot, and every option has its own, matching the rows, chips and Lists screen (and the mute-to-theme setting) |
 | 9.38 | 2026-11 | **§view options / §chips / §FAB — compact padding fixes.** The compact view-options sheet reused the floating menu's 12dp item padding (labels at 12, dots ~19, checkboxes ~15 from the edge) and drew the menu's own rounded `surfaceContainer` inside the sheet; it now sits on the **24dp content margin**, draws no inner surface, and **scrolls** (Sort by was clipped under the sheet's height cap with many lists). The chip-row edge fade was a shader mask plus an overlay that was solid for two-thirds of its width, so chips vanished ~37dp short of the margin; it is now **one even 56dp gradient**. Compact scroll bodies end with **88dp** so the last row clears the FAB |
 | 9.37 | 2026-11 | **§task item / §chips — accounts stay in Settings.** With more than one account, Today and Lists showed a second "All accounts · Me · …" chip row above the list chips (a wrapping row, undocumented, with a different selected style), and every task's metadata, list card, list row and the task editor added the account name. All of it is removed: the list chips are the only filter, the metadata line is due · list, and accounts appear only in **Settings → Accounts**. The "List removed" dialog now says "no longer on your server" rather than naming the account |
