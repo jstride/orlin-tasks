@@ -72,14 +72,16 @@ String? reminderLeadLabel(Duration lead) {
 /// meaning, so the reminder follows the due **day** instead and keeps its own
 /// time of day.
 ///
-/// [toDisplay] converts an instant to the zone the person sees; [isDateOnly]
-/// says whether a due value is a date without a time.
+/// [toDisplay] converts an instant to the zone the person sees. [oldDueIsDateOnly]
+/// and [newDueIsDateOnly] say whether each due value is a calendar day without a
+/// time; a date-only value is passed as midnight of its day in that zone.
 DateTime? reminderAfterDueChange({
   required DateTime? reminderAt,
   required DateTime? oldDueAt,
   required DateTime? newDueAt,
   required DateTime Function(DateTime value) toDisplay,
-  required bool Function(DateTime dueAt) isDateOnly,
+  required bool oldDueIsDateOnly,
+  required bool newDueIsDateOnly,
 }) {
   if (reminderAt == null ||
       oldDueAt == null ||
@@ -88,7 +90,7 @@ DateTime? reminderAfterDueChange({
     return reminderAt;
   }
 
-  if (!isDateOnly(oldDueAt) && !isDateOnly(newDueAt)) {
+  if (!oldDueIsDateOnly && !newDueIsDateOnly) {
     if (reminderAt.isAfter(oldDueAt)) {
       return reminderAt;
     }

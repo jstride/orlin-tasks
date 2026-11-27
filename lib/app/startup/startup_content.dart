@@ -14,6 +14,8 @@ import 'package:orlin_tasks/app/settings/notification_preferences.dart';
 import 'package:orlin_tasks/app/settings/sync_preferences.dart';
 import 'package:orlin_tasks/app/settings/task_creation_preferences.dart';
 import 'package:orlin_tasks/app/settings/today_view_preferences.dart';
+import 'package:orlin_tasks/app/startup/quick_add_due_chip.dart';
+import 'package:orlin_tasks/app/startup/quick_add_interpreter.dart';
 import 'package:orlin_tasks/app/startup/startup_providers.dart';
 import 'package:orlin_tasks/app/startup/today_grouping.dart';
 import 'package:orlin_tasks/app/theme/app_theme.dart';
@@ -30,6 +32,7 @@ import 'package:orlin_tasks/features/tasks/application/notifications/task_notifi
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_service.dart';
 import 'package:orlin_tasks/features/tasks/application/task_list_removal_service.dart';
 import 'package:orlin_tasks/features/tasks/application/task_sync_service.dart';
+import 'package:orlin_tasks/features/tasks/domain/quick_add_parser.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_reminder.dart';
@@ -191,6 +194,18 @@ const double _desktopSettingsListPaneWidth = 300;
 const double _pageHeaderTopOffset = 28;
 const double _pageHeaderTitleRowHeight = 40;
 const double _pageHeaderSupportingRowHeight = 24;
+
+/// Controls that share a row with a `headlineMedium` page title are centred on
+/// its line box, which is its cap height. Most titles are mostly lowercase
+/// ("Today", "Your lists"), and their visual centre is the x-height band,
+/// about 2.5dp lower. This drops the controls onto that optical centre
+/// (DESIGN.md §page header — one optical centre). Task detail, whose title
+/// is a wrapping task name with its own checkbox, aligns its controls itself.
+const double _pageHeaderControlOpticalDrop = 2;
+
+/// The space above a page header's supporting line. The line is 20 tall in its
+/// 24dp row, so this takes the row's spare space and nothing below moves.
+const double _pageHeaderSupportingGap = 4;
 const double _menuHeaderHeight = 36;
 
 _WindowSizeClass _windowSizeClassForWidth(double width) {
@@ -211,6 +226,14 @@ _WindowSizeClass _windowSizeClassForWidth(double width) {
 
 bool _isCompactWidth(double width) {
   return _windowSizeClassForWidth(width) == _WindowSizeClass.compact;
+}
+
+/// Bottom padding for a scrolling page body. Compact windows float the add FAB
+/// (56dp, 16dp from the bottom) over the content, so the end of the scroll
+/// reserves the FAB plus a 16dp gap and the last row can scroll clear of it
+/// (M3). Wider windows put add in the rail and keep the plain 32dp end padding.
+double _pageBottomPadding(BuildContext context) {
+  return _isCompactWidth(MediaQuery.sizeOf(context).width) ? 88 : 32;
 }
 
 bool _hasDetailPaneForWidth(double width) {
@@ -264,6 +287,18 @@ final DateTime _dialogClearedDateTime = DateTime.fromMillisecondsSinceEpoch(
   0,
   isUtc: true,
 );
+
+/// What the schedule picker hands back: a new due, or none ("Clear date").
+///
+/// [dateOnly] is the person's choice (the Time switch), carried explicitly so a
+/// timed due that lands on 00:00 UTC is never mistaken for a date.
+class _ScheduleChoice {
+  const _ScheduleChoice.cleared() : dueAt = null, dateOnly = false;
+  const _ScheduleChoice.due(DateTime this.dueAt, {required this.dateOnly});
+
+  final DateTime? dueAt;
+  final bool dateOnly;
+}
 
 class OnboardingScreen extends StatelessWidget {
   const OnboardingScreen({
@@ -497,7 +532,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   _SettingsSection _settingsSection = _SettingsSection.accounts;
   bool _isSettingsSectionOpen = false;
   String? _selectedTaskId;
-  String? _selectedAccountId;
   String? _selectedListId;
   String? _lastSelectedListId;
   _SmartListType? _selectedSmartListType;
@@ -510,7 +544,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final Set<String> _departingTaskIds = {};
   final _taskCompletionViewState = _TaskCompletionViewState();
   final _bulkSelectionController = _BulkSelectionController();
-  String? _todayChipSnapshotAccountId;
   List<String>? _todayChipSnapshotCollectionIds;
   Set<String>? _todayActiveFilterOverride;
   bool _isPeekingAllTodayLists = false;
@@ -564,7 +597,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (!mounted || !next.hasValue || next.value == previous?.value) {
         return;
       }
-      _todayChipSnapshotAccountId = null;
       _todayChipSnapshotCollectionIds = null;
     });
 
@@ -630,19 +662,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               _rehydrateNotifications(data.tasks, value, dateTimeFormatter);
             }
             _scheduleSyncStateFromTasks(data.tasks);
-            final accountCollections = _filterCollections(
-              data.collections,
-              _selectedAccountId,
-            );
             final hiddenCollectionIds =
                 listVisibilityPreferences.hiddenCollectionIds;
-            final filteredCollections = accountCollections
+            final filteredCollections = data.collections
                 .where(
                   (collection) =>
                       !hiddenCollectionIds.contains(collection.collectionId),
                 )
                 .toList(growable: false);
-            final filteredTasks = _filterTasks(data.tasks, _selectedAccountId)
+            final filteredTasks = data.tasks
                 .where(
                   (task) =>
                       task.syncStatus != TaskSyncStatus.pendingDelete &&
@@ -704,6 +732,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     (collection) => collection.collectionId,
                   ),
                 );
+            final quickAddTimes = QuickAddTimes(
+              morning: QuickAddTime(
+                taskCreationPreferences.morningTime.hour,
+                taskCreationPreferences.morningTime.minute,
+              ),
+              afternoon: QuickAddTime(
+                taskCreationPreferences.afternoonTime.hour,
+                taskCreationPreferences.afternoonTime.minute,
+              ),
+              evening: QuickAddTime(
+                taskCreationPreferences.eveningTime.hour,
+                taskCreationPreferences.eveningTime.minute,
+              ),
+            );
             final content = _HomeDestinationView(
               accounts: accounts,
               collections: filteredCollections,
@@ -711,7 +753,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               tasks: filteredTasks,
               destination: _destination,
               selectedTaskId: _selectedTaskId,
-              selectedAccountId: _selectedAccountId,
               todayViewPreferences: effectiveTodayViewPreferences,
               savedTodayListFilter: savedTodayListFilter,
               isPeekingAllTodayLists: isPeekingAllTodayLists,
@@ -732,23 +773,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               dateTimeFormatter: dateTimeFormatter,
               calendarColorPreferences: calendarColorPreferences,
               quickAddCollectionId: ambiguousNewTaskCollectionId,
-              onQuickAdd: (title, collectionId) {
-                final displayNow = dateTimeFormatter.displayDateTime(
-                  DateTime.now(),
-                );
-                return _createQuickTask(
-                  title,
-                  collectionId,
-                  filteredCollections,
-                  dueAt: _destination == _HomeDestination.today
-                      ? DateTime.utc(
-                          displayNow.year,
-                          displayNow.month,
-                          displayNow.day,
-                        )
-                      : null,
-                );
-              },
+              quickAddInterpreter: buildQuickAddInterpreter(
+                formatter: dateTimeFormatter,
+                times: quickAddTimes,
+                defaultsToToday: _destination == _HomeDestination.today,
+              ),
+              onQuickAdd: (submission, collectionId) => _createQuickTask(
+                submission.title,
+                collectionId,
+                filteredCollections,
+                dueAt: submission.dueAt,
+                dueIsDateOnly: submission.dueIsDateOnly,
+              ),
               bulkSelectionController: _bulkSelectionController,
               onBulkSchedule: (tasks) => _bulkScheduleTasks(
                 tasks,
@@ -783,7 +819,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 task,
                 dateTimeFormatter: dateTimeFormatter,
               ),
-              onTaskRepeatEdited: _openTaskRepeatPicker,
+              onTaskRepeatEdited: (task) => _openTaskRepeatPicker(
+                task,
+                dateTimeFormatter: dateTimeFormatter,
+              ),
               onTaskReminderEdited: (task) => _openTaskReminderPicker(
                 task,
                 dateTimeFormatter: dateTimeFormatter,
@@ -814,7 +853,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onTodayShowCompletedChanged: todayViewController.setShowCompleted,
               onTodaySortModeChanged: todayViewController.setSortMode,
               onBrowseLists: () => _selectDestination(_HomeDestination.lists),
-              onAccountFilterChanged: _setAccountFilter,
               onListSelected: (collection) {
                 _bulkSelectionController.clear();
                 setState(() {
@@ -852,7 +890,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onListHidden: (collection) {
                 setState(() {
                   _selectedTaskId = null;
-                  _todayChipSnapshotAccountId = null;
                   _todayChipSnapshotCollectionIds = null;
                   if (_selectedListId == collection.collectionId) {
                     _selectedListId = null;
@@ -864,7 +901,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               },
               onListUnhidden: (collectionId) {
                 setState(() {
-                  _todayChipSnapshotAccountId = null;
                   _todayChipSnapshotCollectionIds = null;
                 });
                 unawaited(listVisibilityController.unhide(collectionId));
@@ -937,6 +973,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onAddPressed: () => _openTaskEditor(
                 filteredCollections,
                 dateTimeFormatter: dateTimeFormatter,
+                interpretTitle: buildQuickAddInterpreter(
+                  formatter: dateTimeFormatter,
+                  times: quickAddTimes,
+                  defaultsToToday: false,
+                ),
                 initialCollectionId: _initialCollectionIdForNewTask(
                   effectiveListsSelection,
                   ambiguousNewTaskCollectionId,
@@ -975,27 +1016,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         );
       },
     );
-  }
-
-  List<TaskCollection> _filterCollections(
-    List<TaskCollection> collections,
-    String? accountId,
-  ) {
-    if (accountId == null) {
-      return collections;
-    }
-    return collections
-        .where((collection) => collection.accountId == accountId)
-        .toList(growable: false);
-  }
-
-  List<Task> _filterTasks(List<Task> tasks, String? accountId) {
-    if (accountId == null) {
-      return tasks;
-    }
-    return tasks
-        .where((task) => task.accountId == accountId)
-        .toList(growable: false);
   }
 
   void _scheduleSyncStateFromTasks(List<Task> tasks) {
@@ -1207,8 +1227,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     List<Task> tasks,
     AppDateTimeFormatter dateTimeFormatter,
   ) {
-    if (_todayChipSnapshotCollectionIds != null &&
-        _todayChipSnapshotAccountId == _selectedAccountId) {
+    if (_todayChipSnapshotCollectionIds != null) {
       return _todayChipSnapshotCollectionIds!;
     }
 
@@ -1226,7 +1245,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         .map((collection) => collection.collectionId)
         .toList(growable: false);
 
-    _todayChipSnapshotAccountId = _selectedAccountId;
     _todayChipSnapshotCollectionIds = snapshot;
     return snapshot;
   }
@@ -1236,23 +1254,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     DateTime today,
     AppDateTimeFormatter dateTimeFormatter,
   ) {
-    final dueAt = task.dueAt;
-    return (dueAt != null &&
-            _isDueAtOverdue(dateTimeFormatter, dueAt, DateTime.now())) ||
-        (dueAt != null && dateTimeFormatter.isSameDisplayDay(dueAt, today)) ||
+    final due = task.displayDue(dateTimeFormatter);
+    return _isTaskOverdue(dateTimeFormatter, task, DateTime.now()) ||
+        (due != null && dateTimeFormatter.isSameDisplayDay(due, today)) ||
         (task.reminderAt != null &&
             dateTimeFormatter.isSameDisplayDay(task.reminderAt!, today));
-  }
-
-  void _setAccountFilter(String? accountId) {
-    setState(() {
-      _selectedAccountId = accountId;
-      _selectedListId = null;
-      _selectedTaskId = null;
-      _todayChipSnapshotAccountId = null;
-      _todayChipSnapshotCollectionIds = null;
-    });
-    unawaited(_clearTodayListFilter());
   }
 
   Future<void> _openAddAccountDialog() async {
@@ -1371,6 +1377,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _openTaskEditor(
     List<TaskCollection> collections, {
     required AppDateTimeFormatter dateTimeFormatter,
+    required QuickAddInterpreter interpretTitle,
     Task? task,
     String? initialCollectionId,
   }) async {
@@ -1379,18 +1386,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
 
+    final muteToTheme =
+        (ref.read(calendarColorPreferencesControllerProvider).value ??
+                const CalendarColorPreferences())
+            .muteToTheme;
     final result = await _showPickerSurface<_TaskEditorResult>(
       context: context,
       builder: (context) {
         return _TaskEditorDialog(
           collections: collections,
-          accountNames: {
-            for (final account in widget.allAccounts)
-              account.accountId: account.displayName,
-          },
+          muteToTheme: muteToTheme,
           initialTask: task,
           initialCollectionId: initialCollectionId,
           dateTimeFormatter: dateTimeFormatter,
+          interpretTitle: interpretTitle,
         );
       },
     );
@@ -1413,6 +1422,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               description: result.description,
               status: TaskStatus.needsAction,
               dueAt: result.dueAt,
+              dueIsDateOnly: result.dueIsDateOnly,
               reminderAt: result.reminderAt,
               recurrenceRule: result.recurrenceRule,
               priority: result.priority,
@@ -1428,6 +1438,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               description: result.description,
               clearDescription: result.description == null,
               dueAt: result.dueAt,
+              dueIsDateOnly: result.dueIsDateOnly,
               clearDueAt: result.dueAt == null,
               reminderAt: result.reminderAt,
               clearReminderAt: result.reminderAt == null,
@@ -1491,6 +1502,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     String collectionId,
     List<TaskCollection> collections, {
     DateTime? dueAt,
+    bool dueIsDateOnly = false,
   }) async {
     final trimmedTitle = title.trim();
     if (trimmedTitle.isEmpty) return false;
@@ -1506,6 +1518,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         title: trimmedTitle,
         status: TaskStatus.needsAction,
         dueAt: dueAt,
+        dueIsDateOnly: dueIsDateOnly,
         createdAt: now,
         updatedAt: now,
         syncStatus: TaskSyncStatus.pendingCreate,
@@ -1544,12 +1557,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required AppDateTimeFormatter dateTimeFormatter,
   }) async {
     if (tasks.isEmpty) return;
-    final result = await _showPickerSurface<DateTime?>(
+    final result = await _showPickerSurface<_ScheduleChoice>(
       context: context,
       builder: (context) => _SchedulePickerDialog(
         title: 'Schedule ${tasks.length} tasks',
         taskTitle: '${tasks.length} selected',
         initialValue: null,
+        initialIsDateOnly: false,
         allowDateOnly: true,
         allowClear: true,
         dateTimeFormatter: dateTimeFormatter,
@@ -1561,8 +1575,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       source: 'bulk-schedule',
       transform: (task) => _taskWithDue(
         task,
-        result == _dialogClearedDateTime ? null : result,
-        dateTimeFormatter,
+        result.dueAt,
+        dateOnly: result.dateOnly,
+        dateTimeFormatter: dateTimeFormatter,
       ),
     );
   }
@@ -1810,12 +1825,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     Task task, {
     required AppDateTimeFormatter dateTimeFormatter,
   }) async {
-    final result = await _showPickerSurface<DateTime?>(
+    final result = await _showPickerSurface<_ScheduleChoice>(
       context: context,
       builder: (context) => _SchedulePickerDialog(
         title: 'Schedule',
         taskTitle: task.title,
         initialValue: task.dueAt,
+        initialIsDateOnly: task.dueIsDateOnly,
         allowDateOnly: true,
         allowClear: true,
         dateTimeFormatter: dateTimeFormatter,
@@ -1825,13 +1841,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
 
-    final previousDueAt = task.dueAt;
     final today = dateTimeFormatter.displayDateTime(DateTime.now());
     final wasOnToday = _taskBelongsOnToday(task, today, dateTimeFormatter);
     final rescheduled = _taskWithDue(
       task,
-      result == _dialogClearedDateTime ? null : result,
-      dateTimeFormatter,
+      result.dueAt,
+      dateOnly: result.dateOnly,
+      dateTimeFormatter: dateTimeFormatter,
     );
     final reminderMoved = rescheduled.reminderAt != task.reminderAt;
     await _updateTaskFromDetail(
@@ -1847,7 +1863,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         }
         _showDueChangedSnackBar(
           task: savedTask,
-          previousDueAt: previousDueAt,
+          previousDueAt: task.dueAt,
+          previousDueIsDateOnly: task.dueIsDateOnly,
           previousReminderAt: reminderMoved ? task.reminderAt : null,
           reminderMoved: reminderMoved,
           dateTimeFormatter: dateTimeFormatter,
@@ -1923,11 +1940,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           latest.copyWith(
             manualOrder: index,
             dueAt: movedGroup ? dueAt : latest.dueAt,
+            // A move into a time band sets a timed due (a quick-set time).
+            dueIsDateOnly: movedGroup ? false : latest.dueIsDateOnly,
             reminderAt: movedGroup
                 ? _reminderFollowingDue(
                     reminderAt: latest.reminderAt,
                     oldDueAt: latest.dueAt,
+                    oldDueIsDateOnly: latest.dueIsDateOnly,
                     newDueAt: dueAt,
+                    newDueIsDateOnly: false,
                     dateTimeFormatter: dateTimeFormatter,
                   )
                 : latest.reminderAt,
@@ -1984,12 +2005,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Success(saved);
   }
 
-  Future<void> _openTaskRepeatPicker(Task task) async {
+  Future<void> _openTaskRepeatPicker(
+    Task task, {
+    required AppDateTimeFormatter dateTimeFormatter,
+  }) async {
     final result = await _showPickerSurface<String?>(
       context: context,
       builder: (context) => _RepeatPickerDialog(
         taskTitle: task.title,
         initialValue: task.recurrenceRule,
+        dueWeekday: _dueSortKey(task)?.weekday,
+        dateTimeFormatter: dateTimeFormatter,
       ),
     );
     if (!mounted || result == _dialogCancelledString) {
@@ -2014,6 +2040,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       builder: (context) => _ReminderPickerDialog(
         taskTitle: task.title,
         dueAt: task.dueAt,
+        dueIsDateOnly: task.dueIsDateOnly,
         initialValue: task.reminderAt,
         dateTimeFormatter: dateTimeFormatter,
       ),
@@ -2062,15 +2089,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final latestTask = await _latestTaskSnapshot(repository, task.localId);
     final taskToSave = latestTask == null
         ? task
-        : task.copyWith(
-            title: source == 'title' ? task.title : latestTask.title,
-            description: source == 'notes'
-                ? task.description
-                : latestTask.description,
-            clearDescription: source == 'notes'
-                ? task.description == null
-                : latestTask.description == null,
-          );
+        : _mergeDetailEdit(latest: latestTask, edited: task, source: source);
     final now = DateTime.now().toUtc();
     final result = await repository.updateTask(
       taskToSave.copyWith(
@@ -2109,11 +2128,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void _showDueChangedSnackBar({
     required Task task,
     required DateTime? previousDueAt,
+    required bool previousDueIsDateOnly,
     required AppDateTimeFormatter dateTimeFormatter,
     DateTime? previousReminderAt,
     bool reminderMoved = false,
   }) {
-    final dueAt = task.dueAt;
+    final dueAt = task.displayDue(dateTimeFormatter);
     if (dueAt == null || !mounted) {
       return;
     }
@@ -2147,6 +2167,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 _updateTaskFromDetail(
                   task.copyWith(
                     dueAt: previousDueAt,
+                    dueIsDateOnly: previousDueIsDateOnly,
                     clearDueAt: previousDueAt == null,
                     reminderAt: reminderMoved ? previousReminderAt : null,
                     clearReminderAt:
@@ -2215,6 +2236,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       description: task.description,
       status: TaskStatus.needsAction,
       dueAt: task.dueAt,
+      dueIsDateOnly: task.dueIsDateOnly,
       reminderAt: task.reminderAt,
       recurrenceRule: task.recurrenceRule,
       priority: task.priority,
@@ -2329,11 +2351,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     DateTime now,
   ) {
     return tasks.where((task) {
-      final dueAt = task.dueAt;
-      return dueAt != null &&
+      return task.dueAt != null &&
           !task.isCompleted &&
           task.syncStatus != TaskSyncStatus.pendingDelete &&
-          _isDueAtOverdue(dateTimeFormatter, dueAt, now);
+          _isTaskOverdue(dateTimeFormatter, task, now);
     }).length;
   }
 
@@ -2574,12 +2595,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     _log.info('Removed account account=${account.accountId}');
     setState(() {
-      if (_selectedAccountId == account.accountId) {
-        _selectedAccountId = null;
-      }
       _selectedListId = null;
       _selectedTaskId = null;
-      _todayChipSnapshotAccountId = null;
       _todayChipSnapshotCollectionIds = null;
       _accountSyncStatuses.remove(account.accountId);
     });
@@ -2995,7 +3012,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         context: context,
         builder: (context) => _RemovedListDialog(
           removed: removed,
-          accountName: account.displayName,
           otherLists: otherLists,
           position: index + 1,
           total: pending.length,
@@ -3190,7 +3206,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
       _destination = destination;
       if (destination == _HomeDestination.today) {
-        _todayChipSnapshotAccountId = null;
         _todayChipSnapshotCollectionIds = null;
         _todayActiveFilterOverride = null;
         _isPeekingAllTodayLists = false;
@@ -3360,6 +3375,7 @@ class _TaskEditorResult {
     required this.collectionId,
     required this.description,
     required this.dueAt,
+    required this.dueIsDateOnly,
     required this.reminderAt,
     required this.recurrenceRule,
     required this.priority,
@@ -3369,6 +3385,7 @@ class _TaskEditorResult {
   final String collectionId;
   final String? description;
   final DateTime? dueAt;
+  final bool dueIsDateOnly;
   final DateTime? reminderAt;
   final String? recurrenceRule;
   final int? priority;
@@ -3377,15 +3394,20 @@ class _TaskEditorResult {
 class _TaskEditorDialog extends StatefulWidget {
   const _TaskEditorDialog({
     required this.collections,
-    required this.accountNames,
     required this.dateTimeFormatter,
+    required this.interpretTitle,
+    this.muteToTheme = false,
     this.initialTask,
     this.initialCollectionId,
   });
 
   final List<TaskCollection> collections;
-  final Map<String, String> accountNames;
+
+  /// Whether list colours are muted to the theme (Settings → Appearance), so
+  /// the List field's dots match the rows, chips and Lists screen.
+  final bool muteToTheme;
   final AppDateTimeFormatter dateTimeFormatter;
+  final QuickAddInterpreter interpretTitle;
   final Task? initialTask;
   final String? initialCollectionId;
 
@@ -3402,22 +3424,37 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   late String _collectionId;
   String? _recurrenceRule;
   int? _priority;
+  bool _readDueFromTitle = true;
+  QuickAddReading? _typedDue;
 
   bool get _isEditing => widget.initialTask != null;
+  DateTime? get _dueAt =>
+      _typedDue?.dueAt ?? _parseDateOrDateTime(_dueDateController.text);
+  bool get _dueIsDateOnly =>
+      _typedDue?.dueIsDateOnly ?? _isDateOnlyText(_dueDateController.text);
+
+  Color _collectionColor(ColorScheme colorScheme, String collectionId) {
+    final index = widget.collections.indexWhere(
+      (collection) => collection.collectionId == collectionId,
+    );
+    if (index < 0) {
+      return colorScheme.primary;
+    }
+    return _collectionAccentColorForCollection(
+      colorScheme: colorScheme,
+      collection: widget.collections[index],
+      fallbackIndex: index,
+      muteToTheme: widget.muteToTheme,
+    );
+  }
 
   @override
   void initState() {
     super.initState();
     final task = widget.initialTask;
     _titleController = TextEditingController(text: task?.title ?? '');
-    // Save stays disabled while the title is empty.
-    _titleController.addListener(() {
-      if (mounted) {
-        setState(() {});
-      }
-    });
     _dueDateController = TextEditingController(
-      text: task?.dueAt == null ? '' : _dueText(task!.dueAt!),
+      text: task?.dueAt == null ? '' : _dueText(task!),
     );
     _reminderController = TextEditingController(
       text: task?.reminderAt == null ? '' : _dateTimeText(task!.reminderAt!),
@@ -3495,14 +3532,6 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final selectedCollection = widget.collections.firstWhere(
-      (collection) => collection.collectionId == _collectionId,
-      orElse: () => widget.collections.first,
-    );
-    final selectedAccountName = widget.accountNames.length > 1
-        ? widget.accountNames[selectedCollection.accountId]
-        : null;
-
     return _PickerSurface(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 600),
@@ -3537,6 +3566,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
                 TextFormField(
                   controller: _titleController,
                   autofocus: true,
+                  onChanged: _titleChanged,
                   textInputAction: TextInputAction.done,
                   onFieldSubmitted: (_) => _save(),
                   style: Theme.of(context).textTheme.headlineMedium,
@@ -3559,9 +3589,11 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
                     _TaskEditorFieldChip(
                       icon: Symbols.event,
                       label: _dueDateLabel(),
-                      isSelected: _dueDateController.text.trim().isNotEmpty,
+                      isSelected: _dueDateController.text.isNotEmpty,
                       onPressed: _showDueDialog,
                     ),
+                    if (_typedDue?.dueLabel case final label?)
+                      QuickAddDueChip(label: label, onDismissed: _keepTitleText),
                     _TaskEditorFieldChip(
                       icon: Symbols.loop,
                       label: _recurrenceLabel(_recurrenceRule),
@@ -3589,9 +3621,15 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
                   initialValue: _collectionId,
                   decoration: _taskEditorFieldDecoration(
                     context,
-                    prefixIcon: Icon(
-                      Symbols.circle,
-                      color: colorScheme.primary,
+                    // A list is identified by its colour dot everywhere else
+                    // (rows, chips, Lists), so the field leads with the
+                    // selected list's dot rather than a generic glyph.
+                    prefixIcon: Center(
+                      widthFactor: 1,
+                      child: _IdentityDot(
+                        key: const ValueKey('task-editor-list-dot'),
+                        color: _collectionColor(colorScheme, _collectionId),
+                      ),
                     ),
                     labelText: 'List',
                   ),
@@ -3599,7 +3637,24 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
                     for (final collection in widget.collections)
                       DropdownMenuItem(
                         value: collection.collectionId,
-                        child: Text(collection.displayName),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _IdentityDot(
+                              color: _collectionColor(
+                                colorScheme,
+                                collection.collectionId,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Flexible(
+                              child: Text(
+                                collection.displayName,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                   ],
                   selectedItemBuilder: (context) => [
@@ -3630,16 +3685,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
                 const SizedBox(height: 28),
                 Row(
                   children: [
-                    if (selectedAccountName == null)
-                      const Spacer()
-                    else
-                      Expanded(
-                        child: Text(
-                          selectedAccountName,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
+                    const Spacer(),
                     TextButton(
                       onPressed: () => Navigator.of(context).pop(),
                       child: const Text('Cancel'),
@@ -3691,13 +3737,33 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     );
   }
 
+  void _titleChanged(String title) {
+    setState(() {
+      if (title.trim().isEmpty) _readDueFromTitle = true;
+      if (_isEditing || !_readDueFromTitle || _dueDateController.text.isNotEmpty) {
+        _typedDue = null;
+        return;
+      }
+      final reading = widget.interpretTitle(title);
+      _typedDue = reading.dueAt == null ? null : reading;
+    });
+  }
+
+  void _keepTitleText() {
+    setState(() {
+      _readDueFromTitle = false;
+      _typedDue = null;
+    });
+  }
+
   Future<void> _showDueDialog() async {
-    final result = await _showPickerSurface<DateTime?>(
+    final result = await _showPickerSurface<_ScheduleChoice>(
       context: context,
       builder: (context) => _SchedulePickerDialog(
         title: 'Schedule',
-        taskTitle: _titleController.text.trim(),
-        initialValue: _parseDateOrDateTime(_dueDateController.text),
+        taskTitle: _typedDue?.title ?? _titleController.text.trim(),
+        initialValue: _dueAt,
+        initialIsDateOnly: _dueIsDateOnly,
         allowDateOnly: true,
         allowClear: true,
         dateTimeFormatter: widget.dateTimeFormatter,
@@ -3706,16 +3772,24 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     if (!mounted || result == null) {
       return;
     }
-    final previousDueAt = _parseDateOrDateTime(_dueDateController.text);
+    final previousDueAt = _dueAt;
+    final previousDueIsDateOnly = _dueIsDateOnly;
     final previousReminderAt = _parseDateTime(_reminderController.text);
+    final newDueAt = result.dueAt;
     setState(() {
-      _dueDateController.text = result == _dialogClearedDateTime
+      _readDueFromTitle = false;
+      _typedDue = null;
+      _dueDateController.text = newDueAt == null
           ? ''
-          : _dateTimeText(result);
+          : result.dateOnly
+          ? _calendarDayText(newDueAt)
+          : _dateTimeText(newDueAt);
       final movedReminder = _reminderFollowingDue(
         reminderAt: previousReminderAt,
         oldDueAt: previousDueAt,
-        newDueAt: result == _dialogClearedDateTime ? null : result,
+        oldDueIsDateOnly: previousDueIsDateOnly,
+        newDueAt: newDueAt,
+        newDueIsDateOnly: result.dateOnly,
         dateTimeFormatter: widget.dateTimeFormatter,
       );
       if (movedReminder != null && movedReminder != previousReminderAt) {
@@ -3728,8 +3802,9 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     final result = await _showPickerSurface<DateTime?>(
       context: context,
       builder: (context) => _ReminderPickerDialog(
-        taskTitle: _titleController.text.trim(),
-        dueAt: _parseDateOrDateTime(_dueDateController.text),
+        taskTitle: _typedDue?.title ?? _titleController.text.trim(),
+        dueAt: _dueAt,
+        dueIsDateOnly: _dueIsDateOnly,
         initialValue: _parseDateTime(_reminderController.text),
         dateTimeFormatter: widget.dateTimeFormatter,
       ),
@@ -3748,8 +3823,10 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     final result = await _showPickerSurface<String?>(
       context: context,
       builder: (context) => _RepeatPickerDialog(
-        taskTitle: _titleController.text.trim(),
+        taskTitle: _typedDue?.title ?? _titleController.text.trim(),
         initialValue: _recurrenceRule,
+        dueWeekday: _dueWeekday(),
+        dateTimeFormatter: widget.dateTimeFormatter,
       ),
     );
     if (!mounted || result == _dialogCancelledString) {
@@ -3784,10 +3861,11 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     final description = _notesController.text.trim();
     Navigator.of(context).pop(
       _TaskEditorResult(
-        title: _titleController.text.trim(),
+        title: _typedDue?.title ?? _titleController.text.trim(),
         collectionId: _collectionId,
         description: description.isEmpty ? null : description,
-        dueAt: _parseDateOrDateTime(_dueDateController.text),
+        dueAt: _dueAt,
+        dueIsDateOnly: _dueIsDateOnly,
         reminderAt: _parseDateTime(_reminderController.text),
         recurrenceRule: _recurrenceRule,
         priority: _priority,
@@ -3861,17 +3939,31 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
         '${local.minute.toString().padLeft(2, '0')}';
   }
 
-  String _dueText(DateTime dueAt) {
-    return _isDateOnlyDue(dueAt) ? _dateText(dueAt) : _dateTimeText(dueAt);
+  String _dueText(Task task) {
+    final dueAt = task.dueAt!;
+    return task.dueIsDateOnly ? _calendarDayText(dueAt) : _dateTimeText(dueAt);
   }
 
-  bool _isDateOnlyDue(DateTime dueAt) {
-    final utc = dueAt.toUtc();
-    return utc.hour == 0 &&
-        utc.minute == 0 &&
-        utc.second == 0 &&
-        utc.millisecond == 0 &&
-        utc.microsecond == 0;
+  /// A date-only due is a zone-less calendar day, so it is written from its own
+  /// year, month and day, never converted to local time.
+  String _calendarDayText(DateTime day) {
+    final utc = day.toUtc();
+    return '${utc.year.toString().padLeft(4, '0')}-'
+        '${utc.month.toString().padLeft(2, '0')}-'
+        '${utc.day.toString().padLeft(2, '0')}';
+  }
+
+  /// The due field holds either `yyyy-MM-dd` (a date) or `yyyy-MM-dd HH:mm`.
+  bool _isDateOnlyText(String value) => _parseDate(value) != null;
+
+  /// The weekday the entered due falls on (`DateTime.weekday`), or null with no
+  /// valid due. A date is read by its own day; a time in the device's zone.
+  int? _dueWeekday() {
+    final due = _dueAt;
+    if (due == null) {
+      return null;
+    }
+    return _dueIsDateOnly ? due.toUtc().weekday : due.toLocal().weekday;
   }
 
   String _dueDateLabel() {
@@ -3879,8 +3971,10 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     if (dueAt == null) {
       return 'Due';
     }
-    if (_parseDate(_dueDateController.text) != null) {
-      return widget.dateTimeFormatter.formatNumericDate(dueAt);
+    if (_isDateOnlyText(_dueDateController.text)) {
+      return widget.dateTimeFormatter.formatNumericDate(
+        widget.dateTimeFormatter.dueInstant(dueAt, dateOnly: true),
+      );
     }
     return widget.dateTimeFormatter.formatNumericDateTime(dueAt);
   }
@@ -3890,13 +3984,26 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     if (reminderAt == null) {
       return 'Remind';
     }
-    return widget.dateTimeFormatter.formatNumericDateTime(reminderAt);
+    // The same wording as the task detail card: "At due time" or "15 minutes
+    // before" when the reminder is a tidy lead from a timed due, else its own
+    // date and time.
+    final lead = reminderLead(
+      reminderAt: reminderAt,
+      dueAt: _dueIsDateOnly ? null : _dueAt,
+    );
+    final leadLabel = lead == null ? null : reminderLeadLabel(lead);
+    return leadLabel ??
+        widget.dateTimeFormatter.formatNumericDateTime(reminderAt);
   }
 
   String _recurrenceLabel(String? recurrenceRule) {
     return recurrenceRule == null
         ? 'Repeat'
-        : _recurrenceSummary(recurrenceRule, fallback: 'Repeat');
+        : _recurrenceSummary(
+            recurrenceRule,
+            fallback: 'Repeat',
+            dateTimeFormatter: widget.dateTimeFormatter,
+          );
   }
 }
 
@@ -3947,31 +4054,105 @@ class _TaskEditorFieldChip extends StatelessWidget {
 DateTime? _reminderFollowingDue({
   required DateTime? reminderAt,
   required DateTime? oldDueAt,
+  required bool oldDueIsDateOnly,
   required DateTime? newDueAt,
+  required bool newDueIsDateOnly,
   required AppDateTimeFormatter dateTimeFormatter,
 }) {
   return reminderAfterDueChange(
     reminderAt: reminderAt,
-    oldDueAt: oldDueAt,
-    newDueAt: newDueAt,
+    oldDueAt: oldDueAt == null
+        ? null
+        : dateTimeFormatter.dueInstant(oldDueAt, dateOnly: oldDueIsDateOnly),
+    newDueAt: newDueAt == null
+        ? null
+        : dateTimeFormatter.dueInstant(newDueAt, dateOnly: newDueIsDateOnly),
     toDisplay: dateTimeFormatter.displayDateTime,
-    isDateOnly: (dueAt) => _isDateOnlyDue(dateTimeFormatter, dueAt),
+    oldDueIsDateOnly: oldDueIsDateOnly,
+    newDueIsDateOnly: newDueIsDateOnly,
   );
 }
 
-/// [task] with a new due date, its reminder moved along with it.
+/// [task] with a new due date, its reminder moved along with it. [dateOnly] says
+/// whether [dueAt] is a calendar day rather than an instant.
+/// Applies one detail edit to the latest stored copy of the task.
+///
+/// The edited task may have been built from an older snapshot (an open detail
+/// page, an Undo snackbar). Only the fields the edit [source] owns are taken
+/// from it; everything else — the other fields, the ETag and the sync
+/// metadata — comes from [latest]. A stale snapshot therefore can never revert
+/// an earlier edit or send an outdated `If-Match` to the server.
+Task _mergeDetailEdit({
+  required Task latest,
+  required Task edited,
+  required String source,
+}) {
+  return switch (source) {
+    'title' => latest.copyWith(title: edited.title),
+    'notes' => latest.copyWith(
+      description: edited.description,
+      clearDescription: edited.description == null,
+    ),
+    'update-list' => latest.copyWith(collectionId: edited.collectionId),
+    'update-due' || 'undo-due' => latest.copyWith(
+      dueAt: edited.dueAt,
+      dueIsDateOnly: edited.dueIsDateOnly,
+      clearDueAt: edited.dueAt == null,
+      reminderAt: edited.reminderAt,
+      clearReminderAt: edited.reminderAt == null,
+    ),
+    'update-repeat' => latest.copyWith(
+      recurrenceRule: edited.recurrenceRule,
+      clearRecurrenceRule: edited.recurrenceRule == null,
+    ),
+    'update-reminder' => latest.copyWith(
+      reminderAt: edited.reminderAt,
+      clearReminderAt: edited.reminderAt == null,
+    ),
+    'update-priority' => latest.copyWith(
+      priority: edited.priority,
+      clearPriority: edited.priority == null,
+    ),
+    _ => _unknownDetailEdit(latest: latest, edited: edited, source: source),
+  };
+}
+
+/// Fallback for an edit source [_mergeDetailEdit] does not know: keep the
+/// edited fields but always send the latest sync metadata.
+Task _unknownDetailEdit({
+  required Task latest,
+  required Task edited,
+  required String source,
+}) {
+  assert(false, 'Add "$source" to _mergeDetailEdit.');
+  return edited.copyWith(
+    remoteUri: latest.remoteUri,
+    etag: latest.etag,
+    clearEtag: latest.etag == null,
+    lastSyncedAt: latest.lastSyncedAt,
+    clearLastSyncedAt: latest.lastSyncedAt == null,
+    syncStatus: latest.syncStatus,
+    sourceCalendarData: latest.sourceCalendarData,
+    clearSourceCalendarData: latest.sourceCalendarData == null,
+  );
+}
+
 Task _taskWithDue(
   Task task,
-  DateTime? dueAt,
-  AppDateTimeFormatter dateTimeFormatter,
-) {
+  DateTime? dueAt, {
+  required bool dateOnly,
+  required AppDateTimeFormatter dateTimeFormatter,
+}) {
   return task.copyWith(
     dueAt: dueAt,
+    dueIsDateOnly: dueAt != null && dateOnly,
     clearDueAt: dueAt == null,
     reminderAt: _reminderFollowingDue(
       reminderAt: task.reminderAt,
       oldDueAt: task.dueAt,
+      oldDueIsDateOnly: task.dueIsDateOnly,
       newDueAt: dueAt,
+      newDueIsDateOnly: dueAt != null && dateOnly,
       dateTimeFormatter: dateTimeFormatter,
     ),
   );
@@ -4052,6 +4233,7 @@ class _SchedulePickerDialog extends ConsumerStatefulWidget {
     required this.title,
     required this.taskTitle,
     required this.initialValue,
+    required this.initialIsDateOnly,
     required this.allowDateOnly,
     required this.allowClear,
     required this.dateTimeFormatter,
@@ -4060,6 +4242,9 @@ class _SchedulePickerDialog extends ConsumerStatefulWidget {
   final String title;
   final String taskTitle;
   final DateTime? initialValue;
+
+  /// Whether [initialValue] is a calendar day (see `Task.dueIsDateOnly`).
+  final bool initialIsDateOnly;
   final bool allowDateOnly;
   final bool allowClear;
   final AppDateTimeFormatter dateTimeFormatter;
@@ -4082,10 +4267,19 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
   void initState() {
     super.initState();
     final initialIsDateOnly =
-        widget.initialValue != null && _isDateOnlyValue(widget.initialValue!);
-    final initial =
-        widget.initialValue?.toLocal() ??
-        _nextTimeStep(DateTime.now(), stepMinutes: _timeStepMinutes);
+        widget.initialValue != null && widget.initialIsDateOnly;
+    // A date-only value is a zone-less day: read its own year, month and day,
+    // never its local conversion (which is the previous day west of UTC).
+    final initialValue = widget.initialValue;
+    final initial = initialValue == null
+        ? _nextTimeStep(DateTime.now(), stepMinutes: _timeStepMinutes)
+        : initialIsDateOnly
+        ? DateTime(
+            initialValue.toUtc().year,
+            initialValue.toUtc().month,
+            initialValue.toUtc().day,
+          )
+        : initialValue.toLocal();
     _selectedDate = DateTime(initial.year, initial.month, initial.day);
     _visibleMonth = DateTime(initial.year, initial.month);
     _hour = initialIsDateOnly ? 9 : initial.hour;
@@ -4093,21 +4287,29 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
     _hasTime = !widget.allowDateOnly || !initialIsDateOnly;
   }
 
-  DateTime get _selectedValue {
-    if (widget.allowDateOnly && !_hasTime) {
-      return DateTime.utc(
+  bool get _isDateOnly => widget.allowDateOnly && !_hasTime;
+
+  _ScheduleChoice get _selectedChoice {
+    if (_isDateOnly) {
+      return _ScheduleChoice.due(
+        DateTime.utc(
+          _selectedDate.year,
+          _selectedDate.month,
+          _selectedDate.day,
+        ),
+        dateOnly: true,
+      );
+    }
+    return _ScheduleChoice.due(
+      DateTime(
         _selectedDate.year,
         _selectedDate.month,
         _selectedDate.day,
-      );
-    }
-    return DateTime(
-      _selectedDate.year,
-      _selectedDate.month,
-      _selectedDate.day,
-      _hour,
-      _minute,
-    ).toUtc();
+        _hour,
+        _minute,
+      ).toUtc(),
+      dateOnly: false,
+    );
   }
 
   @override
@@ -4146,7 +4348,8 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
                     if (widget.allowClear)
                       TextButton.icon(
                         onPressed: () =>
-                            Navigator.of(context).pop(_dialogClearedDateTime),
+                            Navigator.of(context)
+                                .pop(const _ScheduleChoice.cleared()),
                         icon: const Icon(Symbols.event_busy),
                         label: const Text('Clear date'),
                       ),
@@ -4158,7 +4361,7 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
                     const SizedBox(width: 8),
                     FilledButton(
                       onPressed: () =>
-                          Navigator.of(context).pop(_selectedValue),
+                          Navigator.of(context).pop(_selectedChoice),
                       child: const Text('Save'),
                     ),
                   ],
@@ -4281,16 +4484,25 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.allowDateOnly) ...[
-          Row(
-            children: [
-              Expanded(child: Text('Time', style: theme.textTheme.labelSmall)),
-              Switch(
-                value: _hasTime,
-                onChanged: (value) => setState(() => _hasTime = value),
-              ),
-            ],
+          // The switch drops M3's 4dp side padding so its track ends on the
+          // content edge with the Quick set rows; it stays 48dp tall, and the
+          // 4dp gap below makes label → time boxes match the other sections.
+          MergeSemantics(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text('Time', style: theme.textTheme.labelSmall),
+                ),
+                Switch(
+                  key: const ValueKey('schedule-time-switch'),
+                  padding: EdgeInsets.zero,
+                  value: _hasTime,
+                  onChanged: (value) => setState(() => _hasTime = value),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 4),
           if (!_hasTime)
             _AllDayTimePanel(onTap: () => setState(() => _hasTime = true)),
           if (!_hasTime) const SizedBox.shrink(),
@@ -4431,15 +4643,6 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
     ).toUtc();
   }
 
-  bool _isDateOnlyValue(DateTime value) {
-    final utc = value.toUtc();
-    return utc.hour == 0 &&
-        utc.minute == 0 &&
-        utc.second == 0 &&
-        utc.millisecond == 0 &&
-        utc.microsecond == 0;
-  }
-
   DateTime _nextTimeStep(DateTime value, {required int stepMinutes}) {
     final local = value.toLocal();
     final hasSubMinuteValue =
@@ -4469,12 +4672,16 @@ class _ReminderPickerDialog extends ConsumerStatefulWidget {
   const _ReminderPickerDialog({
     required this.taskTitle,
     required this.dueAt,
+    required this.dueIsDateOnly,
     required this.initialValue,
     required this.dateTimeFormatter,
   });
 
   final String taskTitle;
   final DateTime? dueAt;
+
+  /// Whether [dueAt] is a calendar day (see `Task.dueIsDateOnly`).
+  final bool dueIsDateOnly;
   final DateTime? initialValue;
   final AppDateTimeFormatter dateTimeFormatter;
 
@@ -4493,10 +4700,22 @@ class _ReminderPickerDialogState extends ConsumerState<_ReminderPickerDialog> {
   late int _hour;
   late int _minute;
 
+  /// The due as an instant the pickers can start from. A date-only due is
+  /// midnight of its own day in the display zone, not its UTC conversion.
+  DateTime? get _dueForSeed {
+    final dueAt = widget.dueAt;
+    return dueAt == null
+        ? null
+        : widget.dateTimeFormatter.dueInstant(
+            dueAt,
+            dateOnly: widget.dueIsDateOnly,
+          );
+  }
+
   /// Leads only make sense against a due time of day.
   bool get _canUseLead {
     final dueAt = widget.dueAt;
-    return dueAt != null && !_isDateOnlyDue(widget.dateTimeFormatter, dueAt);
+    return dueAt != null && !widget.dueIsDateOnly;
   }
 
   @override
@@ -4521,7 +4740,7 @@ class _ReminderPickerDialogState extends ConsumerState<_ReminderPickerDialog> {
         _choice = remembered.inMinutes;
       }
     }
-    _seedCustom(initial ?? widget.dueAt ?? DateTime.now());
+    _seedCustom(initial ?? _dueForSeed ?? DateTime.now());
   }
 
   void _seedCustom(DateTime from) {
@@ -4554,7 +4773,7 @@ class _ReminderPickerDialogState extends ConsumerState<_ReminderPickerDialog> {
       if (choice == _custom) {
         // Start from the time the current choice works out to.
         _seedCustom(
-          _result ?? widget.initialValue ?? widget.dueAt ?? DateTime.now(),
+          _result ?? widget.initialValue ?? _dueForSeed ?? DateTime.now(),
         );
       }
       _choice = choice;
@@ -4777,14 +4996,12 @@ class _RemovedListChoice {
 class _RemovedListDialog extends StatefulWidget {
   const _RemovedListDialog({
     required this.removed,
-    required this.accountName,
     required this.otherLists,
     this.position = 1,
     this.total = 1,
   });
 
   final RemovedTaskList removed;
-  final String accountName;
 
   /// Which list this is of how many being asked about in a row ("1 of 2"), so
   /// a second dialog right after the first is not mistaken for the same one.
@@ -4809,9 +5026,8 @@ class _RemovedListDialogState extends State<_RemovedListDialog> {
     if (_isEmpty) {
       // Nothing to lose, so no options and no warning — just say what is
       // happening to the list.
-      return '"${removed.collection.displayName}" is no longer in your '
-          '${widget.accountName} account and has no tasks. Remove it from this '
-          'device?';
+      return '"${removed.collection.displayName}" is no longer on your '
+          'server and has no tasks. Remove it from this device?';
     }
     final tasks = removed.taskCount == 1
         ? '1 task'
@@ -4821,8 +5037,8 @@ class _RemovedListDialogState extends State<_RemovedListDialog> {
       1 => ', 1 of them with a change that has not synced',
       final count => ', $count of them with changes that have not synced',
     };
-    return '"${removed.collection.displayName}" is no longer in your '
-        '${widget.accountName} account, so it cannot sync. It still has '
+    return '"${removed.collection.displayName}" is no longer on your '
+        'server, so it cannot sync. It still has '
         '$tasks on this device$unsynced. Nothing is deleted until you choose.';
   }
 
@@ -4962,10 +5178,23 @@ class _RemovedListDialogState extends State<_RemovedListDialog> {
 }
 
 class _RepeatPickerDialog extends StatefulWidget {
-  const _RepeatPickerDialog({required this.taskTitle, this.initialValue});
+  const _RepeatPickerDialog({
+    required this.taskTitle,
+    required this.dateTimeFormatter,
+    this.initialValue,
+    this.dueWeekday,
+  });
 
   final String taskTitle;
   final String? initialValue;
+
+  /// Formats the end date, so it reads like every other date in the app.
+  final AppDateTimeFormatter dateTimeFormatter;
+
+  /// The weekday the task is due (`DateTime.weekday`, 1 = Monday), or null with
+  /// no due date. A weekly repeat with no days chosen yet starts on this day, so
+  /// "Weekly" on a Friday task repeats on Fridays.
+  final int? dueWeekday;
 
   @override
   State<_RepeatPickerDialog> createState() => _RepeatPickerDialogState();
@@ -5018,7 +5247,14 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       );
     }
     if (_weekdays.isEmpty) {
-      _weekdays.add('MO');
+      // With a due date, repeat on its weekday; without one there is no day to
+      // follow, so Monday as before.
+      final dueWeekday = widget.dueWeekday;
+      _weekdays.add(
+        dueWeekday != null && dueWeekday >= 1 && dueWeekday <= 7
+            ? _canonicalWeekdayOrder[dueWeekday - 1]
+            : 'MO',
+      );
     }
     final until = parts['UNTIL'];
     if (until != null) {
@@ -5079,6 +5315,7 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
                     selectedWeekdays: _weekdays,
                     repeatEnd: _repeatEnd,
                     endDate: _endDate,
+                    dateTimeFormatter: widget.dateTimeFormatter,
                     onIntervalChanged: (_) => setState(() {}),
                     onOccurrenceChanged: (_) => setState(() {}),
                     onWeekdayToggled: _toggleWeekday,
@@ -5168,11 +5405,14 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       case _RepeatEnd.never:
         break;
       case _RepeatEnd.onDate:
+        // A bare calendar date: the last day the user chose, in their own
+        // day. Sync turns it into the matching RFC 5545 UNTIL for the task
+        // (a DATE, or the end of that local day in UTC).
         final date = _endDate!;
         parts.add(
           'UNTIL=${date.year.toString().padLeft(4, '0')}'
           '${date.month.toString().padLeft(2, '0')}'
-          '${date.day.toString().padLeft(2, '0')}T235959Z',
+          '${date.day.toString().padLeft(2, '0')}',
         );
         break;
       case _RepeatEnd.after:
@@ -5202,6 +5442,21 @@ int? _positiveRuleNumber(String? value) {
 }
 
 DateTime? _parseUntilDate(String value) {
+  // A UTC UNTIL (what servers and other apps send for a timed repeat) is an
+  // instant: the day it falls on here is the one to show.
+  final utc = RegExp(r'^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$')
+      .firstMatch(value.trim());
+  if (utc != null) {
+    final local = DateTime.utc(
+      int.parse(utc.group(1)!),
+      int.parse(utc.group(2)!),
+      int.parse(utc.group(3)!),
+      int.parse(utc.group(4)!),
+      int.parse(utc.group(5)!),
+      int.parse(utc.group(6)!),
+    ).toLocal();
+    return DateTime(local.year, local.month, local.day);
+  }
   final digits = value.replaceAll(RegExp('[^0-9]'), '');
   if (digits.length < 8) {
     return null;
@@ -5218,9 +5473,24 @@ DateTime? _parseUntilDate(String value) {
       : null;
 }
 
+const _weekdayAbbreviations = <String, String>{
+  'MO': 'Mon',
+  'TU': 'Tue',
+  'WE': 'Wed',
+  'TH': 'Thu',
+  'FR': 'Fri',
+  'SA': 'Sat',
+  'SU': 'Sun',
+};
+
+/// A repeat in words, with what the rule says beyond its frequency: the
+/// weekdays of a weekly repeat and how it ends, e.g.
+/// `Every week on Thu until 25/12/2026`. This is also what a screen reader
+/// announces for the repeat chip, so it is the whole rule, not a shortened one.
 String _recurrenceSummary(
   String recurrenceRule, {
   required String fallback,
+  required AppDateTimeFormatter dateTimeFormatter,
   bool sentence = false,
 }) {
   final parts = _parseRecurrenceRule(recurrenceRule);
@@ -5235,8 +5505,36 @@ String _recurrenceSummary(
   if (unit == null) {
     return fallback;
   }
-  final summary = interval == 1 ? 'Every $unit' : 'Every $interval $unit';
-  return sentence ? 'Repeats ${summary.toLowerCase()}' : summary;
+  final base = interval == 1 ? 'Every $unit' : 'Every $interval $unit';
+  final buffer = StringBuffer(
+    sentence ? 'Repeats ${base.toLowerCase()}' : base,
+  );
+
+  if (parts['FREQ'] == 'WEEKLY') {
+    final days = (parts['BYDAY'] ?? '')
+        .split(',')
+        .where(_weekdayAbbreviations.containsKey)
+        .toSet();
+    if (days.length == _weekdayAbbreviations.length) {
+      buffer.write(' on every day');
+    } else if (days.isNotEmpty) {
+      final names = [
+        for (final entry in _weekdayAbbreviations.entries)
+          if (days.contains(entry.key)) entry.value,
+      ];
+      buffer.write(' on ${names.join(', ')}');
+    }
+  }
+
+  final until = parts['UNTIL'];
+  final lastDay = until == null ? null : _parseUntilDate(until);
+  final count = _positiveRuleNumber(parts['COUNT']);
+  if (lastDay != null) {
+    buffer.write(' until ${dateTimeFormatter.formatNumericDate(lastDay)}');
+  } else if (count != null) {
+    buffer.write(' for $count ${count == 1 ? 'occurrence' : 'occurrences'}');
+  }
+  return buffer.toString();
 }
 
 class _PriorityPickerDialog extends StatefulWidget {
@@ -6536,6 +6834,7 @@ class _RepeatDetails extends StatelessWidget {
     required this.selectedWeekdays,
     required this.repeatEnd,
     required this.endDate,
+    required this.dateTimeFormatter,
     required this.onIntervalChanged,
     required this.onOccurrenceChanged,
     required this.onWeekdayToggled,
@@ -6549,6 +6848,7 @@ class _RepeatDetails extends StatelessWidget {
   final Set<String> selectedWeekdays;
   final _RepeatEnd repeatEnd;
   final DateTime? endDate;
+  final AppDateTimeFormatter dateTimeFormatter;
   final ValueChanged<String> onIntervalChanged;
   final ValueChanged<String> onOccurrenceChanged;
   final ValueChanged<String> onWeekdayToggled;
@@ -6671,7 +6971,7 @@ class _RepeatDetails extends StatelessWidget {
                   child: Text(
                     endDate == null
                         ? 'Choose date'
-                        : localizations.formatCompactDate(endDate!),
+                        : dateTimeFormatter.formatNumericDate(endDate!),
                   ),
                 ),
               if (repeatEnd == _RepeatEnd.after) ...[
@@ -7028,7 +7328,6 @@ class _HomeDestinationView extends StatelessWidget {
     required this.tasks,
     required this.destination,
     required this.selectedTaskId,
-    required this.selectedAccountId,
     required this.todayViewPreferences,
     required this.savedTodayListFilter,
     required this.isPeekingAllTodayLists,
@@ -7049,6 +7348,7 @@ class _HomeDestinationView extends StatelessWidget {
     required this.calendarColorPreferences,
     required this.quickAddCollectionId,
     required this.onQuickAdd,
+    required this.quickAddInterpreter,
     required this.bulkSelectionController,
     required this.onBulkSchedule,
     required this.onBulkMove,
@@ -7070,7 +7370,6 @@ class _HomeDestinationView extends StatelessWidget {
     required this.onTaskDeleted,
     required this.onSync,
     required this.isSyncing,
-    required this.onAccountFilterChanged,
     required this.onTodayChipFilterToggled,
     required this.onTodayMenuListFilterToggled,
     required this.onTodayListFilterCleared,
@@ -7107,7 +7406,6 @@ class _HomeDestinationView extends StatelessWidget {
   final List<Task> tasks;
   final _HomeDestination destination;
   final String? selectedTaskId;
-  final String? selectedAccountId;
   final TodayViewPreferences todayViewPreferences;
   final Set<String> savedTodayListFilter;
   final bool isPeekingAllTodayLists;
@@ -7127,7 +7425,12 @@ class _HomeDestinationView extends StatelessWidget {
   final AppDateTimeFormatter dateTimeFormatter;
   final CalendarColorPreferences calendarColorPreferences;
   final String? quickAddCollectionId;
-  final Future<bool> Function(String title, String collectionId) onQuickAdd;
+  final Future<bool> Function(
+    QuickAddSubmission submission,
+    String collectionId,
+  )
+  onQuickAdd;
+  final QuickAddInterpreter quickAddInterpreter;
   final _BulkSelectionController bulkSelectionController;
   final Future<void> Function(List<Task> tasks) onBulkSchedule;
   final Future<void> Function(List<Task> tasks) onBulkMove;
@@ -7151,7 +7454,6 @@ class _HomeDestinationView extends StatelessWidget {
   final ValueChanged<Task> onTaskDeleted;
   final VoidCallback onSync;
   final bool isSyncing;
-  final ValueChanged<String?> onAccountFilterChanged;
   final ValueChanged<String> onTodayChipFilterToggled;
   final ValueChanged<String> onTodayMenuListFilterToggled;
   final VoidCallback onTodayListFilterCleared;
@@ -7209,7 +7511,6 @@ class _HomeDestinationView extends StatelessWidget {
           collections: collections,
           tasks: tasks,
           selectedTaskId: selectedTaskId,
-          selectedAccountId: selectedAccountId,
           preferences: todayViewPreferences,
           isPeekingAllLists: isPeekingAllTodayLists,
           chipCollectionIds: todayChipCollectionIds,
@@ -7236,7 +7537,6 @@ class _HomeDestinationView extends StatelessWidget {
           onTaskDeleted: onTaskDeleted,
           onSync: onSync,
           isSyncing: isSyncing,
-          onAccountFilterChanged: onAccountFilterChanged,
           onChipFilterToggled: onTodayChipFilterToggled,
           onMenuListFilterToggled: onTodayMenuListFilterToggled,
           onListFilterCleared: onTodayListFilterCleared,
@@ -7250,7 +7550,6 @@ class _HomeDestinationView extends StatelessWidget {
           collections: collections,
           tasks: tasks,
           selectedTaskId: selectedTaskId,
-          selectedAccountId: selectedAccountId,
           selectedCollectionId: selectedListId,
           selectedSmartListType: selectedSmartListType,
           expandedCompletedListIds: expandedCompletedListIds,
@@ -7265,6 +7564,7 @@ class _HomeDestinationView extends StatelessWidget {
           calendarColorPreferences: calendarColorPreferences,
           quickAddCollectionId: quickAddCollectionId,
           onQuickAdd: onQuickAdd,
+          quickAddInterpreter: quickAddInterpreter,
           onTaskSelected: onTaskSelected,
           onTaskSelectionCleared: onTaskSelectionCleared,
           onTaskListEdited: onTaskListEdited,
@@ -7279,7 +7579,6 @@ class _HomeDestinationView extends StatelessWidget {
           onTaskDeleted: onTaskDeleted,
           onSync: onSync,
           isSyncing: isSyncing,
-          onAccountFilterChanged: onAccountFilterChanged,
           onCollectionSelected: onListSelected,
           onCollectionSelectionCleared: onListSelectionCleared,
           onSmartListSelected: onSmartListSelected,
@@ -7521,7 +7820,6 @@ class _TodayHome extends StatelessWidget {
     required this.collections,
     required this.tasks,
     required this.selectedTaskId,
-    required this.selectedAccountId,
     required this.preferences,
     required this.isPeekingAllLists,
     required this.chipCollectionIds,
@@ -7548,7 +7846,6 @@ class _TodayHome extends StatelessWidget {
     required this.onTaskDeleted,
     required this.onSync,
     required this.isSyncing,
-    required this.onAccountFilterChanged,
     required this.onChipFilterToggled,
     required this.onMenuListFilterToggled,
     required this.onListFilterCleared,
@@ -7562,7 +7859,6 @@ class _TodayHome extends StatelessWidget {
   final List<TaskCollection> collections;
   final List<Task> tasks;
   final String? selectedTaskId;
-  final String? selectedAccountId;
   final TodayViewPreferences preferences;
   final bool isPeekingAllLists;
   final List<String> chipCollectionIds;
@@ -7573,7 +7869,11 @@ class _TodayHome extends StatelessWidget {
   final AppDateTimeFormatter dateTimeFormatter;
   final CalendarColorPreferences calendarColorPreferences;
   final String? quickAddCollectionId;
-  final Future<bool> Function(String title, String collectionId) onQuickAdd;
+  final Future<bool> Function(
+    QuickAddSubmission submission,
+    String collectionId,
+  )
+  onQuickAdd;
   final ValueChanged<Task> onTaskSelected;
   final VoidCallback onTaskSelectionCleared;
   final Future<bool> Function(Task task, TodayGroup group, int targetIndex)
@@ -7591,7 +7891,6 @@ class _TodayHome extends StatelessWidget {
   final ValueChanged<Task> onTaskDeleted;
   final VoidCallback onSync;
   final bool isSyncing;
-  final ValueChanged<String?> onAccountFilterChanged;
   final ValueChanged<String> onChipFilterToggled;
   final ValueChanged<String> onMenuListFilterToggled;
   final VoidCallback onListFilterCleared;
@@ -7637,9 +7936,8 @@ class _TodayHome extends StatelessWidget {
         task: task,
         now: now,
         displayDateTime: dateTimeFormatter.displayDateTime,
-        isDateOnlyDue: (dueAt) => _isDateOnlyDue(dateTimeFormatter, dueAt),
-        isOverdue: (dueAt, value) =>
-            _isDueAtOverdue(dateTimeFormatter, dueAt, value),
+        isOverdue: (candidate, value) =>
+            _isTaskOverdue(dateTimeFormatter, candidate, value),
       );
       groupedTasks[group]!.add(task);
     }
@@ -7648,12 +7946,7 @@ class _TodayHome extends StatelessWidget {
         if (preferences.sortMode != TodaySortMode.dueTime) {
           return _compareTodayTasks(a, b, preferences.sortMode);
         }
-        return compareTodayGroupTasks(
-          a,
-          b,
-          group: entry.key,
-          isDateOnlyDue: (dueAt) => _isDateOnlyDue(dateTimeFormatter, dueAt),
-        );
+        return compareTodayGroupTasks(a, b, group: entry.key);
       });
     }
     final overdueTasks = groupedTasks[TodayGroup.overdue]!;
@@ -7693,9 +7986,6 @@ class _TodayHome extends StatelessWidget {
     final collectionNames = {
       for (final collection in collections)
         collection.collectionId: collection.displayName,
-    };
-    final accountNames = {
-      for (final account in accounts) account.accountId: account.displayName,
     };
     final collectionColors = {
       for (final indexed in collections.indexed)
@@ -7781,14 +8071,6 @@ class _TodayHome extends StatelessWidget {
               children: [
                 todayHeader,
                 const SizedBox(height: 16),
-                if (accounts.length > 1) ...[
-                  _AccountFilterChips(
-                    accounts: accounts,
-                    selectedAccountId: selectedAccountId,
-                    onChanged: onAccountFilterChanged,
-                  ),
-                  const SizedBox(height: 12),
-                ],
                 _TodayCollectionChipRow(
                   chips: chipData,
                   onAllSelected: onAllListsSelected,
@@ -7801,11 +8083,11 @@ class _TodayHome extends StatelessWidget {
           Expanded(
             child: ListView(
               key: const PageStorageKey<String>('today-task-list-scroll'),
-              padding: const EdgeInsets.fromLTRB(
+              padding: EdgeInsets.fromLTRB(
                 kAppHorizontalContentMargin,
                 0,
                 kAppHorizontalContentMargin,
-                32,
+                _pageBottomPadding(context),
               ),
               children: [
                 _TodayAnimatedTaskGroups(
@@ -7821,9 +8103,7 @@ class _TodayHome extends StatelessWidget {
                   selectedCollections: selectedCollections,
                   hasIncompleteUndatedTasks: hasIncompleteUndatedTasks,
                   collectionNames: collectionNames,
-                  accountNames: accountNames,
                   collectionColors: collectionColors,
-                  showAccountName: accounts.length > 1,
                   showCollectionIdentity: selectedCollections.length != 1,
                   selectedTaskId: selectedTask?.localId,
                   anchorGroup: hasDetailPane ? selectedTaskGroup : null,
@@ -7851,14 +8131,6 @@ class _TodayHome extends StatelessWidget {
       children: [
         todayHeader,
         const SizedBox(height: 16),
-        if (accounts.length > 1) ...[
-          _AccountFilterChips(
-            accounts: accounts,
-            selectedAccountId: selectedAccountId,
-            onChanged: onAccountFilterChanged,
-          ),
-          const SizedBox(height: 12),
-        ],
         _TodayCollectionChipRow(
           chips: chipData,
           onAllSelected: onAllListsSelected,
@@ -7881,9 +8153,6 @@ class _TodayHome extends StatelessWidget {
                   completionViewState: taskCompletionViewState,
                   collectionName:
                       collectionNames[selectedTask.collectionId] ?? 'Tasks',
-                  accountName: accounts.length > 1
-                      ? accountNames[selectedTask.accountId]
-                      : null,
                   collectionColor:
                       collectionColors[selectedTask.collectionId] ??
                       colorScheme.primary,
@@ -7955,9 +8224,7 @@ class _TodayHome extends StatelessWidget {
                       selectedCollections: selectedCollections,
                       hasIncompleteUndatedTasks: hasIncompleteUndatedTasks,
                       collectionNames: collectionNames,
-                      accountNames: accountNames,
                       collectionColors: collectionColors,
-                      showAccountName: accounts.length > 1,
                       showCollectionIdentity: selectedCollections.length != 1,
                       selectedTaskId: selectedTask?.localId,
                       pendingTaskCompletionStates: pendingTaskCompletionStates,
@@ -8081,21 +8348,19 @@ class _TodayHome extends StatelessWidget {
       context: context,
       task: task,
       completionViewState: taskCompletionViewState,
-      collectionName: _collectionNameFor(task),
-      accountName: accounts.length > 1 ? _accountNameFor(task) : null,
-      collectionColor: _collectionColorFor(context, task),
+      collectionNameFor: _collectionNameFor,
+      collectionColorFor: _collectionColorFor,
       dateTimeFormatter: dateTimeFormatter,
-      onEditList: () => onTaskListEdited(task),
-      onEditDue: () => onTaskDueEdited(task),
-      onEditRepeat: () => onTaskRepeatEdited(task),
-      onEditReminder: () => onTaskReminderEdited(task),
-      onEditPriority: () => onTaskPriorityEdited(task),
-      onDuplicate: () => onTaskDuplicated(task),
-      onTitleChanged: (title) => onTaskTitleEdited(task, title),
-      onNotesChanged: (notes) => onTaskNotesEdited(task, notes),
-      onToggleCompleted: (isCompleted) =>
-          onTaskCompletionToggled(task, isCompleted: isCompleted),
-      onDelete: () => onTaskDeleted(task),
+      onEditList: onTaskListEdited,
+      onEditDue: onTaskDueEdited,
+      onEditRepeat: onTaskRepeatEdited,
+      onEditReminder: onTaskReminderEdited,
+      onEditPriority: onTaskPriorityEdited,
+      onDuplicate: onTaskDuplicated,
+      onTitleChanged: onTaskTitleEdited,
+      onNotesChanged: onTaskNotesEdited,
+      onToggleCompleted: onTaskCompletionToggled,
+      onDelete: onTaskDeleted,
       onRetrySync: onSync,
       isSyncing: isSyncing,
     );
@@ -8108,15 +8373,6 @@ class _TodayHome extends StatelessWidget {
       }
     }
     return 'Tasks';
-  }
-
-  String? _accountNameFor(Task task) {
-    for (final account in accounts) {
-      if (account.accountId == task.accountId) {
-        return account.displayName;
-      }
-    }
-    return null;
   }
 
   Color _collectionColorFor(BuildContext context, Task task) {
@@ -8142,11 +8398,7 @@ class _TodayHome extends StatelessWidget {
   }
 
   bool _isOverdue(Task task, DateTime now) {
-    final dueAt = task.dueAt;
-    if (dueAt == null) {
-      return false;
-    }
-    return _isDueAtOverdue(dateTimeFormatter, dueAt, now);
+    return _isTaskOverdue(dateTimeFormatter, task, now);
   }
 
   bool _isToday(DateTime? dateTime, DateTime today) {
@@ -8158,7 +8410,7 @@ class _TodayHome extends StatelessWidget {
 
   bool _belongsOnToday(Task task, DateTime today, {required DateTime now}) {
     return _isOverdue(task, now) ||
-        _isToday(task.dueAt, today) ||
+        _isToday(task.displayDue(dateTimeFormatter), today) ||
         _isToday(task.reminderAt, today);
   }
 
@@ -8228,7 +8480,7 @@ class _TodayHome extends StatelessWidget {
 
   DateTime? _todayAttentionTime(Task task) {
     final dueAt = task.dueAt;
-    if (dueAt != null && !_isDateOnlyDue(dateTimeFormatter, dueAt)) {
+    if (dueAt != null && !task.dueIsDateOnly) {
       return dueAt;
     }
     return task.reminderAt;
@@ -8313,9 +8565,7 @@ class _TodayTaskColumns extends StatelessWidget {
     required this.selectedCollections,
     required this.hasIncompleteUndatedTasks,
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     required this.showCollectionIdentity,
     required this.selectedTaskId,
     required this.pendingTaskCompletionStates,
@@ -8340,9 +8590,7 @@ class _TodayTaskColumns extends StatelessWidget {
   final List<TaskCollection> selectedCollections;
   final bool hasIncompleteUndatedTasks;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final bool showCollectionIdentity;
   final String? selectedTaskId;
   final Map<String, bool> pendingTaskCompletionStates;
@@ -8410,9 +8658,7 @@ class _TodayTaskColumns extends StatelessWidget {
               group: entry.$1,
               tasks: entry.$2,
               collectionNames: collectionNames,
-              accountNames: accountNames,
               collectionColors: collectionColors,
-              showAccountName: showAccountName,
               showCollectionIdentity: showCollectionIdentity,
               selectedTaskId: selectedTaskId,
               pendingTaskCompletionStates: pendingTaskCompletionStates,
@@ -8483,9 +8729,7 @@ class _TodayTaskColumn extends StatefulWidget {
     required this.group,
     required this.tasks,
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     required this.showCollectionIdentity,
     required this.selectedTaskId,
     required this.pendingTaskCompletionStates,
@@ -8502,9 +8746,7 @@ class _TodayTaskColumn extends StatefulWidget {
   final TodayGroup group;
   final List<Task> tasks;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final bool showCollectionIdentity;
   final String? selectedTaskId;
   final Map<String, bool> pendingTaskCompletionStates;
@@ -8752,9 +8994,7 @@ class _TodayTaskColumnState extends State<_TodayTaskColumn> {
                                 tasks: widget.tasks,
                                 taskRowKeys: _taskRowKeys,
                                 collectionNames: widget.collectionNames,
-                                accountNames: widget.accountNames,
                                 collectionColors: widget.collectionColors,
-                                showAccountName: widget.showAccountName,
                                 showCollectionName:
                                     widget.showCollectionIdentity &&
                                     widget.group != TodayGroup.completed,
@@ -8940,9 +9180,7 @@ class _TodayAnimatedTaskGroups extends StatefulWidget {
     required this.selectedCollections,
     required this.hasIncompleteUndatedTasks,
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     required this.showCollectionIdentity,
     required this.selectedTaskId,
     this.anchorGroup,
@@ -8967,9 +9205,7 @@ class _TodayAnimatedTaskGroups extends StatefulWidget {
   final List<TaskCollection> selectedCollections;
   final bool hasIncompleteUndatedTasks;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final bool showCollectionIdentity;
   final String? selectedTaskId;
   final TodayGroup? anchorGroup;
@@ -9161,9 +9397,7 @@ class _TodayAnimatedTaskGroupsState extends State<_TodayAnimatedTaskGroups> {
                 isWarning: group == TodayGroup.overdue,
                 tasks: tasksByGroup[group]!,
                 collectionNames: widget.collectionNames,
-                accountNames: widget.accountNames,
                 collectionColors: widget.collectionColors,
-                showAccountName: widget.showAccountName,
                 showCollectionName:
                     widget.showCollectionIdentity &&
                     group != TodayGroup.completed,
@@ -9305,7 +9539,6 @@ class _ListsHome extends StatelessWidget {
     required this.collections,
     required this.tasks,
     required this.selectedTaskId,
-    required this.selectedAccountId,
     required this.selectedCollectionId,
     required this.selectedSmartListType,
     required this.expandedCompletedListIds,
@@ -9320,6 +9553,7 @@ class _ListsHome extends StatelessWidget {
     required this.calendarColorPreferences,
     required this.quickAddCollectionId,
     required this.onQuickAdd,
+    required this.quickAddInterpreter,
     required this.onTaskSelected,
     required this.onTaskSelectionCleared,
     required this.onTaskListEdited,
@@ -9334,7 +9568,6 @@ class _ListsHome extends StatelessWidget {
     required this.onTaskDeleted,
     required this.onSync,
     required this.isSyncing,
-    required this.onAccountFilterChanged,
     required this.onCollectionSelected,
     required this.onCollectionSelectionCleared,
     required this.onSmartListSelected,
@@ -9351,7 +9584,6 @@ class _ListsHome extends StatelessWidget {
   final List<TaskCollection> collections;
   final List<Task> tasks;
   final String? selectedTaskId;
-  final String? selectedAccountId;
   final String? selectedCollectionId;
   final _SmartListType? selectedSmartListType;
   final Set<String> expandedCompletedListIds;
@@ -9365,7 +9597,12 @@ class _ListsHome extends StatelessWidget {
   final AppDateTimeFormatter dateTimeFormatter;
   final CalendarColorPreferences calendarColorPreferences;
   final String? quickAddCollectionId;
-  final Future<bool> Function(String title, String collectionId) onQuickAdd;
+  final Future<bool> Function(
+    QuickAddSubmission submission,
+    String collectionId,
+  )
+  onQuickAdd;
+  final QuickAddInterpreter quickAddInterpreter;
   final ValueChanged<Task> onTaskSelected;
   final VoidCallback onTaskSelectionCleared;
   final ValueChanged<Task> onTaskListEdited;
@@ -9381,7 +9618,6 @@ class _ListsHome extends StatelessWidget {
   final ValueChanged<Task> onTaskDeleted;
   final VoidCallback onSync;
   final bool isSyncing;
-  final ValueChanged<String?> onAccountFilterChanged;
   final ValueChanged<TaskCollection> onCollectionSelected;
   final VoidCallback onCollectionSelectionCleared;
   final ValueChanged<_SmartListType> onSmartListSelected;
@@ -9404,9 +9640,6 @@ class _ListsHome extends StatelessWidget {
     final collectionNames = {
       for (final collection in collections)
         collection.collectionId: collection.displayName,
-    };
-    final accountNames = {
-      for (final account in accounts) account.accountId: account.displayName,
     };
     final collectionColors = {
       for (final indexed in collections.indexed)
@@ -9463,9 +9696,6 @@ class _ListsHome extends StatelessWidget {
               completionViewState: taskCompletionViewState,
               collectionName:
                   collectionNames[selectedTask.collectionId] ?? 'Tasks',
-              accountName: accounts.length > 1
-                  ? accountNames[selectedTask.accountId]
-                  : null,
               collectionColor:
                   collectionColors[selectedTask.collectionId] ??
                   colorScheme.primary,
@@ -9531,9 +9761,7 @@ class _ListsHome extends StatelessWidget {
                                 pendingTaskCompletionStates,
                             departingTaskIds: departingTaskIds,
                             collectionNames: collectionNames,
-                            accountNames: accountNames,
                             collectionColors: collectionColors,
-                            showAccountName: accounts.length > 1,
                             showCompleted: expandedCompletedListIds.contains(
                               selectedCollection.collectionId,
                             ),
@@ -9558,10 +9786,11 @@ class _ListsHome extends StatelessWidget {
                               selectedCollection.collectionId,
                               sortMode,
                             ),
-                            onQuickAdd: (title) => onQuickAdd(
-                              title,
+                            onQuickAdd: (submission) => onQuickAdd(
+                              submission,
                               selectedCollection.collectionId,
                             ),
+                            quickAddInterpreter: quickAddInterpreter,
                             leading: IconButton(
                               tooltip: 'Back',
                               onPressed: onCollectionSelectionCleared,
@@ -9575,9 +9804,7 @@ class _ListsHome extends StatelessWidget {
                                 pendingTaskCompletionStates,
                             departingTaskIds: departingTaskIds,
                             collectionNames: collectionNames,
-                            accountNames: accountNames,
                             collectionColors: collectionColors,
-                            showAccountName: accounts.length > 1,
                             selectedTaskId: selectedTask?.localId,
                             sortMode:
                                 smartListSortModes[selectedSmartListType] ??
@@ -9597,8 +9824,11 @@ class _ListsHome extends StatelessWidget {
                                 ),
                             onQuickAdd: quickAddCollectionId == null
                                 ? null
-                                : (title) =>
-                                      onQuickAdd(title, quickAddCollectionId!),
+                                : (submission) => onQuickAdd(
+                                    submission,
+                                    quickAddCollectionId!,
+                                  ),
+                            quickAddInterpreter: quickAddInterpreter,
                             leading: IconButton(
                               tooltip: 'Back',
                               onPressed: onSmartListSelectionCleared,
@@ -9616,12 +9846,9 @@ class _ListsHome extends StatelessWidget {
       return _FewListsOverview(
         accounts: accounts,
         collections: collections,
-        accountNames: accountNames,
         tasks: tasks,
-        selectedAccountId: selectedAccountId,
         dateTimeFormatter: dateTimeFormatter,
         calendarColorPreferences: calendarColorPreferences,
-        onAccountFilterChanged: onAccountFilterChanged,
         onCollectionSelected: handleCollectionSelected,
         selectedSmartListType: selectedSmartListType,
         onSmartListSelected: handleSmartListSelected,
@@ -9640,7 +9867,7 @@ class _ListsHome extends StatelessWidget {
           hasDetailPane ? 32 : kAppHorizontalContentMargin,
           0,
           kAppHorizontalContentMargin,
-          32,
+          _pageBottomPadding(context),
         ),
         children: [
           _PageHeader(
@@ -9656,14 +9883,6 @@ class _ListsHome extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 24),
-          if (accounts.length > 1) ...[
-            _AccountFilterChips(
-              accounts: accounts,
-              selectedAccountId: selectedAccountId,
-              onChanged: onAccountFilterChanged,
-            ),
-            const SizedBox(height: 18),
-          ],
           const _ListsSectionLabel(label: 'SMART LISTS'),
           const SizedBox(height: 10),
           _SmartListsRows(
@@ -9694,8 +9913,6 @@ class _ListsHome extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 7),
                 child: _CollectionCard(
                   collection: collection,
-                  accountName: accountNames[collection.accountId],
-                  showAccountName: accounts.length > 1,
                   taskCount: _activeTaskCountFor(collection),
                   isSelected:
                       selectedCollection?.collectionId ==
@@ -9730,9 +9947,6 @@ class _ListsHome extends StatelessWidget {
                       task: task,
                       collectionName:
                           collectionNames[task.collectionId] ?? 'Tasks',
-                      accountName: accounts.length > 1
-                          ? accountNames[task.accountId]
-                          : null,
                       collectionColor:
                           collectionColors[task.collectionId] ??
                           colorScheme.primary,
@@ -9767,9 +9981,6 @@ class _ListsHome extends StatelessWidget {
                       task: task,
                       collectionName:
                           collectionNames[task.collectionId] ?? 'Tasks',
-                      accountName: accounts.length > 1
-                          ? accountNames[task.accountId]
-                          : null,
                       collectionColor:
                           collectionColors[task.collectionId] ??
                           colorScheme.primary,
@@ -9830,9 +10041,7 @@ class _ListsHome extends StatelessWidget {
                               pendingTaskCompletionStates,
                           departingTaskIds: departingTaskIds,
                           collectionNames: collectionNames,
-                          accountNames: accountNames,
                           collectionColors: collectionColors,
-                          showAccountName: accounts.length > 1,
                           showCompleted: expandedCompletedListIds.contains(
                             selectedCollection.collectionId,
                           ),
@@ -9854,10 +10063,11 @@ class _ListsHome extends StatelessWidget {
                             selectedCollection.collectionId,
                             sortMode,
                           ),
-                          onQuickAdd: (title) => onQuickAdd(
-                            title,
+                          onQuickAdd: (submission) => onQuickAdd(
+                            submission,
                             selectedCollection.collectionId,
                           ),
+                          quickAddInterpreter: quickAddInterpreter,
                           leading: leading,
                         )
                       : _SmartListDetailPane(
@@ -9867,9 +10077,7 @@ class _ListsHome extends StatelessWidget {
                               pendingTaskCompletionStates,
                           departingTaskIds: departingTaskIds,
                           collectionNames: collectionNames,
-                          accountNames: accountNames,
                           collectionColors: collectionColors,
-                          showAccountName: accounts.length > 1,
                           selectedTaskId: selectedTask?.localId,
                           sortMode:
                               smartListSortModes[selectedSmartListType] ??
@@ -9889,8 +10097,11 @@ class _ListsHome extends StatelessWidget {
                               ),
                           onQuickAdd: quickAddCollectionId == null
                               ? null
-                              : (title) =>
-                                    onQuickAdd(title, quickAddCollectionId!),
+                              : (submission) => onQuickAdd(
+                                  submission,
+                                  quickAddCollectionId!,
+                                ),
+                          quickAddInterpreter: quickAddInterpreter,
                           leading: leading,
                         ),
                 ),
@@ -9953,10 +10164,6 @@ class _ListsHome extends StatelessWidget {
               for (final collection in collections)
                 collection.collectionId: collection.displayName,
             };
-            final accountNames = {
-              for (final account in accounts)
-                account.accountId: account.displayName,
-            };
             final collectionColors = {
               for (final indexed in collections.indexed)
                 indexed.$2.collectionId: _collectionAccentColorForCollection(
@@ -9991,9 +10198,7 @@ class _ListsHome extends StatelessWidget {
                     pendingTaskCompletionStates: pendingTaskCompletionStates,
                     departingTaskIds: departingTaskIds,
                     collectionNames: collectionNames,
-                    accountNames: accountNames,
                     collectionColors: collectionColors,
-                    showAccountName: accounts.length > 1,
                     showCompleted: showCompleted,
                     sortMode: sortMode,
                     dateTimeFormatter: dateTimeFormatter,
@@ -10042,10 +10247,6 @@ class _ListsHome extends StatelessWidget {
               for (final collection in collections)
                 collection.collectionId: collection.displayName,
             };
-            final accountNames = {
-              for (final account in accounts)
-                account.accountId: account.displayName,
-            };
             final collectionColors = {
               for (final indexed in collections.indexed)
                 indexed.$2.collectionId: _collectionAccentColorForCollection(
@@ -10085,9 +10286,7 @@ class _ListsHome extends StatelessWidget {
                     pendingTaskCompletionStates: pendingTaskCompletionStates,
                     departingTaskIds: departingTaskIds,
                     collectionNames: collectionNames,
-                    accountNames: accountNames,
                     collectionColors: collectionColors,
-                    showAccountName: accounts.length > 1,
                     sortMode: sortMode,
                     dateTimeFormatter: dateTimeFormatter,
                     onTaskSelected: (task) => _selectTask(routeContext, task),
@@ -10122,21 +10321,19 @@ class _ListsHome extends StatelessWidget {
       context: context,
       task: task,
       completionViewState: taskCompletionViewState,
-      collectionName: _collectionNameFor(task),
-      accountName: accounts.length > 1 ? _accountNameFor(task) : null,
-      collectionColor: _collectionColorFor(context, task),
+      collectionNameFor: _collectionNameFor,
+      collectionColorFor: _collectionColorFor,
       dateTimeFormatter: dateTimeFormatter,
-      onEditList: () => onTaskListEdited(task),
-      onEditDue: () => onTaskDueEdited(task),
-      onEditRepeat: () => onTaskRepeatEdited(task),
-      onEditReminder: () => onTaskReminderEdited(task),
-      onEditPriority: () => onTaskPriorityEdited(task),
-      onDuplicate: () => onTaskDuplicated(task),
-      onTitleChanged: (title) => onTaskTitleEdited(task, title),
-      onNotesChanged: (notes) => onTaskNotesEdited(task, notes),
-      onToggleCompleted: (isCompleted) =>
-          onTaskCompletionToggled(task, isCompleted: isCompleted),
-      onDelete: () => onTaskDeleted(task),
+      onEditList: onTaskListEdited,
+      onEditDue: onTaskDueEdited,
+      onEditRepeat: onTaskRepeatEdited,
+      onEditReminder: onTaskReminderEdited,
+      onEditPriority: onTaskPriorityEdited,
+      onDuplicate: onTaskDuplicated,
+      onTitleChanged: onTaskTitleEdited,
+      onNotesChanged: onTaskNotesEdited,
+      onToggleCompleted: onTaskCompletionToggled,
+      onDelete: onTaskDeleted,
       onRetrySync: onSync,
       isSyncing: isSyncing,
     );
@@ -10149,15 +10346,6 @@ class _ListsHome extends StatelessWidget {
       }
     }
     return 'Tasks';
-  }
-
-  String? _accountNameFor(Task task) {
-    for (final account in accounts) {
-      if (account.accountId == task.accountId) {
-        return account.displayName;
-      }
-    }
-    return null;
   }
 
   Color _collectionColorFor(BuildContext context, Task task) {
@@ -10188,8 +10376,8 @@ class _ListsHome extends StatelessWidget {
       if (a.isCompleted != b.isCompleted) {
         return a.isCompleted ? 1 : -1;
       }
-      final aDue = a.dueAt;
-      final bDue = b.dueAt;
+      final aDue = _dueSortKey(a);
+      final bDue = _dueSortKey(b);
       if (aDue == null && bDue != null) {
         return 1;
       }
@@ -10223,8 +10411,8 @@ class _ListsHome extends StatelessWidget {
   }
 
   int _compareSmartListDueTime(Task a, Task b) {
-    final aDue = a.dueAt;
-    final bDue = b.dueAt;
+    final aDue = _dueSortKey(a);
+    final bDue = _dueSortKey(b);
     if (aDue == null && bDue != null) {
       return 1;
     }
@@ -10323,10 +10511,9 @@ class _ListsHome extends StatelessWidget {
     DateTime today,
     AppDateTimeFormatter dateTimeFormatter,
   ) {
-    final dueAt = task.dueAt;
-    return (dueAt != null &&
-            _isDueAtOverdue(dateTimeFormatter, dueAt, DateTime.now())) ||
-        (dueAt != null && dateTimeFormatter.isSameDisplayDay(dueAt, today)) ||
+    final due = task.displayDue(dateTimeFormatter);
+    return _isTaskOverdue(dateTimeFormatter, task, DateTime.now()) ||
+        (due != null && dateTimeFormatter.isSameDisplayDay(due, today)) ||
         (task.reminderAt != null &&
             dateTimeFormatter.isSameDisplayDay(task.reminderAt!, today));
   }
@@ -10336,12 +10523,9 @@ class _FewListsOverview extends StatelessWidget {
   const _FewListsOverview({
     required this.accounts,
     required this.collections,
-    required this.accountNames,
     required this.tasks,
-    required this.selectedAccountId,
     required this.dateTimeFormatter,
     required this.calendarColorPreferences,
-    required this.onAccountFilterChanged,
     required this.onCollectionSelected,
     required this.selectedSmartListType,
     required this.onSmartListSelected,
@@ -10351,12 +10535,9 @@ class _FewListsOverview extends StatelessWidget {
 
   final List<CalDavAccount> accounts;
   final List<TaskCollection> collections;
-  final Map<String, String> accountNames;
   final List<Task> tasks;
-  final String? selectedAccountId;
   final AppDateTimeFormatter dateTimeFormatter;
   final CalendarColorPreferences calendarColorPreferences;
-  final ValueChanged<String?> onAccountFilterChanged;
   final ValueChanged<TaskCollection> onCollectionSelected;
   final _SmartListType? selectedSmartListType;
   final ValueChanged<_SmartListType> onSmartListSelected;
@@ -10390,19 +10571,9 @@ class _FewListsOverview extends StatelessWidget {
                   ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
           ),
-          if (accounts.length > 1) ...[
-            const SizedBox(height: 18),
-            _AccountFilterChips(
-              accounts: accounts,
-              selectedAccountId: selectedAccountId,
-              onChanged: onAccountFilterChanged,
-            ),
-          ],
           const SizedBox(height: 30),
           _CollectionCardGrid(
             collections: collections,
-            accountNames: accountNames,
-            showAccountName: accounts.length > 1,
             calendarColorPreferences: calendarColorPreferences,
             activeTaskCountFor: activeTaskCountFor,
             todayTaskCountFor: todayTaskCountFor,
@@ -10448,8 +10619,6 @@ class _ListsSectionLabel extends StatelessWidget {
 class _CollectionCardGrid extends StatelessWidget {
   const _CollectionCardGrid({
     required this.collections,
-    required this.accountNames,
-    required this.showAccountName,
     required this.calendarColorPreferences,
     required this.activeTaskCountFor,
     required this.todayTaskCountFor,
@@ -10457,8 +10626,6 @@ class _CollectionCardGrid extends StatelessWidget {
   });
 
   final List<TaskCollection> collections;
-  final Map<String, String> accountNames;
-  final bool showAccountName;
   final CalendarColorPreferences calendarColorPreferences;
   final int Function(TaskCollection collection) activeTaskCountFor;
   final int Function(TaskCollection collection) todayTaskCountFor;
@@ -10478,8 +10645,6 @@ class _CollectionCardGrid extends StatelessWidget {
               width: itemWidth,
               child: _LargeCollectionCard(
                 collection: indexed.$2,
-                accountName: accountNames[indexed.$2.accountId],
-                showAccountName: showAccountName,
                 taskCount: activeTaskCountFor(indexed.$2),
                 todayCount: todayTaskCountFor(indexed.$2),
                 muteToTheme: calendarColorPreferences.muteToTheme,
@@ -10496,11 +10661,19 @@ class _CollectionCardGrid extends StatelessWidget {
   }
 }
 
+/// Height of a Lists grid card: 170dp at the default text size, growing with the
+/// text scale so the title and subtitle are never clipped (the New list card
+/// uses the same value, so a row of cards stays level). 40 is the base height of
+/// the two text lines, the only part of the card that scales.
+double _collectionCardHeight(BuildContext context) {
+  const textLinesHeight = 40.0;
+  final scaled = MediaQuery.textScalerOf(context).scale(textLinesHeight);
+  return 170 + math.max(0.0, scaled - textLinesHeight);
+}
+
 class _LargeCollectionCard extends StatelessWidget {
   const _LargeCollectionCard({
     required this.collection,
-    required this.accountName,
-    required this.showAccountName,
     required this.taskCount,
     required this.todayCount,
     required this.muteToTheme,
@@ -10509,8 +10682,6 @@ class _LargeCollectionCard extends StatelessWidget {
   });
 
   final TaskCollection collection;
-  final String? accountName;
-  final bool showAccountName;
   final int taskCount;
   final int todayCount;
   final bool muteToTheme;
@@ -10530,7 +10701,7 @@ class _LargeCollectionCard extends StatelessWidget {
 
     return SizedBox(
       key: ValueKey('collection-grid-card-${collection.collectionId}'),
-      height: 170,
+      height: _collectionCardHeight(context),
       child: Material(
         color: colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(OrlinRadii.md),
@@ -10572,7 +10743,6 @@ class _LargeCollectionCard extends StatelessWidget {
                   _collectionCardSubtitle(
                     taskCount: taskCount,
                     todayCount: todayCount,
-                    accountName: showAccountName ? accountName : null,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -10639,7 +10809,7 @@ class _NewListCard extends StatelessWidget {
 
     return SizedBox(
       key: const ValueKey('new-list-card'),
-      height: 170,
+      height: _collectionCardHeight(context),
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(OrlinRadii.md),
@@ -10739,12 +10909,10 @@ class _NewListRow extends StatelessWidget {
 String _collectionCardSubtitle({
   required int taskCount,
   required int todayCount,
-  required String? accountName,
 }) {
   final taskLabel = '$taskCount task${taskCount == 1 ? '' : 's'}';
   final todayLabel = todayCount > 0 ? ' · $todayCount today' : '';
-  final accountLabel = accountName == null ? '' : ' · $accountName';
-  return '$taskLabel$todayLabel$accountLabel';
+  return '$taskLabel$todayLabel';
 }
 
 class _SmartListsRows extends StatelessWidget {
@@ -10865,12 +11033,17 @@ bool _taskBelongsToSmartList(
   AppDateTimeFormatter dateTimeFormatter,
 ) {
   return switch (smartListType) {
-    _SmartListType.overdue =>
-      task.dueAt != null &&
-          _isDueAtOverdue(dateTimeFormatter, task.dueAt!, DateTime.now()),
+    _SmartListType.overdue => _isTaskOverdue(
+      dateTimeFormatter,
+      task,
+      DateTime.now(),
+    ),
     _SmartListType.upcoming =>
       task.dueAt != null &&
-          dateTimeFormatter.isAfterDisplayDay(task.dueAt!, DateTime.now()),
+          dateTimeFormatter.isAfterDisplayDay(
+            task.displayDue(dateTimeFormatter)!,
+            DateTime.now(),
+          ),
     _SmartListType.flagged => task.priority != null && task.priority! > 0,
   };
 }
@@ -10997,8 +11170,6 @@ class _SmartListRow extends StatelessWidget {
 class _CollectionCard extends StatelessWidget {
   const _CollectionCard({
     required this.collection,
-    required this.accountName,
-    required this.showAccountName,
     required this.taskCount,
     required this.isSelected,
     required this.muteToTheme,
@@ -11007,8 +11178,6 @@ class _CollectionCard extends StatelessWidget {
   });
 
   final TaskCollection collection;
-  final String? accountName;
-  final bool showAccountName;
   final int taskCount;
   final bool isSelected;
   final bool muteToTheme;
@@ -11066,15 +11235,6 @@ class _CollectionCard extends StatelessWidget {
                             : colorScheme.onSurface,
                       ),
                     ),
-                    if (showAccountName && accountName != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        accountName!,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: colorScheme.tertiary),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -11311,11 +11471,11 @@ class _SettingsHome extends ConsumerWidget {
       if (!isSectionOpen) {
         return ListView(
           key: const ValueKey('settings-section-index'),
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             kAppHorizontalContentMargin,
             0,
             kAppHorizontalContentMargin,
-            32,
+            _pageBottomPadding(context),
           ),
           children: [
             _PageHeader(
@@ -11373,11 +11533,11 @@ class _SettingsHome extends ConsumerWidget {
         alignment: Alignment.topLeft,
         child: SingleChildScrollView(
           key: const ValueKey('settings-section-page'),
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             kAppHorizontalContentMargin,
             0,
             kAppHorizontalContentMargin,
-            32,
+            _pageBottomPadding(context),
           ),
           child: ContentWidthConstraint(
             contentKey: const ValueKey('settings-detail-content'),
@@ -12807,7 +12967,7 @@ class _NotificationsSettingsContent extends ConsumerWidget {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 subtitle: _SettingsProse(
-                  'Requests notification permission when reminders are enabled.',
+                  'When prompted by your system, allow notifications to receive reminders. You can take your time to choose.',
                   textStyle: Theme.of(context).textTheme.bodySmall,
                 ),
                 value: preferences.remindersEnabled,
@@ -15081,11 +15241,13 @@ class _SyncGlancePopover extends StatelessWidget {
             key: const ValueKey('sync-popover-status-header'),
             constraints: const BoxConstraints(minHeight: _menuHeaderHeight),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
                     width: 24,
+                    height: 20,
                     child: Center(
                       child: Icon(
                         _syncStateIcon(syncState),
@@ -15104,11 +15266,16 @@ class _SyncGlancePopover extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        // bodyMedium: the same 14 size as the action
+                        // labels, regular weight because it is a readout,
+                        // not an action. A warning wraps rather than being
+                        // cut to "Sync completed with warnin…".
                         Text(
+                          key: const ValueKey('sync-popover-status-label'),
                           _syncStateDetailLabel(syncState),
-                          maxLines: 1,
+                          maxLines: 3,
                           overflow: TextOverflow.ellipsis,
-                          style: textTheme.labelSmall?.copyWith(
+                          style: textTheme.bodyMedium?.copyWith(
                             color: isFailed
                                 ? colorScheme.error
                                 : colorScheme.onSurfaceVariant,
@@ -15403,14 +15570,22 @@ class _CompactNavigationBar extends StatelessWidget {
   }
 }
 
+/// Clear space between the quick-add focus fill and its hairline.
+const double _quickAddDividerGap = 4;
+
 class _QuickAddRow extends StatefulWidget {
   const _QuickAddRow({
     required this.onSubmit,
+    required this.interpret,
     this.hintText = 'Add a task…',
     super.key,
   });
 
-  final Future<bool> Function(String title) onSubmit;
+  final Future<bool> Function(QuickAddSubmission submission) onSubmit;
+
+  /// Reads the typed text into a title and due date (the due-date chip and
+  /// what Enter saves).
+  final QuickAddInterpreter interpret;
   final String hintText;
 
   @override
@@ -15422,15 +15597,18 @@ class _QuickAddRowState extends State<_QuickAddRow> {
   final _focusNode = FocusNode();
   var _isFocused = false;
   var _isSaving = false;
+  var _readDueFromText = true;
 
   @override
   void initState() {
     super.initState();
     _focusNode.addListener(_handleFocusChanged);
+    _controller.addListener(_handleTextChanged);
   }
 
   @override
   void dispose() {
+    _controller.removeListener(_handleTextChanged);
     _focusNode.removeListener(_handleFocusChanged);
     _focusNode.dispose();
     _controller.dispose();
@@ -15441,10 +15619,28 @@ class _QuickAddRowState extends State<_QuickAddRow> {
     _isFocused = _focusNode.hasFocus;
   });
 
+  // The chip follows the text; an emptied field starts reading dates again.
+  void _handleTextChanged() => setState(() {
+    if (_controller.text.isEmpty) _readDueFromText = true;
+  });
+
+  void _clear() {
+    _controller.clear();
+    _focusNode.requestFocus();
+  }
+
+  /// The person kept the date words as part of the title.
+  void _keepAsText() {
+    setState(() => _readDueFromText = false);
+    _focusNode.requestFocus();
+  }
+
   Future<void> _submit(String value) async {
-    if (_isSaving || value.trim().isEmpty) return;
+    if (_isSaving) return;
+    final reading = widget.interpret(value, readDue: _readDueFromText);
+    if (reading.title.isEmpty) return;
     setState(() => _isSaving = true);
-    final saved = await widget.onSubmit(value.trim());
+    final saved = await widget.onSubmit(reading.submission);
     if (!mounted) return;
     if (saved) _controller.clear();
     setState(() => _isSaving = false);
@@ -15454,13 +15650,11 @@ class _QuickAddRowState extends State<_QuickAddRow> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final dueLabel = widget
+        .interpret(_controller.text, readDue: _readDueFromText)
+        .dueLabel;
     return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          _controller.clear();
-          _focusNode.requestFocus();
-        },
-      },
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _clear},
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -15494,6 +15688,7 @@ class _QuickAddRowState extends State<_QuickAddRow> {
                 ),
                 const SizedBox(width: 14),
                 Expanded(
+                  flex: 3,
                   child: TextField(
                     key: const ValueKey('quick-add-field'),
                     controller: _controller,
@@ -15511,6 +15706,24 @@ class _QuickAddRowState extends State<_QuickAddRow> {
                     onSubmitted: _submit,
                   ),
                 ),
+                // The field keeps at least 3/5 of the free width, so a large
+                // text scale or a narrow pane shortens the chip's label (it
+                // ellipsizes) rather than squeezing out the typing area.
+                if (dueLabel != null)
+                  Flexible(
+                    flex: 2,
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        left: 8,
+                        right: kTaskRowHorizontalPadding,
+                      ),
+                      child: QuickAddDueChip(
+                        key: const ValueKey('quick-add-due-chip'),
+                        label: dueLabel,
+                        onDismissed: _keepAsText,
+                      ),
+                    ),
+                  ),
                 if (_isSaving)
                   const Padding(
                     padding: EdgeInsets.only(right: kTaskRowHorizontalPadding),
@@ -15522,9 +15735,19 @@ class _QuickAddRowState extends State<_QuickAddRow> {
               ],
             ),
           ),
-          // The hairline belongs to the list: straight and full width, outside
-          // the focus fill (so it is never curved by the fill's radius).
-          Divider(height: 1, thickness: 1, color: colorScheme.outlineVariant),
+          // The hairline belongs to the list, outside the focus fill. It is an
+          // M3 inset divider (same 14dp indent as task rows) and sits a few dp
+          // below the fill, so it never touches the fill's rounded corners
+          // (DESIGN.md §quick add).
+          const SizedBox(height: _quickAddDividerGap),
+          Divider(
+            key: const ValueKey('quick-add-divider'),
+            height: 1,
+            thickness: 1,
+            indent: kTaskRowHorizontalPadding,
+            endIndent: kTaskRowHorizontalPadding,
+            color: colorScheme.outlineVariant,
+          ),
         ],
       ),
     );
@@ -15599,7 +15822,15 @@ class _PageHeader extends StatelessWidget {
               height: supportingRowHeight,
               child: supporting == null
                   ? null
-                  : Align(alignment: Alignment.topLeft, child: supporting),
+                  : Padding(
+                      padding: const EdgeInsets.only(
+                        top: _pageHeaderSupportingGap,
+                      ),
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: supporting,
+                      ),
+                    ),
             ),
           ],
         );
@@ -15634,7 +15865,13 @@ class _PageHeader extends StatelessWidget {
                   children: [
                     if (effectiveLeading != null)
                       Padding(
-                        padding: EdgeInsets.only(top: lift),
+                        padding: EdgeInsets.only(
+                          top:
+                              lift +
+                              (overlayTrailingActions
+                                  ? 0
+                                  : _pageHeaderControlOpticalDrop),
+                        ),
                         child: effectiveLeading,
                       ),
                     if (leading != null) const SizedBox(width: 8),
@@ -15663,7 +15900,12 @@ class _PageHeader extends StatelessWidget {
                     ),
                     if (!overlayTrailingActions &&
                         effectiveTrailingActions.isNotEmpty)
-                      trailingGroup(),
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          top: _pageHeaderControlOpticalDrop,
+                        ),
+                        child: trailingGroup(),
+                      ),
                   ],
                 ),
         );
@@ -15891,9 +16133,7 @@ class _TaskGroup extends StatefulWidget {
     required this.tasks,
     this.taskRowKeys = const {},
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     this.showCollectionName = true,
     required this.selectedTaskId,
     this.pendingTaskCompletionStates = const {},
@@ -15914,9 +16154,7 @@ class _TaskGroup extends StatefulWidget {
   final List<Task> tasks;
   final Map<String, GlobalKey> taskRowKeys;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final bool showCollectionName;
   final String? selectedTaskId;
   final Map<String, bool> pendingTaskCompletionStates;
@@ -15963,9 +16201,6 @@ class _TaskGroupState extends State<_TaskGroup> {
               task: task,
               collectionName:
                   widget.collectionNames[task.collectionId] ?? 'Tasks',
-              accountName: widget.showAccountName
-                  ? widget.accountNames[task.accountId]
-                  : null,
               collectionColor:
                   widget.collectionColors[task.collectionId] ??
                   colorScheme.primary,
@@ -16070,35 +16305,60 @@ enum _DueDateDisplay {
 
 enum _ListSortMode { dueTime, priority, manual }
 
-bool _isDueAtOverdue(
-  AppDateTimeFormatter dateTimeFormatter,
-  DateTime dueAt,
-  DateTime now,
-) {
-  if (_isDateOnlyDue(dateTimeFormatter, dueAt)) {
-    return dateTimeFormatter.isBeforeDisplayDay(dueAt, now);
+/// A task's due value as the display zone reads it.
+///
+/// A timed due is the instant itself. A date-only due is midnight of its
+/// calendar day in the display zone, so the date methods of
+/// [AppDateTimeFormatter] read the right day in every zone.
+extension _TaskDueDisplay on Task {
+  DateTime? displayDue(AppDateTimeFormatter dateTimeFormatter) {
+    final due = dueAt;
+    return due == null
+        ? null
+        : dateTimeFormatter.dueInstant(due, dateOnly: dueIsDateOnly);
   }
-  return dateTimeFormatter
-      .displayDateTime(dueAt)
-      .isBefore(dateTimeFormatter.displayDateTime(now));
 }
 
-bool _isDateOnlyDue(AppDateTimeFormatter dateTimeFormatter, DateTime dueAt) {
-  final utc = dueAt.toUtc();
-  if (utc.hour == 0 &&
-      utc.minute == 0 &&
-      utc.second == 0 &&
-      utc.millisecond == 0 &&
-      utc.microsecond == 0) {
-    return true;
+/// Orders tasks by the wall-clock their due shows: a date-only due is midnight
+/// of its day, a timed due its time in the device's zone. Comparing the raw
+/// values would put a date-only due (a zone-less day) among the wrong timed ones
+/// west of UTC.
+DateTime? _dueSortKey(Task task) {
+  final due = task.dueAt;
+  if (due == null) {
+    return null;
   }
+  if (task.dueIsDateOnly) {
+    final day = due.toUtc();
+    return DateTime.utc(day.year, day.month, day.day);
+  }
+  final local = due.toLocal();
+  return DateTime.utc(
+    local.year,
+    local.month,
+    local.day,
+    local.hour,
+    local.minute,
+  );
+}
 
-  final displayValue = dateTimeFormatter.displayDateTime(dueAt);
-  return displayValue.hour == 0 &&
-      displayValue.minute == 0 &&
-      displayValue.second == 0 &&
-      displayValue.millisecond == 0 &&
-      displayValue.microsecond == 0;
+/// Whether [task] is past due at [now]. A date-only due is overdue from the day
+/// after it; a timed due from its moment.
+bool _isTaskOverdue(
+  AppDateTimeFormatter dateTimeFormatter,
+  Task task,
+  DateTime now,
+) {
+  final due = task.displayDue(dateTimeFormatter);
+  if (due == null) {
+    return false;
+  }
+  if (task.dueIsDateOnly) {
+    return dateTimeFormatter.isBeforeDisplayDay(due, now);
+  }
+  return dateTimeFormatter
+      .displayDateTime(due)
+      .isBefore(dateTimeFormatter.displayDateTime(now));
 }
 
 TodayGroup _todayGroupForTask(
@@ -16110,9 +16370,8 @@ TodayGroup _todayGroupForTask(
     task: task,
     now: now,
     displayDateTime: dateTimeFormatter.displayDateTime,
-    isDateOnlyDue: (dueAt) => _isDateOnlyDue(dateTimeFormatter, dueAt),
-    isOverdue: (dueAt, currentTime) =>
-        _isDueAtOverdue(dateTimeFormatter, dueAt, currentTime),
+    isOverdue: (candidate, currentTime) =>
+        _isTaskOverdue(dateTimeFormatter, candidate, currentTime),
   );
 }
 
@@ -16411,7 +16670,6 @@ class _TaskRow extends StatelessWidget {
   const _TaskRow({
     required this.task,
     required this.collectionName,
-    this.accountName,
     required this.collectionColor,
     required this.showCollectionName,
     required this.dateTimeFormatter,
@@ -16430,7 +16688,6 @@ class _TaskRow extends StatelessWidget {
 
   final Task task;
   final String collectionName;
-  final String? accountName;
   final Color collectionColor;
   final bool showCollectionName;
   final AppDateTimeFormatter dateTimeFormatter;
@@ -16641,7 +16898,7 @@ class _TaskRow extends StatelessWidget {
     final isOverdue =
         !task.isCompleted &&
         task.dueAt != null &&
-        _isDueAtOverdue(dateTimeFormatter, task.dueAt!, DateTime.now());
+        _isTaskOverdue(dateTimeFormatter, task, DateTime.now());
     final textStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
       fontSize: 12,
       fontWeight: FontWeight.w400,
@@ -16717,10 +16974,6 @@ class _TaskRow extends StatelessWidget {
       addRecurrenceIcon();
     }
 
-    if (accountName != null) {
-      addSeparator();
-      addText(accountName!);
-    }
     if (showCollectionName) {
       addSeparator();
       addText(collectionName);
@@ -16736,8 +16989,10 @@ class _TaskRow extends StatelessWidget {
     required VoidCallback addRecurrenceIcon,
     required TextStyle? dueTextStyle,
   }) {
-    final dueAt = task.dueAt!;
-    if (_isDateOnlyDue(dateTimeFormatter, dueAt)) {
+    // The due as the display zone reads it, so a date-only due shows its own
+    // day in every zone.
+    final dueAt = task.displayDue(dateTimeFormatter)!;
+    if (task.dueIsDateOnly) {
       addRecurrenceIcon();
       addText(_formatDueAt(dueAt), style: dueTextStyle);
       return;
@@ -16765,17 +17020,15 @@ class _TaskRow extends StatelessWidget {
   String _formatDueAt(DateTime dueAt) {
     return switch (dueDateDisplay) {
       _DueDateDisplay.timeOnly =>
-        _isDateOnlyDue(dateTimeFormatter, dueAt)
-            ? ''
-            : dateTimeFormatter.formatTime(dueAt),
+        task.dueIsDateOnly ? '' : dateTimeFormatter.formatTime(dueAt),
       _DueDateDisplay.overdue => _formatOverdueDueAt(dueAt),
       _DueDateDisplay.relativeDateAndTime => _formatRelativeDueAt(dueAt),
       _DueDateDisplay.shortDateAndTime =>
-        _isDateOnlyDue(dateTimeFormatter, dueAt)
+        task.dueIsDateOnly
             ? dateTimeFormatter.formatHumanDate(dueAt)
             : dateTimeFormatter.formatHumanDateTime(dueAt),
       _DueDateDisplay.dateAndTime =>
-        _isDateOnlyDue(dateTimeFormatter, dueAt)
+        task.dueIsDateOnly
             ? dateTimeFormatter.formatHumanDate(dueAt)
             : dateTimeFormatter.formatHumanDateTime(dueAt),
     };
@@ -16791,7 +17044,7 @@ class _TaskRow extends StatelessWidget {
 
   String _formatRelativeDueAt(DateTime dueAt) {
     final dateLabel = _formatRelativeDueDate(dueAt);
-    if (_isDateOnlyDue(dateTimeFormatter, dueAt)) {
+    if (task.dueIsDateOnly) {
       return dateLabel;
     }
 
@@ -16851,6 +17104,7 @@ class _TaskRow extends StatelessWidget {
     return _recurrenceSummary(
       recurrenceRule,
       fallback: 'Repeats',
+      dateTimeFormatter: dateTimeFormatter,
       sentence: true,
     );
   }
@@ -17008,66 +17262,87 @@ class _TaskSyncRetryPanel extends StatelessWidget {
   }
 }
 
+/// Opens the full-screen task detail on compact windows.
+///
+/// The page follows the live cached task (by `localId`) rather than the
+/// snapshot it was opened with, so an edit made from the page — a new due
+/// date, list or title — shows straight away, and every action receives the
+/// current task, never a stale copy.
 Future<void> _openCompactTaskDetail({
   required BuildContext context,
   required Task task,
   required _TaskCompletionViewState completionViewState,
-  required String collectionName,
-  required String? accountName,
-  required Color collectionColor,
+  required String Function(Task task) collectionNameFor,
+  required Color Function(BuildContext context, Task task) collectionColorFor,
   required AppDateTimeFormatter dateTimeFormatter,
-  required VoidCallback onEditList,
-  required VoidCallback onEditDue,
-  required VoidCallback onEditRepeat,
-  required VoidCallback onEditReminder,
-  required VoidCallback onEditPriority,
-  required VoidCallback onDuplicate,
-  required Future<void> Function(String title) onTitleChanged,
-  required Future<void> Function(String notes) onNotesChanged,
-  required Future<bool> Function(bool isCompleted) onToggleCompleted,
-  required VoidCallback onDelete,
+  required ValueChanged<Task> onEditList,
+  required ValueChanged<Task> onEditDue,
+  required ValueChanged<Task> onEditRepeat,
+  required ValueChanged<Task> onEditReminder,
+  required ValueChanged<Task> onEditPriority,
+  required ValueChanged<Task> onDuplicate,
+  required Future<void> Function(Task task, String title) onTitleChanged,
+  required Future<void> Function(Task task, String notes) onNotesChanged,
+  required Future<bool> Function(Task task, {required bool isCompleted})
+  onToggleCompleted,
+  required ValueChanged<Task> onDelete,
   required VoidCallback onRetrySync,
   required bool isSyncing,
 }) {
   final bulkSelectionScope = _BulkSelectionScope.maybeOf(context);
+  var current = task;
   return Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (context) => _preserveBulkSelectionScope(
         bulkSelectionScope,
-        Scaffold(
-          body: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                kAppHorizontalContentMargin,
-                0,
-                kAppHorizontalContentMargin,
-                32,
+        Consumer(
+          builder: (context, ref, _) {
+            final tasks = ref.watch(cachedTaskChangesProvider).value;
+            if (tasks != null) {
+              for (final candidate in tasks) {
+                if (candidate.localId == task.localId) {
+                  current = candidate;
+                  break;
+                }
+              }
+            }
+            final live = current;
+            return Scaffold(
+              body: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    kAppHorizontalContentMargin,
+                    0,
+                    kAppHorizontalContentMargin,
+                    32,
+                  ),
+                  child: _TaskDetailPane(
+                    task: live,
+                    completionViewState: completionViewState,
+                    collectionName: collectionNameFor(live),
+                    collectionColor: collectionColorFor(context, live),
+                    dateTimeFormatter: dateTimeFormatter,
+                    onEditList: () => onEditList(current),
+                    onEditDue: () => onEditDue(current),
+                    onEditRepeat: () => onEditRepeat(current),
+                    onEditReminder: () => onEditReminder(current),
+                    onEditPriority: () => onEditPriority(current),
+                    onDuplicate: () => onDuplicate(current),
+                    onTitleChanged: (title) => onTitleChanged(current, title),
+                    onNotesChanged: (notes) => onNotesChanged(current, notes),
+                    onToggleCompleted: (isCompleted) =>
+                        onToggleCompleted(current, isCompleted: isCompleted),
+                    onDelete: () => onDelete(current),
+                    onRetrySync: onRetrySync,
+                    isSyncing: isSyncing,
+                    onClose: () => Navigator.of(context).pop(),
+                    leadingIcon: Symbols.arrow_back,
+                    leadingTooltip: 'Back',
+                  ),
+                ),
               ),
-              child: _TaskDetailPane(
-                task: task,
-                completionViewState: completionViewState,
-                collectionName: collectionName,
-                accountName: accountName,
-                collectionColor: collectionColor,
-                dateTimeFormatter: dateTimeFormatter,
-                onEditList: onEditList,
-                onEditDue: onEditDue,
-                onEditRepeat: onEditRepeat,
-                onEditReminder: onEditReminder,
-                onEditPriority: onEditPriority,
-                onDuplicate: onDuplicate,
-                onTitleChanged: onTitleChanged,
-                onNotesChanged: onNotesChanged,
-                onToggleCompleted: onToggleCompleted,
-                onDelete: onDelete,
-                onRetrySync: onRetrySync,
-                isSyncing: isSyncing,
-                onClose: () => Navigator.of(context).pop(),
-                leadingIcon: Symbols.arrow_back,
-                leadingTooltip: 'Back',
-              ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     ),
@@ -17187,9 +17462,7 @@ class _ListDetailPane extends StatelessWidget {
     required this.pendingTaskCompletionStates,
     required this.departingTaskIds,
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     required this.showCompleted,
     this.selectedTaskId,
     required this.sortMode,
@@ -17202,6 +17475,7 @@ class _ListDetailPane extends StatelessWidget {
     required this.onSortModeChanged,
     this.leading,
     this.onQuickAdd,
+    this.quickAddInterpreter,
   });
 
   final TaskCollection collection;
@@ -17209,9 +17483,7 @@ class _ListDetailPane extends StatelessWidget {
   final Map<String, bool> pendingTaskCompletionStates;
   final Set<String> departingTaskIds;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final bool showCompleted;
   final String? selectedTaskId;
   final _ListSortMode sortMode;
@@ -17223,7 +17495,8 @@ class _ListDetailPane extends StatelessWidget {
   final ValueChanged<bool> onShowCompletedChanged;
   final ValueChanged<_ListSortMode> onSortModeChanged;
   final Widget? leading;
-  final Future<bool> Function(String title)? onQuickAdd;
+  final Future<bool> Function(QuickAddSubmission submission)? onQuickAdd;
+  final QuickAddInterpreter? quickAddInterpreter;
 
   @override
   Widget build(BuildContext context) {
@@ -17270,11 +17543,12 @@ class _ListDetailPane extends StatelessWidget {
         children: [
           header,
           const SizedBox(height: 28),
-          if (onQuickAdd != null) ...[
+          if (onQuickAdd != null && quickAddInterpreter != null) ...[
             _QuickAddRow(
               key: ValueKey('list-quick-add-${collection.collectionId}'),
               hintText: 'Add to ${collection.displayName}…',
               onSubmit: onQuickAdd!,
+              interpret: quickAddInterpreter!,
             ),
             const SizedBox(height: 10),
           ],
@@ -17296,11 +17570,12 @@ class _ListDetailPane extends StatelessWidget {
       children: [
         header,
         const SizedBox(height: 28),
-        if (onQuickAdd != null) ...[
+        if (onQuickAdd != null && quickAddInterpreter != null) ...[
           _QuickAddRow(
             key: ValueKey('list-quick-add-${collection.collectionId}'),
             hintText: 'Add to ${collection.displayName}…',
             onSubmit: onQuickAdd!,
+            interpret: quickAddInterpreter!,
           ),
           const SizedBox(height: 10),
         ],
@@ -17330,9 +17605,7 @@ class _ListDetailPane extends StatelessWidget {
                   title: 'Active · ${activeTasks.length}',
                   tasks: activeTasks,
                   collectionNames: collectionNames,
-                  accountNames: accountNames,
                   collectionColors: collectionColors,
-                  showAccountName: showAccountName,
                   showCollectionName: false,
                   showIdentityDot: false,
                   selectedTaskId: selectedTaskId,
@@ -17355,9 +17628,7 @@ class _ListDetailPane extends StatelessWidget {
                   title: '',
                   tasks: completedTasks,
                   collectionNames: collectionNames,
-                  accountNames: accountNames,
                   collectionColors: collectionColors,
-                  showAccountName: showAccountName,
                   showCollectionName: false,
                   showIdentityDot: false,
                   selectedTaskId: selectedTaskId,
@@ -17384,9 +17655,7 @@ class _SmartListDetailPane extends StatelessWidget {
     required this.pendingTaskCompletionStates,
     required this.departingTaskIds,
     required this.collectionNames,
-    required this.accountNames,
     required this.collectionColors,
-    required this.showAccountName,
     this.selectedTaskId,
     required this.sortMode,
     required this.dateTimeFormatter,
@@ -17396,6 +17665,7 @@ class _SmartListDetailPane extends StatelessWidget {
     required this.onSortModeChanged,
     this.leading,
     this.onQuickAdd,
+    this.quickAddInterpreter,
   });
 
   final _SmartListType smartListType;
@@ -17403,9 +17673,7 @@ class _SmartListDetailPane extends StatelessWidget {
   final Map<String, bool> pendingTaskCompletionStates;
   final Set<String> departingTaskIds;
   final Map<String, String> collectionNames;
-  final Map<String, String> accountNames;
   final Map<String, Color> collectionColors;
-  final bool showAccountName;
   final String? selectedTaskId;
   final _ListSortMode sortMode;
   final AppDateTimeFormatter dateTimeFormatter;
@@ -17414,7 +17682,8 @@ class _SmartListDetailPane extends StatelessWidget {
   final ValueChanged<bool> onShowCompletedChanged;
   final ValueChanged<_ListSortMode> onSortModeChanged;
   final Widget? leading;
-  final Future<bool> Function(String title)? onQuickAdd;
+  final Future<bool> Function(QuickAddSubmission submission)? onQuickAdd;
+  final QuickAddInterpreter? quickAddInterpreter;
 
   @override
   Widget build(BuildContext context) {
@@ -17454,10 +17723,11 @@ class _SmartListDetailPane extends StatelessWidget {
         children: [
           header,
           const SizedBox(height: 28),
-          if (onQuickAdd != null) ...[
+          if (onQuickAdd != null && quickAddInterpreter != null) ...[
             _QuickAddRow(
               key: ValueKey('smart-list-quick-add-${smartListType.name}'),
               onSubmit: onQuickAdd!,
+              interpret: quickAddInterpreter!,
             ),
             const SizedBox(height: 10),
           ],
@@ -17481,10 +17751,11 @@ class _SmartListDetailPane extends StatelessWidget {
       children: [
         header,
         const SizedBox(height: 28),
-        if (onQuickAdd != null) ...[
+        if (onQuickAdd != null && quickAddInterpreter != null) ...[
           _QuickAddRow(
             key: ValueKey('smart-list-quick-add-${smartListType.name}'),
             onSubmit: onQuickAdd!,
+            interpret: quickAddInterpreter!,
           ),
           const SizedBox(height: 10),
         ],
@@ -17499,9 +17770,7 @@ class _SmartListDetailPane extends StatelessWidget {
                   title: 'Active · ${activeTasks.length}',
                   tasks: activeTasks,
                   collectionNames: collectionNames,
-                  accountNames: accountNames,
                   collectionColors: collectionColors,
-                  showAccountName: showAccountName,
                   showCollectionName: true,
                   showIdentityDot: true,
                   selectedTaskId: selectedTaskId,
@@ -17822,21 +18091,34 @@ class _AppMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
+    if (isSheet) {
+      // The sheet is already the surface (surfaceContainerLow, extra-large top
+      // corners), so the menu adds no second container of its own. It sits on
+      // the app's 24dp content margin rather than the floating menu's 12dp, and
+      // scrolls because a modal sheet is capped below the full screen height.
+      return _AppMenuInset(
+        horizontal: kAppHorizontalContentMargin,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 8, bottom: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      );
+    }
+
     final menu = Material(
       color: colorScheme.surfaceContainer,
-      // M3 menu: elevation level 2 (3dp). The bottom-sheet variant is tonal.
-      elevation: isSheet ? 0 : 3,
+      // M3 menu: elevation level 2 (3dp).
+      elevation: 3,
       shadowColor: colorScheme.shadow,
       surfaceTintColor: Colors.transparent,
-      borderRadius: BorderRadius.circular(
-        isSheet ? OrlinRadii.xl : OrlinRadii.xs,
-      ),
+      borderRadius: BorderRadius.circular(OrlinRadii.xs),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          minWidth: isSheet ? double.infinity : minWidth,
-          maxWidth: isSheet ? double.infinity : maxWidth,
-        ),
+        constraints: BoxConstraints(minWidth: minWidth, maxWidth: maxWidth),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Column(
@@ -17847,9 +18129,29 @@ class _AppMenu extends StatelessWidget {
         ),
       ),
     );
-    // A bottom sheet has its own reveal; every other menu fades and expands in.
-    return isSheet ? menu : _MenuReveal(child: menu);
+    return _MenuReveal(child: menu);
   }
+}
+
+/// The horizontal inset menu rows and section labels sit on: 12dp in a floating
+/// menu (M3 menu item padding), the app's 24dp content margin in a bottom sheet.
+class _AppMenuInset extends InheritedWidget {
+  const _AppMenuInset({required this.horizontal, required super.child});
+
+  static const double menu = 12;
+
+  final double horizontal;
+
+  static double of(BuildContext context) {
+    return context
+            .dependOnInheritedWidgetOfExactType<_AppMenuInset>()
+            ?.horizontal ??
+        menu;
+  }
+
+  @override
+  bool updateShouldNotify(_AppMenuInset oldWidget) =>
+      horizontal != oldWidget.horizontal;
 }
 
 /// The shared menu entrance: a quick fade with a slight vertical expand from the
@@ -17897,8 +18199,11 @@ class _AppMenuSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
+    final inset = _AppMenuInset.of(context);
+    // The trailing TextButton carries 8dp of its own padding, so its label
+    // lands on the same edge as the rows' trailing controls.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+      padding: EdgeInsets.fromLTRB(inset, 8, inset - 8, 6),
       child: Row(
         children: [
           Expanded(
@@ -18126,7 +18431,9 @@ class _AppMenuRow extends StatelessWidget {
         child: SizedBox(
           height: 48,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: EdgeInsets.symmetric(
+              horizontal: _AppMenuInset.of(context),
+            ),
             child: Row(
               children: [
                 SizedBox(
@@ -18237,7 +18544,6 @@ class _TaskDetailPane extends ConsumerStatefulWidget {
     required this.task,
     required this.completionViewState,
     required this.collectionName,
-    this.accountName,
     required this.collectionColor,
     required this.dateTimeFormatter,
     required this.onEditList,
@@ -18260,7 +18566,6 @@ class _TaskDetailPane extends ConsumerStatefulWidget {
   final Task task;
   final _TaskCompletionViewState completionViewState;
   final String collectionName;
-  final String? accountName;
   final Color collectionColor;
   final AppDateTimeFormatter dateTimeFormatter;
   final VoidCallback onEditList;
@@ -18679,16 +18984,14 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                 _TaskDetailInfoCardData(
                   icon: Symbols.event,
                   label: 'Due',
-                  value: task.dueAt == null
-                      ? 'None'
-                      : _formatDueAt(task.dueAt!),
+                  value: task.dueAt == null ? 'None' : _formatDueAt(task),
                   isEmpty: task.dueAt == null,
                   valueColor:
                       !_isCompleted &&
                           task.dueAt != null &&
-                          _isDueAtOverdue(
+                          _isTaskOverdue(
                             dateTimeFormatter,
-                            task.dueAt!,
+                            task,
                             DateTime.now(),
                           )
                       ? colorScheme.error
@@ -18704,6 +19007,7 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                   value: task.recurrenceRule == null
                       ? 'Does not repeat'
                       : _recurrenceText(task.recurrenceRule!),
+                  valueMaxLines: 4,
                   isEmpty: task.recurrenceRule == null,
                   onPressed: () async {
                     await _commitInlineEdits();
@@ -18878,28 +19182,27 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
     );
   }
 
-  String _formatDueAt(DateTime dueAt) {
-    if (_isDateOnly(dueAt)) {
-      return dateTimeFormatter.formatHumanDate(dueAt);
+  String _formatDueAt(Task task) {
+    final due = task.displayDue(dateTimeFormatter)!;
+    if (task.dueIsDateOnly) {
+      return dateTimeFormatter.formatHumanDate(due);
     }
-    return dateTimeFormatter.formatHumanDateTime(dueAt);
-  }
-
-  bool _isDateOnly(DateTime value) {
-    final utc = value.toUtc();
-    return utc.hour == 0 &&
-        utc.minute == 0 &&
-        utc.second == 0 &&
-        utc.millisecond == 0 &&
-        utc.microsecond == 0;
+    return dateTimeFormatter.formatHumanDateTime(due);
   }
 
   String _recurrenceText(String recurrenceRule) {
-    return _recurrenceSummary(recurrenceRule, fallback: 'Repeats');
+    return _recurrenceSummary(
+      recurrenceRule,
+      fallback: 'Repeats',
+      dateTimeFormatter: dateTimeFormatter,
+    );
   }
 
   String _reminderText(DateTime reminderAt) {
-    final lead = reminderLead(reminderAt: reminderAt, dueAt: task.dueAt);
+    final lead = reminderLead(
+      reminderAt: reminderAt,
+      dueAt: task.dueIsDateOnly ? null : task.dueAt,
+    );
     final label = lead == null ? null : reminderLeadLabel(lead);
     return label ?? dateTimeFormatter.formatHumanDateTime(reminderAt);
   }
@@ -19003,15 +19306,20 @@ class _TaskDetailInfoGrid extends StatelessWidget {
     final rows = <Widget>[];
     for (var index = 0; index < cards.length; index += columns) {
       final hasPair = columns == 2 && index + 1 < cards.length;
+      // Stretch so a card whose value wraps (the repeat rule) does not leave
+      // its neighbour a different height.
       rows.add(
-        Row(
-          children: [
-            Expanded(child: _TaskDetailInfoCard(data: cards[index])),
-            if (hasPair) ...[
-              const SizedBox(width: 12),
-              Expanded(child: _TaskDetailInfoCard(data: cards[index + 1])),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _TaskDetailInfoCard(data: cards[index])),
+              if (hasPair) ...[
+                const SizedBox(width: 12),
+                Expanded(child: _TaskDetailInfoCard(data: cards[index + 1])),
+              ],
             ],
-          ],
+          ),
         ),
       );
       if (index + columns < cards.length) {
@@ -19035,6 +19343,7 @@ class _TaskDetailInfoCardData {
     this.showIcon = true,
     this.tileColor,
     this.leading,
+    this.valueMaxLines = 1,
   });
 
   final IconData icon;
@@ -19042,6 +19351,10 @@ class _TaskDetailInfoCardData {
   final String value;
   final VoidCallback onPressed;
   final bool isEmpty;
+
+  /// Lines the value may wrap onto before it is cut with an ellipsis. Most
+  /// values are one short phrase; the repeat rule can be a sentence.
+  final int valueMaxLines;
   final Color? iconColor;
   final Color? valueColor;
   final bool showIcon;
@@ -19148,8 +19461,8 @@ class _TaskDetailInfoCardState extends State<_TaskDetailInfoCard> {
                       const SizedBox(height: 2),
                       Text(
                         data.value,
-                        maxLines: 1,
-                        softWrap: false,
+                        maxLines: data.valueMaxLines,
+                        softWrap: data.valueMaxLines > 1,
                         overflow: TextOverflow.ellipsis,
                         style:
                             (data.isEmpty
@@ -19592,55 +19905,30 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        ShaderMask(
-                          blendMode: BlendMode.dstIn,
-                          shaderCallback: (bounds) {
-                            final width = math.max(bounds.width, 1.0);
-                            final leadingStop = _showLeadingFade
-                                ? (_fadeWidth / width).clamp(0.0, 0.5)
-                                : 0.0;
-                            final trailingStop = _showTrailingFade
-                                ? ((width - _fadeWidth) / width).clamp(0.5, 1.0)
-                                : 1.0;
-                            return LinearGradient(
-                              colors: [
-                                _showLeadingFade
-                                    ? Colors.transparent
-                                    : Colors.white,
-                                Colors.white,
-                                Colors.white,
-                                _showTrailingFade
-                                    ? Colors.transparent
-                                    : Colors.white,
-                              ],
-                              stops: [0, leadingStop, trailingStop, 1],
-                            ).createShader(bounds);
-                          },
-                          child: SingleChildScrollView(
-                            key: const ValueKey('today-collection-chip-scroll'),
-                            controller: _scrollController,
-                            scrollDirection: Axis.horizontal,
-                            clipBehavior: Clip.hardEdge,
-                            child: FocusTraversalGroup(
-                              policy: OrderedTraversalPolicy(),
-                              child: AnimatedSize(
-                                duration: chipAnimationDuration,
-                                curve: OrlinMotion.curve,
-                                alignment: Alignment.centerLeft,
-                                child: Row(
-                                  children: [
-                                    for (final chip in widget.chips) ...[
-                                      _animatedChip(
-                                        chip: chip,
-                                        duration: chipAnimationDuration,
-                                      ),
-                                      if (chip != widget.chips.last)
-                                        const SizedBox(width: 8),
-                                    ],
-                                    if (widget.chips.isNotEmpty)
-                                      const SizedBox(width: _fadeWidth),
+                        SingleChildScrollView(
+                          key: const ValueKey('today-collection-chip-scroll'),
+                          controller: _scrollController,
+                          scrollDirection: Axis.horizontal,
+                          clipBehavior: Clip.hardEdge,
+                          child: FocusTraversalGroup(
+                            policy: OrderedTraversalPolicy(),
+                            child: AnimatedSize(
+                              duration: chipAnimationDuration,
+                              curve: OrlinMotion.curve,
+                              alignment: Alignment.centerLeft,
+                              child: Row(
+                                children: [
+                                  for (final chip in widget.chips) ...[
+                                    _animatedChip(
+                                      chip: chip,
+                                      duration: chipAnimationDuration,
+                                    ),
+                                    if (chip != widget.chips.last)
+                                      const SizedBox(width: 8),
                                   ],
-                                ),
+                                  if (widget.chips.isNotEmpty)
+                                    const SizedBox(width: _fadeWidth),
+                                ],
                               ),
                             ),
                           ),
@@ -19651,11 +19939,7 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
                               'today-collection-chip-leading-fade',
                             ),
                             alignment: Alignment.centerLeft,
-                            colors: [
-                              colorScheme.surface,
-                              colorScheme.surface,
-                              Colors.transparent,
-                            ],
+                            colors: [colorScheme.surface, Colors.transparent],
                             width: _fadeWidth,
                           ),
                         if (_showTrailingFade)
@@ -19664,11 +19948,7 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
                               'today-collection-chip-trailing-fade',
                             ),
                             alignment: Alignment.centerRight,
-                            colors: [
-                              Colors.transparent,
-                              colorScheme.surface,
-                              colorScheme.surface,
-                            ],
+                            colors: [Colors.transparent, colorScheme.surface],
                             width: _fadeWidth,
                           ),
                       ],
@@ -19834,7 +20114,6 @@ class _ChipScrollFade extends StatelessWidget {
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
                 colors: colors,
-                stops: const [0, 0.35, 1],
               ),
             ),
             child: SizedBox(width: width, height: 40),
@@ -20124,40 +20403,6 @@ class _IdentityDot extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(color: color, shape: BoxShape.circle),
       ),
-    );
-  }
-}
-
-class _AccountFilterChips extends StatelessWidget {
-  const _AccountFilterChips({
-    required this.accounts,
-    required this.selectedAccountId,
-    required this.onChanged,
-  });
-
-  final List<CalDavAccount> accounts;
-  final String? selectedAccountId;
-  final ValueChanged<String?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        _FilterChip(
-          label: 'All accounts',
-          isSelected: selectedAccountId == null,
-          onSelected: () => onChanged(null),
-        ),
-        ...accounts.map(
-          (account) => _FilterChip(
-            label: account.displayName,
-            isSelected: selectedAccountId == account.accountId,
-            onSelected: () => onChanged(account.accountId),
-          ),
-        ),
-      ],
     );
   }
 }

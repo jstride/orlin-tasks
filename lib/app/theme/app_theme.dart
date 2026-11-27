@@ -67,6 +67,7 @@ abstract final class OrlinTheme {
     fontVariations: [FontVariation.weight(w.value.toDouble())],
     letterSpacing: spacing,
     height: height,
+    leadingDistribution: TextLeadingDistribution.even,
   );
 
   static TextStyle _roboto(
@@ -80,8 +81,13 @@ abstract final class OrlinTheme {
     fontWeight: w,
     letterSpacing: spacing,
     height: height,
+    leadingDistribution: TextLeadingDistribution.even,
   );
 
+  // Every role uses even leading: the spare line height is split equally above
+  // and below the glyphs, as the M3 type scale (and CSS) assumes. Flutter's
+  // default, proportional, puts ~80% of it above, so a 16sp title in its 24dp
+  // line drew ~1.5dp below a checkbox or dot centred on that line.
   static TextTheme _textTheme(ColorScheme cs) => TextTheme(
     displayLarge: _flex(57, FontWeight.w400, -0.25, 1.12),
     displayMedium: _flex(45, FontWeight.w400, 0, 1.16),
@@ -218,7 +224,14 @@ abstract final class OrlinTheme {
         ),
       ),
 
+      // M3 Expressive's 64dp navigation bar, which replaces the original
+      // 80dp bar (Flutter still defaults to 80). The 32dp indicator, 4dp gap
+      // and 16dp label fit with 6dp spare above and below; each destination
+      // stays a full-width third, so targets remain well over 48dp. On an
+      // iPhone the home-indicator inset is added below, so the shorter bar
+      // keeps the labels close to the bottom edge (DESIGN.md §navigation).
       navigationBarTheme: NavigationBarThemeData(
+        height: 64,
         indicatorColor: cs.secondaryContainer,
         elevation: 0,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,

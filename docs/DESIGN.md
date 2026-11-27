@@ -186,6 +186,12 @@ Use the standard M3 type scale and role **names**; do not rename or resize.
 | `labelMedium` | 12 · 500 | counts |
 | `labelSmall` | 11 · 500 · +0.5, uppercase | eyebrows, section tags |
 
+**Every role uses even leading** (`TextLeadingDistribution.even`): a role's spare
+line height is split equally above and below the glyphs, as the M3 type scale and
+CSS assume. Flutter's default (proportional) puts ~80% of it above, so text sits
+low in its line box — a 16sp task title drew ~1.5dp below the checkbox and list dot
+centred on its 24dp line. Set it once on the theme's type roles, never per widget.
+
 Sentence case in UI copy — no Title Case.
 
 ---
@@ -406,6 +412,12 @@ The primary UI unit. Everything else supports it.
   target** (not a 48dp disc: it reads as too large against an 18dp box). The
   detail-title checkbox is the same component.
 - title `bodyLarge`/`bodyMedium` `onSurface`; metadata `bodySmall` `onSurfaceVariant`
+- **Accounts never appear in task views.** The metadata line is due · list
+  only — never the CalDAV account name, even with several accounts. The same
+  holds for every surface outside Settings: Today, Lists, list cards, task
+  detail and the task editor. Accounts are set up and managed in **Settings →
+  Accounts** only; elsewhere a task is identified by its list (name + colour
+  dot), and the list is what the person filters by.
 - completed: title strikethrough, `onSurfaceVariant`, item opacity 0.6
 
 ### today grouping
@@ -632,6 +644,11 @@ dismiss left, confirm right.
 - icon `add` (Material Symbols Outlined)
 - compact: bottom-right, 16 from edge. Medium/expanded: promoted to the top of
   the `NavigationRail`.
+- **compact scroll bodies clear it.** The FAB floats over the content, so every
+  scrolling page body under it (Today, Lists, Settings) ends with **88dp** of
+  bottom padding — the 56dp FAB, its 16dp offset and a 16dp gap — so the last
+  row's trailing flag and list dot can scroll out from under it (M3). Wider
+  windows have no floating FAB and keep the plain 32dp end padding.
 
 ### task creation flow
 
@@ -651,6 +668,11 @@ context; it must not introduce a second navigation into the new task's detail.
   is still the unambiguous submit action.
 - A failed save keeps the user's context and reports the error; it never navigates
   as if creation succeeded.
+- **The List field shows the list's colour dot.** It leads with the selected
+  list's filled 9px colour dot (the same dot and colour as the row's trailing
+  marker and the chip), and each option in the dropdown carries its own dot. Never
+  a generic glyph: an outlined `circle` in `primary` reads as an unchecked radio
+  button and shows green for every list.
 
 ### quick add (list view)
 
@@ -671,11 +693,66 @@ for a permanently-docked text field beside an on-screen keyboard, so
   as part of the list, not a form); on focus it takes `surfaceContainerHigh`
   as a state-layer-style fill, matching the row hover/press token. An
   `outlineVariant` hairline separates it from the first section header below.
+  It is the same **M3 inset divider as the task rows** (indented 14dp each side)
+  and sits **4dp below the fill**, so it never touches the fill's rounded corners
+  (§bulk selection — the hairline is an inset divider).
 - **Enter adds and keeps going.** Enter creates the task from the typed title
-  alone (no due date, priority, or recurrence — those stay full-sheet-only)
-  and inserts it at its normal sort position; the field **clears and keeps
+  and, when one was read from the end of it, a due date and time (§dates in the
+  title below). Priority, recurrence and reminders stay full-sheet-only. The
+  task is inserted at its normal sort position; the field **clears and keeps
   focus** so the next title can be typed immediately — this is the point of
   the control. Esc clears the field without adding.
+- **Dates in the title.** A date and/or time that **ends** the text is read as
+  the due date and removed from the title: `Call Ada tomorrow 9am` saves *Call
+  Ada*, due tomorrow 09:00. English only, parsed on-device (no service, no
+  package). Only a trailing phrase is read, so `Call the 5pm club` keeps its
+  title; a lead-in `at` / `on` / `by` / `due` is removed with it.
+  - **Reads:** a time (`9am`, `9:30pm`, `9.30am`, `9 am`, `21:00`, `11.15`,
+    `noon`), a day (`today`, `tomorrow`, `tmrw`, a weekday or `next <weekday>` —
+    always the next one **after** today; `in 3 days`, `in 2 weeks`; a month and day —
+    `20 nov`, `nov 20`, `20th November`, the next time it comes round, today
+    counting), or both in either order, optionally joined by `at` / `on`
+    (`tomorrow at 9am`, `9am friday`, `nov 20 at 9am`, `in 3 days 9am`).
+  - **Quick-set words.** `tonight`, `this morning`, `this afternoon` and `this
+    evening` are today at that **quick-set time** (§Tasks settings — even if it
+    has passed, as typed); `morning` / `afternoon` / `evening` beside a day
+    (`tomorrow morning`, `friday afternoon`) are that day at the quick-set time.
+    On its own, `morning` is just a word (`Say good morning`).
+  - **Relative to now.** `in 2 hours`, `in 90 minutes`, `in an hour` are a timed
+    due that long from now, to the minute. They combine with nothing else.
+    Landing exactly on midnight moves to 00:01 (see *never read* below).
+  - **A time alone** is the next time that clock reading occurs: today if still
+    ahead, otherwise **tomorrow**. An explicit day never rolls (`today 9am` at
+    14:00 is overdue, as typed).
+  - **Date alone** saves a date-only due; with a time it saves a timed one — the
+    same two shapes the Schedule picker saves. A parsed due **never creates a
+    reminder** (§pickers — new tasks never get an automatic reminder).
+  - **Never read:** a bare number (`9`), an invalid time (`25:00`, `13pm`), an
+    impossible date (`30 feb`, `31 apr`), a count of 0 or over 999, exactly
+    **midnight** (`12am`, `00:00`, or a quick-set time set to 00:00 — kept out
+    on purpose: it is rarely what is meant, and it was once unstorable; a timed
+    00:00 is storable now that a due's date-only state is stored, so this could
+    be lifted), a phrase
+    that is the whole text (`tomorrow` is a title, not an empty task), or a
+    phrase anywhere but the end. A number before a month name is a date
+    (`Chapter 3 may` is 3 May) — the chip's × is the way out.
+  - **The preview chip.** While a date is read, an input chip at the row's
+    trailing edge shows how (e.g. *Tomorrow, 9:00 AM*, formatted by the app's
+    date/time settings) in the `secondaryContainer` / `onSecondaryContainer`
+    selected-chip tokens, so the interpretation is visible **before** Enter. It
+    is a polite live region (announced as “Due …”). **Pressing the chip or its ×
+    keeps the words as part of the title** and saves no due date — the way out of
+    `Plan for tomorrow` or `Check the sun`. Both do the same thing so it is
+    reachable by keyboard (Tab, Enter/Space) with the tooltip *Keep as text,
+    don’t set a due date*. The choice lasts until the field is emptied (Enter
+    or Esc), then dates are read again.
+  - **Today view:** with no date typed, a quick-added task is still due today
+    (date-only), as before; a typed date or time replaces that.
+  - **New task dialog and sheet:** the title uses the same parser and shows a
+    dismissible preview beside Due. Saving with the preview applies the due
+    and removes the phrase from the title. Dismissing the preview or confirming
+    a choice in Schedule keeps the typed words. The preview also supplies the
+    due to the Repeat and Remind pickers.
 - **List targeting mirrors the FAB's default-list rule** (§Tasks settings —
   default list for new tasks): inside a **single user list's** detail pane the
   new task always goes to **that list** (unambiguous); on **Today** or a smart
@@ -683,7 +760,8 @@ for a permanently-docked text field beside an on-screen keyboard, so
   the last-used list if no default is set.
 - **Not a replacement for the FAB.** The FAB still opens the full Add-task
   sheet at every breakpoint (due date, priority, recurrence, notes) — quick-add
-  is strictly the fast, title-only path alongside it.
+  is the fast path alongside it: a title, plus a due date only when it is typed
+  into the title.
 
 ### chips
 
@@ -704,7 +782,9 @@ second line: it changes the header's height as the filter set changes.
 1. lists that have tasks in the current view (the today/list *context*), and
 2. any currently-**selected** list (the user's *intent*),
 
-plus **All**, always pinned first as the reset. Derive (1) from a stable snapshot
+plus **All**, always pinned first as the reset. There is **no account filter** —
+the list chips are the only filter, whatever the number of accounts (§task item:
+accounts never appear in task views). Derive (1) from a stable snapshot
 (the whole view incl. completed, recomputed on view entry — not live on every
 checkbox tick, so chips don't flicker as tasks complete), and order them stably:
 selected lists that have tasks first, then the rest in list order, with a
@@ -806,6 +886,10 @@ never wrap to a second line. When the strip overflows:
 - fade the scrolling edge: a ~48–56px `surface` → transparent gradient over the
   right edge (and the left once scrolled away from the start), `pointer-events:
   none`. The fade is the scroll cue — do **not** show a scrollbar on the strip.
+  It is **one even gradient across its whole width**, ending on the content
+  margin: no solid `surface` band inside it, and not stacked on a second fade (a
+  shader mask under an overlay). Either one cuts the chips off well short of the
+  margin — a 56px fade that is solid for its last two-thirds hides ~37px of chip.
 - **all pointer inputs must scroll it horizontally:** trackpad swipe, **mouse
   wheel translated to horizontal** (vertical wheel delta → horizontal offset when
   hovering the strip), and **click-drag** (include `PointerDeviceKind.mouse` in
@@ -838,6 +922,21 @@ row and competes with the filter chips). They live in a single **overflow menu**
   wired through; that reads as disabled. Set the checkbox `fillColor` to
   `primary` (checked) so “on” is unambiguous. Radios follow M3 defaults
   (`primary` selected ring + dot).
+
+**Compact: the same menu as a bottom sheet — on the sheet's metrics, not the
+menu's.** Below 600dp the menu opens as a modal bottom sheet (`surfaceContainerLow`,
+extra-large top corners, drag handle). The rows and section labels are the same
+widgets, but in the sheet:
+
+- they sit on the app's **24dp content margin** on both edges — section labels,
+  leading dots/checkboxes and trailing checkboxes, and the **Clear** label all share
+  it. The floating menu's 12dp item padding is a menu metric; reused inside a
+  full-width sheet it puts every edge half the margin in from the screen edge;
+- the menu draws **no surface of its own** — the sheet is the surface. A rounded
+  `surfaceContainer` panel inside the sheet is a card-in-a-sheet bug;
+- the content **scrolls**. A modal sheet is capped below the full screen height,
+  so with many lists (or large text) Sort by would otherwise be clipped out of
+  reach.
 
 This keeps the header to title + count + filter chips, and scales as view options
 grow. Filter chips (which *subset the data*) and view options (which *reshape the
@@ -1092,7 +1191,10 @@ menus cannot drift apart. The shell owns *all* invariants:
   state layer off the corners — the corner-band bug), divider style, row height +
   inline padding, and the **`labelLarge` (14 · 500) row label** — the M3 menu-item
   type, not `bodyLarge`. The **sync popover is this same shell** (status header
-  row, then action rows), not a separate surface;
+  row, then action rows), not a separate surface. Its status header is a
+  readout in **`bodyMedium` (14 · 400)** — the action labels' size, regular weight —
+  wrapping to **three lines** with its glyph on the first, never an 11sp label cut
+  to "Sync completed with warnin…";
 - **anchoring** — menu top-right corner → the trigger's state-layer circle (see
   above), opens **below** the trigger, never over it;
 - a fixed-width **leading slot** and fixed-width **trailing slot**, both
@@ -1515,8 +1617,11 @@ Notifications (alerts).
 (requests OS permission when enabled); **Default reminder time** is a segmented
 control (At due time · 15 min · 1 hour · 1 day before); **Permission & platform
 behaviour** is an info card + outlined **Send test notification**. The lower two
-cards **dim when Task reminders is off** (dependent-control rule above). Copy
-describes user-visible behaviour without leaking internals, and stays
+cards **dim when Task reminders is off** (dependent-control rule above). The
+master switch's supporting text explains that the user must allow notifications
+in the system prompt. Wait for accept/deny without a countdown or app timeout;
+the system owns that dialog, so do not add a competing confirmation dialog.
+Copy describes user-visible behaviour without leaking internals, and stays
 **OS-neutral** — say "your system" rather than naming one platform (or branch the
 string per-platform at runtime); never hard-code "Windows" in shipped copy when
 the app also runs on macOS/Linux.
@@ -1630,6 +1735,10 @@ compact. Shared anatomy:
 - footer follows the **dialog action button** rule above: text `Cancel` left,
   filled `Save` right; a destructive/utility action (e.g. "Clear date") sits far
   left as a text button
+- **The Time switch row** (date picker, `allowDateOnly`): the switch drops M3's
+  4dp side padding so its track ends on the content edge with the Quick set rows,
+  keeps its 48dp target height, and is merged with the "Time" label into one
+  semantic control; label → time boxes is 4dp below that 48dp row.
 - **Seed the time field at the next 5-minute increment**, not the exact current
   minute. When opening the time picker on an empty task, the initial value rounds
   **up** to the next :05 (07:52 → **07:55**) — round *up*, never nearest, so a
@@ -1702,6 +1811,13 @@ symptoms of forking it.
   downward beneath a row of controls that does not move. Three controls on three
   centres a few px apart is the tell that each is being aligned to a different box
   (the title block's top, the checkbox's own line box, the header's padding).
+  That centre is **optical, not the line box**: a `headlineMedium` line box centres
+  on the cap height, but page titles are mostly lowercase ("Today", "Your lists"),
+  so controls sharing the title's row drop **2dp** onto the x-height band.
+  Task detail aligns its own controls to its wrapping title and takes no drop.
+- **The supporting line sits 4dp below the title row** — inside its reserved 24dp
+  row (the line is 20 tall), so the gap opens without moving anything below. A
+  date line touching the title's descenders reads as one cramped block.
 - **The trailing group ends at the shared trailing margin** — the same margin the
   pane's rows and cards end at (§layout — content-width rule; the row hairline is
   inset 14dp inside it, §bulk selection).
@@ -2009,7 +2125,11 @@ built-ins, which give the icon-only pill + state layer for free.
     `tooltip:` for hover, `onPressed:` opens the popover) — it gets the **circular
     40dp** state layer for free; do **not** wrap it in a destination or give it a
     `StadiumBorder`.
-- **Bar** (`<600`) — one `NavigationBar`: background left at its default
+- **Bar** (`<600`) — one `NavigationBar`, **64dp tall** (M3 Expressive's
+  navigation bar height, set as `NavigationBarThemeData.height`; Flutter's 80dp
+  default is the superseded baseline bar). On iPhone the 34pt home-indicator
+  inset sits below it, and 80 + 34 left the labels floating high above the edge;
+  never add platform-specific bars to fix that. Background left at its default
   (`surfaceContainer`),
   `indicatorColor: secondaryContainer`, `indicatorShape: const StadiumBorder()`,
   `labelBehavior: NavigationDestinationLabelBehavior.alwaysShow`, same three
@@ -2249,7 +2369,7 @@ and offering exactly two outcomes as radio rows:
 With no other list there is nothing to move to, so the dialog says so and only the
 destructive choice remains (still behind its confirmation). **An empty list**
 (no tasks) loses nothing, so it gets a calm one-step dialog instead — "…is no
-longer in your account and has no tasks. Remove it from this device?" with
+longer on your server and has no tasks. Remove it from this device?" with
 **Decide later** / **Remove list** (a normal filled button): no options, no
 warning, no second confirmation. When **several** lists are asked about in a row,
 each dialog's header carries a "1 of 2" subtitle and the next opens after a short
@@ -2522,6 +2642,20 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.43 | 2026-11 | **§navigation — the compact bar is 64dp (M3 Expressive), not 80.** On iPhone the home-indicator inset (34pt) is added under the bar, so the 80dp baseline bar left Today / Lists / Settings ~114pt above the screen edge, well above where an iPhone user expects them. M3 Expressive replaced that bar with a 64dp one, which Flutter has not yet adopted as its default; the theme sets it, on every platform, so nothing branches by OS. The FAB (16dp above the bar) and the 88dp scroll-end space follow the bar automatically |
+| 9.42 | 2026-11 | **§typography — even leading on every type role.** Task-row titles sat ~1.5dp low against the checkbox and list dot although all three shared one 24dp line centre: Flutter's default proportional leading puts most of a line's spare height above the glyphs. The theme now sets even leading on all fifteen roles, so text is centred in its line box app-wide (the M3/CSS model); no layout boxes moved |
+| 9.41 | 2026-11 | **§page header / §menus / §pickers — screenshot fixes, and an open task page now follows its task.** Page-header controls sharing the title's row drop 2dp onto the title's optical (x-height) centre — they sat on the cap height and read high beside "Today"; the supporting line gets 4dp under the title from its own row's spare space. The sync popover's status header was `labelSmall` (11) beside 14sp actions and truncated warnings to one line; it is now `bodyMedium`, wrapping to three lines. The Schedule picker's Time switch no longer sits 4dp inside the content edge (M3 side padding) and its row no longer leaves a 26dp gap above the time boxes. Behaviour: the compact full-screen task detail showed the copy of the task it opened with, so a new due date did not appear until you left the page, and a second edit from it sent that stale copy (old ETag → a 412 "changed on the server" warning, and other fields reverted). It now follows the live task, and detail edits apply only their own fields to the latest stored copy (ARCHITECTURE.md §conflicts) |
+| 9.40 | 2026-11 | **§task creation flow — the editor's List field leads with the list's colour dot.** It showed an outlined `primary` circle for every list (green even for a pink list, and read as an unchecked radio), and the dropdown options had no dots. The field now shows the selected list's colour dot, and every option has its own, matching the rows, chips and Lists screen (and the mute-to-theme setting) |
+| 9.39 | 2026-11 | **§view options / §chips / §FAB — compact padding fixes.** The compact view-options sheet reused the floating menu's 12dp item padding (labels at 12, dots ~19, checkboxes ~15 from the edge) and drew the menu's own rounded `surfaceContainer` inside the sheet; it now sits on the **24dp content margin**, draws no inner surface, and **scrolls** (Sort by was clipped under the sheet's height cap with many lists). The chip-row edge fade was a shader mask plus an overlay that was solid for two-thirds of its width, so chips vanished ~37dp short of the margin; it is now **one even 56dp gradient**. Compact scroll bodies end with **88dp** so the last row clears the FAB |
+| 9.38 | 2026-11 | **§task item / §chips — accounts stay in Settings.** With more than one account, Today and Lists showed a second "All accounts · Me · …" chip row above the list chips (a wrapping row, undocumented, with a different selected style), and every task's metadata, list card, list row and the task editor added the account name. All of it is removed: the list chips are the only filter, the metadata line is due · list, and accounts appear only in **Settings → Accounts**. The "List removed" dialog now says "no longer on your server" rather than naming the account |
+| 9.37 | 2026-11 | **§reminders — written as an offset from the due, so other apps name them.** Orlin wrote every reminder as an absolute date and time, which Betterbird showed as "Custom…" even when it was at the due time. With a timed due the reminder is now `TRIGGER;RELATED=END:` plus an offset in hours and minutes (`PT0S` at the due time, `-PT15M` for 15 minutes before), so Betterbird, Thunderbird and Reminders show "at due time" / "15 minutes before" and a repeating task reminds on every occurrence. With no due or an all-day due there is no time to measure from, so it stays an absolute UTC time. A reminder already on the server is only rewritten when it is changed. Rationale: `docs/ARCHITECTURE.md` "CalDAV serialization rules". |
+| 9.36 | 2026-11 | **§repeat label — the repeat chip and card spell out the days and the end.** "Every week" hid which weekdays a repeat ran on and when it stopped, so a Thursday-until-Christmas task read the same as an open-ended Monday one. The label (editor chip, task detail card, list tooltip) is now e.g. `Every week on Thu until 25/12/2026`, `Every 2 weeks on Mon, Thu for 3 occurrences`, or `Every week on every day`; daily, monthly and yearly repeats add only the end. It is plain text rather than a "Custom" chip, which would tell the reader less; because the chip text is the whole rule, screen readers announce all of it. Dates follow the date-format setting. The detail card lets this value wrap onto up to four lines (paired cards stay the same height) rather than cutting it with an ellipsis. The Repeat dialog's end-date button uses the same formatter, so the date reads identically in the dialog, chip and card. |
+| 9.35 | 2026-11 | **§repeat picker — "Ends on a date" is the last day in your own day.** The picker wrote the chosen day as `UNTIL=…T235959Z` (UTC), which is the next morning east of UTC: 25 Dec in Perth showed as 26 Dec in iOS Reminders. It now stores the bare date and sync writes the end of that day in the task zone as UTC (a `DATE` for an all-day repeat). Reading a UTC `UNTIL` back shows the day it falls on locally. Repeats saved by earlier builds keep their old rule until re-saved. Rationale: `docs/ARCHITECTURE.md` "CalDAV serialization rules". |
+| 9.34 | 2026-11 | **§repeat picker — "Weekly" repeats on the task's due weekday, not always Monday.** The weekday chips pre-selected Monday whatever the due date, so a Friday task saved as Weekly was written `FREQ=WEEKLY;BYDAY=MO` and other apps showed "every Monday" (and, per RFC 5545, a `DTSTART` that does not match the rule is undefined). With a due date the picker now pre-selects that date's weekday (a date-only due by its own day, a timed due in the device zone); with no due date it stays Monday. A rule that already has `BYDAY` is untouched. No visual change |
+| 9.33 | 2026-11 | **§due dates — whether a due has a time is stored, not guessed.** A due at exactly 00:00 UTC was read as "all day", so 8am in Perth (UTC+8) showed no time and a push wrote it back as `DUE;VALUE=DATE`, dropping the time on the server; west of UTC an all-day due showed the previous day. A task now stores `dueIsDateOnly` (DB column with a one-time backfill, set by CalDAV from `VALUE=DATE`, the Schedule picker's Time switch, the editor and quick add). A date-only due is a zone-less calendar day, shown by its own year, month and day in any zone; a timed 00:00 is now a valid time. A date-only due also notifies at 09:00 device-local, not 09:00 UTC. No visual change |
+| 9.32 | 2026-11 | **§quick add — typed dates grow: `in 2 hours`, `20 nov`, `tomorrow morning`.** Adds relative times (`in 2 hours` / `90 minutes` / `an hour`, to the minute), relative days (`in 3 days`, `in 2 weeks`), a month and day (`20 nov`, `nov 20`, `20th November` — the next one, today counting), and the Morning / Afternoon / Evening quick-set times as words (`this morning`, `tomorrow morning`, `tonight`), all from Tasks settings. Impossible dates (`30 feb`) and counts of 0 or over 999 are not read; `morning` alone stays a word; a quick-set time of 00:00 is not read |
+| 9.31 | 2026-11 | **§quick add — a date and time can be typed at the end of the title.** `Call Ada tomorrow 9am` saves *Call Ada* due tomorrow 09:00. Only a trailing phrase is read (a time, `today` / `tomorrow` / a weekday, `tonight`, or a day and time), a time alone rolls to tomorrow once passed, and exactly midnight is never read (the app can't store a timed 00:00 due). A **preview chip** shows the reading before Enter; pressing it or its × keeps the words in the title. Parsed dues never create a reminder. This replaces "title-only, no due date" for the quick-add row |
+| 9.30 | 2026-11 | **§quick add — the hairline is an inset divider that clears the focus fill.** The quick-add row's full-width hairline sat flush against the bottom of its rounded focus fill, leaving wedge gaps at the corners and reading as the field's underline. It now uses the task rows' 14dp inset and sits 4dp below the fill, so it never meets the rounded corners |
 | 9.29 | 2026-11 | **§header — a header icon button's state layer is concentric with its glyph.** The trailing `more_vert` buttons nudged the glyph toward the content margin inside a fixed 40dp circle, so the hover / press / open-menu circle sat lopsided with the dots against its right rim. The glyph is now centred (M3) and the circle's right edge is what sits on the margin; the previous "glyph on the margin, target overhangs" rule is withdrawn because an overhanging circle would be partly outside the header's hit-test bounds |
 | 9.28 | 2026-11 | **§tooltips — a trailing control's tooltip is right-aligned to it, and steps aside for its own menu.** The detail header's "More actions" tooltip (and List actions / More selection actions) was centred under the button and clamped at the window edge, so it sat off its button — and, because a menu opens in the same place, it also hovered over the menu's first rows. It now right-aligns to the button (like View options) and is hidden while the menu is open |
 | 9.27 | 2026-10 | **§sync — the "List removed" dialog: empty lists, counting, honest wording.** An empty removed list gets a one-step "has no tasks — remove it from this device?" dialog (no move/delete options, no "can't be undone"); several lists in a row show "1 of 2" and open after a short pause so the second reads as a different dialog; the delete confirm now says the list is already gone from the server (the usual "server isn't affected" reassurance would be false) |

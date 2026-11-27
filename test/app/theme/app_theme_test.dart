@@ -5,6 +5,38 @@ import 'package:orlin_tasks/app/theme/app_theme.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('the compact navigation bar is the 64dp M3 Expressive bar', () {
+    expect(OrlinTheme.light.navigationBarTheme.height, 64);
+    expect(OrlinTheme.dark.navigationBarTheme.height, 64);
+  });
+
+  test('every type role uses even leading', () {
+    // Proportional leading (Flutter's default) drew a 16sp row title ~1.5dp
+    // below the checkbox and list dot centred on its 24dp line.
+    for (final theme in [OrlinTheme.light, OrlinTheme.dark]) {
+      final t = theme.textTheme;
+      for (final style in [
+        t.displayLarge,
+        t.displayMedium,
+        t.displaySmall,
+        t.headlineLarge,
+        t.headlineMedium,
+        t.headlineSmall,
+        t.titleLarge,
+        t.titleMedium,
+        t.titleSmall,
+        t.bodyLarge,
+        t.bodyMedium,
+        t.bodySmall,
+        t.labelLarge,
+        t.labelMedium,
+        t.labelSmall,
+      ]) {
+        expect(style?.leadingDistribution, TextLeadingDistribution.even);
+      }
+    }
+  });
+
   test('OrlinTheme builds Material 3 light and dark themes', () {
     final lightTheme = OrlinTheme.light;
     final darkTheme = OrlinTheme.dark;

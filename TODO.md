@@ -19,6 +19,7 @@ console. Detail in `TODO/TODO.md` §16.
 - [ ] Re-check each store's current icon and graphic specs before uploading.
 - [ ] Review the Play feature graphic (the one asset with real design freedom).
 - [ ] Microsoft Store logos — only if that store becomes a channel.
+- [ ] Check/ask if you want to delete an occurrance or the whole series of tasks
 
 ## Fixes from the v8.6 update (task-detail completion)
 
