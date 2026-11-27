@@ -779,7 +779,7 @@ void main() {
     expect(find.byKey(const ValueKey('today-column-layout')), findsOneWidget);
   });
 
-  testWidgets('multi-account home switches account filter and settings cards', (
+  testWidgets('multi-account home keeps accounts out of the task views', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -875,10 +875,13 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('today-detail-drawer-close')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Work').first);
-    await tester.pumpAndSettle();
 
-    expect(find.text('Personal errand'), findsNothing);
+    // Accounts are a Settings concern: no account filter chips and no account
+    // names in task metadata, even with more than one account.
+    expect(find.text('All accounts'), findsNothing);
+    expect(find.text('Personal'), findsNothing);
+    expect(find.text('Work'), findsNothing);
+    expect(find.text('Personal errand'), findsWidgets);
     expect(find.text('Work follow-up'), findsWidgets);
 
     await tester.tap(find.text('Settings').first);
@@ -2460,6 +2463,20 @@ void main() {
       isTrue,
     );
     expect(tester.getSize(statusHeader).height, 36);
+    // The status readout matches the action labels' 14 size (regular weight —
+    // it is a readout, not an action) and wraps rather than truncating a
+    // warning after a few words.
+    final statusLabel = tester.widget<Text>(
+      find.byKey(const ValueKey('sync-popover-status-label')),
+    );
+    final actionLabel = tester.widget<Text>(find.text('Sync now'));
+    final actionStyle = DefaultTextStyle.of(
+      tester.element(find.text('Sync now')),
+    ).style.merge(actionLabel.style);
+    expect(statusLabel.style?.fontSize, 14);
+    expect(statusLabel.style?.fontSize, actionStyle.fontSize);
+    expect(statusLabel.style?.fontWeight, FontWeight.w400);
+    expect(statusLabel.maxLines, 3);
     final popoverSurface = find.byKey(
       const ValueKey('sync-glance-popover-surface'),
     );
@@ -5188,8 +5205,13 @@ void main() {
     final mediumFadeGradient =
         (mediumFadeBox.decoration as BoxDecoration).gradient! as LinearGradient;
     expect(tester.getSize(find.byWidget(mediumFadeBox)).width, 56);
-    expect(mediumFadeGradient.colors.last, colorScheme.surface);
-    expect(mediumFadeGradient.stops, const [0, 0.35, 1]);
+    // One even fade across the whole 56dp: no solid band that would hide the
+    // chips short of the content margin.
+    expect(mediumFadeGradient.colors, [
+      Colors.transparent,
+      colorScheme.surface,
+    ]);
+    expect(mediumFadeGradient.stops, isNull);
   });
 
   testWidgets('today normalizes a persisted all-list filter to All', (
@@ -10392,11 +10414,77 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // Compact floats the add FAB over the list, so the end of the scroll
+    // reserves room for the last row to clear it.
+    final todayList = tester.widget<ListView>(
+      find.byKey(const PageStorageKey<String>('today-task-list-scroll')),
+    );
+    expect((todayList.padding! as EdgeInsets).bottom, 88);
+
+    // The compact bar is 64dp (M3 Expressive); its icon pill and label fit
+    // inside it, and the FAB keeps 16dp above it.
+    final navBar = find.byType(NavigationBar);
+    expect(tester.getSize(navBar).height, 64);
+    final navLabel = find.descendant(of: navBar, matching: find.text('Lists'));
+    expect(
+      tester.getRect(navLabel).bottom,
+      lessThanOrEqualTo(tester.getRect(navBar).bottom),
+    );
+    expect(
+      tester.getRect(navBar).top -
+          tester.getRect(find.byType(FloatingActionButton)).bottom,
+      closeTo(16, 0.1),
+    );
+
+    // Header controls sit on the title's optical centre — 2dp below its line
+    // box, onto the lowercase x-height band — and the supporting line has
+    // clear air under the title (DESIGN.md §page header).
+    final todayTitle = find.text('Today').first;
+    final todayOptions = find.byKey(
+      const ValueKey('today-view-options-button'),
+    );
+    expect(
+      tester.getCenter(todayOptions).dy - tester.getCenter(todayTitle).dy,
+      closeTo(2, 0.1),
+    );
+    final todaySummary = find.textContaining(' · ').first;
+    expect(
+      tester.getTopLeft(todaySummary).dy - tester.getBottomLeft(todayTitle).dy,
+      greaterThanOrEqualTo(5.5),
+    );
+
     // Today's view options open as a bottom sheet on compact.
     await tester.tap(find.byKey(const ValueKey('today-view-options-button')));
     await tester.pumpAndSettle();
+    final sheet = find.byKey(const ValueKey('today-view-options-sheet'));
+    expect(sheet, findsOneWidget);
+
+    // The sheet sits on the app's 24dp content margin (not the floating
+    // menu's 12dp), draws no second surface inside the sheet, and scrolls so
+    // every section stays reachable under the sheet's height cap.
+    expect(tester.getTopLeft(find.text('VIEW')).dx, 24);
     expect(
-      find.byKey(const ValueKey('today-view-options-sheet')),
+      tester
+          .getTopLeft(
+            find.byKey(const ValueKey('app-menu-checkbox-Show completed')),
+          )
+          .dx,
+      24,
+    );
+    expect(
+      tester
+          .getTopRight(
+            find.byKey(const ValueKey('app-menu-row-trailing-show-completed')),
+          )
+          .dx,
+      500 - 24,
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.byType(Material)),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: sheet, matching: find.byType(Scrollable)),
       findsOneWidget,
     );
     expect(find.byKey(const ValueKey('sheet-drag-handle')), findsOneWidget);
@@ -10715,6 +10803,139 @@ void main() {
     );
     expect(moreActionsMenuRect.right, closeTo(moreActionsButtonRect.right, 4));
   });
+
+  testWidgets(
+    'compact task detail shows each edit at once and never reverts an earlier one',
+    (tester) async {
+      tester.view.physicalSize = const Size(500, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final accountRepository = SqliteAccountRepository(database: database);
+      final taskRepository = SqliteTaskRepository(database: database);
+      final now = DateTime.utc(2026, 6, 23, 10);
+      const accountId = 'account-1';
+      const collectionId = 'personal';
+      final account = CalDavAccount(
+        accountId: accountId,
+        displayName: 'Fastmail',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      await accountRepository.saveAccount(account);
+      await taskRepository.saveRemoteSnapshot(
+        collections: [
+          TaskCollection(
+            collectionId: collectionId,
+            accountId: accountId,
+            displayName: 'Personal',
+            collectionUrl: Uri.parse('https://caldav.example.com/personal/'),
+          ),
+        ],
+        tasks: [
+          Task(
+            localId: 'task-1',
+            accountId: accountId,
+            collectionId: collectionId,
+            uid: 'task-1@example.com',
+            title: 'Pack a bag',
+            status: TaskStatus.needsAction,
+            etag: '"v1"',
+            createdAt: now,
+            updatedAt: now,
+            syncStatus: TaskSyncStatus.synced,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskSyncServiceProvider.overrideWith((ref) async {
+              return _SuccessfulTaskSyncService();
+            }),
+          ],
+          child: MaterialApp(
+            theme: OrlinTheme.light,
+            darkTheme: OrlinTheme.dark,
+            home: HomeScreen(account: account),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lists').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Personal').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pack a bag').first);
+      await tester.pumpAndSettle();
+
+      Finder tileFor(String label) => find
+          .ancestor(of: find.text(label), matching: find.byType(InkWell))
+          .first;
+      expect(
+        find.descendant(of: tileFor('Due'), matching: find.text('None')),
+        findsOneWidget,
+      );
+
+      // Schedule it from the full-screen detail page.
+      await tester.tap(tileFor('Due'));
+      await tester.pumpAndSettle();
+      // The Time switch's track ends on the same edge as the Quick set rows
+      // (no M3 side padding left over) and keeps its 48dp target height.
+      final timeSwitch = find.byKey(const ValueKey('schedule-time-switch'));
+      final morning = find.ancestor(
+        of: find.text('Morning'),
+        matching: find.byType(OutlinedButton),
+      );
+      expect(
+        tester.getRect(timeSwitch).right,
+        closeTo(tester.getRect(morning).right, 0.1),
+      );
+      expect(tester.getSize(timeSwitch).height, greaterThanOrEqualTo(48));
+
+      await tester.tap(find.byKey(const ValueKey('schedule-day-25')));
+      await tester.pumpAndSettle();
+      final scheduleSave = find.widgetWithText(FilledButton, 'Save').last;
+      await tester.ensureVisible(scheduleSave);
+      await tester.pumpAndSettle();
+      await tester.tap(scheduleSave);
+      await tester.pumpAndSettle();
+
+      // The open page follows the saved task rather than the copy it opened
+      // with: the new due shows without leaving the page.
+      expect(find.text('Pack a bag'), findsWidgets);
+      expect(
+        find.descendant(of: tileFor('Due'), matching: find.text('None')),
+        findsNothing,
+      );
+
+      // A second edit from the same page keeps the first.
+      await tester.tap(tileFor('Priority'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('priority-option-1')));
+      await tester.pumpAndSettle();
+      final save = find.widgetWithText(FilledButton, 'Save');
+      if (save.evaluate().isNotEmpty) {
+        await tester.ensureVisible(save.last);
+        await tester.pumpAndSettle();
+        await tester.tap(save.last);
+        await tester.pumpAndSettle();
+      }
+
+      final tasks =
+          (await taskRepository.loadTasks() as Success<List<Task>>).value;
+      final saved = tasks.single;
+      expect(saved.dueAt, isNotNull);
+      expect(saved.dueAt!.toLocal().day, 25);
+      expect(saved.priority, 1);
+    },
+  );
 
   testWidgets(
     'today retains task detail when a due-date edit removes the selected row',
@@ -11734,10 +11955,7 @@ void main() {
 
       expect(find.byKey(const ValueKey('removed-list-dialog')), findsOneWidget);
       expect(find.text('List removed'), findsOneWidget);
-      expect(
-        find.textContaining('no longer in your Fastmail account'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('no longer on your server'), findsOneWidget);
       expect(find.textContaining('2 tasks on this device'), findsOneWidget);
       expect(
         find.textContaining('1 of them with a change that has not synced'),
@@ -11935,6 +12153,19 @@ void main() {
     final editorDialog = find.byType(Dialog).last;
     final editorColorScheme = Theme.of(tester.element(editorDialog))
         .colorScheme;
+
+    // The List field leads with the selected list's colour dot, never a
+    // generic outlined circle (which reads as an unchecked radio button).
+    final listDot = find.descendant(
+      of: editorDialog,
+      matching: find.byKey(const ValueKey('task-editor-list-dot')),
+    );
+    expect(listDot, findsOneWidget);
+    expect(tester.getSize(listDot), const Size(9, 9));
+    expect(
+      find.descendant(of: editorDialog, matching: find.byIcon(Symbols.circle)),
+      findsNothing,
+    );
 
     void expectTaskEditorFilledField(Finder field) {
       final inputDecorator = tester.widget<InputDecorator>(
