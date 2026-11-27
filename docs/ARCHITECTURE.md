@@ -372,9 +372,10 @@ Suggested fields:
 Due dates are one of two things, and `dueIsDateOnly` says which:
 
 - **Timed** (`dueIsDateOnly == false`): `dueAt` is an instant, stored in UTC.
-  The vTODO is `DUE:…Z`. A repeating task is the exception: it is written as
-  `DUE;TZID=…` with a matching `VTIMEZONE`, so its time of day follows daylight
-  saving in other apps (see *CalDAV serialization rules*).
+  The vTODO is `DUE;TZID=…` in the device's zone with a matching `VTIMEZONE`,
+  so other apps show the local time and a repeat's time of day follows daylight
+  saving. If the zone cannot be resolved it is `DUE:…Z` (see *CalDAV
+  serialization rules*).
 - **Date-only** (`dueIsDateOnly == true`): `dueAt` is a calendar day with no
   time and no zone, held as `DateTime.utc(y, m, d)` so its year, month and day
   read back the same in every zone. The vTODO is `DUE;VALUE=DATE`. It is never
@@ -401,8 +402,10 @@ Interoperable task metadata mappings:
 
 - Due dates use vTODO `DUE`: a `DATE` value (`VALUE=DATE`, or an 8-digit value)
   is a date-only due; a `DATE-TIME` value is a timed due.
-- Reminders use iCalendar `VALARM` with an absolute `TRIGGER` written in UTC
-  (RFC 5545 §3.8.6.3 does not allow a `TZID` on a trigger).
+- Reminders use iCalendar `VALARM`. With a timed due the `TRIGGER` is an offset
+  from the due (`RELATED=END`); otherwise it is an absolute time in UTC (RFC 5545
+  §3.8.6.3 does not allow a `TZID` on a trigger). See *CalDAV serialization
+  rules*.
 - Repeat settings use vTODO/iCalendar `RRULE`.
 - Flagged tasks use vTODO `PRIORITY`; any non-zero priority is treated as
   flagged in smart lists, with `1`, `5` and `9` displayed as high, medium and
@@ -595,17 +598,31 @@ What Orlin writes must be valid iCalendar (RFC 5545) that any CalDAV client can
 read. These rules are covered by `test/infrastructure/caldav/`.
 
 - **A `TZID` needs its `VTIMEZONE`.** RFC 5545 §3.2.19 requires a `VTIMEZONE`
-  component in the same calendar object for every `TZID` used. Orlin therefore
-  writes timed dues in **UTC** (`DUE:20261120T000000Z`), which needs none. Only a
-  **repeating** task keeps a zone (so 8am stays 8am across daylight saving), and
-  its object then includes a `VTIMEZONE` generated from the time-zone database
-  (`lib/infrastructure/caldav/icalendar_timezone.dart`).
-- **Zone must be one the database knows.** If the device's zone cannot be
-  resolved to an IANA id, a repeating task is written in UTC instead of with an
-  invalid `TZID`. (Today only a few aliases are resolved, for example Windows'
-  `W. Australia Standard Time`; others fall back to UTC.)
-- **Absolute alarm triggers are UTC.** `TRIGGER;VALUE=DATE-TIME:…Z`, never with a
-  `TZID` (§3.8.6.3).
+  component in the same calendar object for every `TZID` used. Every timed due
+  is written as `DUE;TZID=Australia/Perth:20261120T080000` in the device's zone,
+  and its object includes a `VTIMEZONE` generated from the time-zone database
+  (`lib/infrastructure/caldav/icalendar_timezone.dart`). A UTC time is not used
+  because Apple Reminders labels it "GMT" and shows the wrong clock time; a zone
+  also keeps a repeat's 8am at 8am across daylight saving.
+- **Zone must be one the database knows.** Dart does not expose the device's
+  IANA id, so `device_time_zone.dart` infers it in pure Dart (no plugin): the
+  zones whose UTC offsets match the device's over the next few years, daylight
+  saving included. Zones with the same rules give the same times; the device's
+  own zone name (`W. Australia Standard Time` from `windows_time_zones.dart`, or
+  an abbreviation such as `AWST`) only picks the right city among them (Perth
+  rather than Hong Kong, both UTC+8). If no zone can be resolved, or the device
+  is on UTC, timed dues are written as UTC (`DUE:…Z`) instead of with an invalid
+  `TZID`. The zone is read once per run; a device zone change needs a restart.
+- **A reminder is an offset from a timed due.** Written as
+  `TRIGGER;RELATED=END:-PT15M` (`PT0S` at the due time), which Thunderbird,
+  Betterbird and Apple Reminders show as "at due time" / "15 minutes before"
+  rather than a custom date, and which repeats with each occurrence of a
+  repeating task. The offset is hours, minutes and seconds only, never days, so
+  it is the exact instant the user chose across a daylight-saving change. Orlin
+  still stores the reminder as an absolute time and turns it into an offset on
+  write; relative triggers from other apps were already read the same way.
+- **Absolute alarm triggers are UTC.** With no due, or a date-only one (no time
+  to measure from), `TRIGGER;VALUE=DATE-TIME:…Z`, never with a `TZID` (§3.8.6.3).
 - **Date versus date-time.** A `DATE` value is a date-only due, a `DATE-TIME` a
   timed one (see *Task*). Orlin never writes a date-only due as a midnight
   date-time.

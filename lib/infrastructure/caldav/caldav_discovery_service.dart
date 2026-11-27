@@ -7,6 +7,7 @@ import 'package:orlin_tasks/core/logging/app_logger.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
@@ -1598,9 +1599,40 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
       'DESCRIPTION:${_escapeICalendarText(task.title)}',
-      _formatReminderTrigger(reminder),
+      _reminderTrigger(task, reminder),
       'END:VALARM',
     ];
+  }
+
+  /// A reminder as other apps understand it. With a timed due it is an offset
+  /// from the due (`RELATED=END`, RFC 5545 §3.8.6.3), which is how Thunderbird,
+  /// Betterbird and Apple Reminders write "at due time" or "15 minutes before":
+  /// they show those by name instead of as a custom date, and the alarm repeats
+  /// with each occurrence of a repeating task. With no due, or a date-only one
+  /// (no time to measure from), it is the absolute time in UTC.
+  String _reminderTrigger(Task task, DateTime reminder) {
+    final due = task.dueAt;
+    if (due == null || task.dueIsDateOnly) {
+      return _formatReminderTrigger(reminder);
+    }
+    return 'TRIGGER;RELATED=END:'
+        '${_formatTriggerOffset(reminder.difference(due))}';
+  }
+
+  /// [offset] as an iCalendar duration in hours, minutes and seconds only. Days
+  /// are left out on purpose: a day is a calendar unit, so across a daylight
+  /// saving change `P1D` and 24 hours are different instants, and the reminder
+  /// the user chose must come back unchanged.
+  String _formatTriggerOffset(Duration offset) {
+    final totalSeconds = offset.inSeconds.abs();
+    final hours = totalSeconds ~/ 3600;
+    final minutes = totalSeconds % 3600 ~/ 60;
+    final seconds = totalSeconds % 60;
+    final time = StringBuffer();
+    if (hours > 0) time.write('${hours}H');
+    if (minutes > 0) time.write('${minutes}M');
+    if (seconds > 0 || time.isEmpty) time.write('${seconds}S');
+    return '${offset.isNegative ? '-' : ''}PT$time';
   }
 
   /// [alarm] with an absolute trigger that is not UTC rewritten as [instant]
@@ -1737,11 +1769,10 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
   ///
   /// - Date-only: `DUE;VALUE=DATE:` — the flag decides, never the clock, so a
   ///   timed due that lands on 00:00 UTC (8am in Perth) keeps its time.
-  /// - Timed, with [zone]: `DUE;TZID=…:` wall-clock in that zone. Only given for
-  ///   a repeating task, whose calendar object then carries the matching
-  ///   `VTIMEZONE`.
-  /// - Timed otherwise: `DUE:…Z`, a UTC instant. Valid everywhere and needs no
-  ///   zone data.
+  /// - Timed, with [zone]: `DUE;TZID=…:` wall-clock in that zone, with the
+  ///   matching `VTIMEZONE` in the same calendar object.
+  /// - Timed with no zone (the device's could not be resolved, or it is UTC):
+  ///   `DUE:…Z`, a UTC instant. Valid everywhere and needs no zone data.
   String _formatDueProperty(
     DateTime value, {
     required bool dateOnly,
@@ -1769,14 +1800,13 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
 
   /// The zone a timed due is written in, or null to write it in UTC.
   ///
-  /// Only a repeating task keeps a zone, so its time of day follows daylight
-  /// saving in other apps. It needs a zone the time-zone database knows; if the
-  /// device's zone cannot be resolved to one, UTC is written instead (valid, but
-  /// the repeats then hold a fixed UTC time).
+  /// Every timed due carries the device's zone, so other apps show the local
+  /// time (Apple Reminders labels a UTC time "GMT") and a repeat's time of day
+  /// follows daylight saving. The zone must be one the time-zone database knows;
+  /// if the device's cannot be resolved, UTC is written instead (valid, but a
+  /// repeat then holds a fixed UTC time).
   tz.Location? _dueZoneFor(Task task) {
-    final recurring =
-        task.recurrenceRule != null && task.recurrenceRule!.isNotEmpty;
-    if (task.dueAt == null || task.dueIsDateOnly || !recurring) {
+    if (task.dueAt == null || task.dueIsDateOnly) {
       return null;
     }
     final zoneId = _resolvedLocalTimeZoneId;
@@ -1788,23 +1818,22 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
       return tz.getLocation(zoneId);
     } on Object {
       _log.warning(
-        'Unsupported local timezone "$zoneId"; writing the due of a repeating '
-        'task in UTC.',
+        'Unsupported local timezone "$zoneId"; writing the due in UTC.',
       );
       return null;
     }
   }
 
+  /// The configured zone id, else the device's, worked out from its offsets.
   String? get _resolvedLocalTimeZoneId {
     final configured = _localTimeZoneId?.trim();
-    final source = configured == null || configured.isEmpty
-        ? DateTime.now().timeZoneName
+    final id = configured == null || configured.isEmpty
+        ? detectDeviceTimeZoneId()
         : configured;
-    final canonical = _canonicalTimeZoneId(source);
-    if (canonical == 'UTC' || canonical == 'Etc/UTC') {
+    if (id == null || id == 'UTC' || id == 'Etc/UTC') {
       return null;
     }
-    return canonical;
+    return id;
   }
 
   void _ensureTimezoneDataInitialized() {
@@ -1813,13 +1842,6 @@ class HttpCalDavDiscoveryService implements CalDavDiscoveryService {
     }
     tz_data.initializeTimeZones();
     _timezoneDataInitialized = true;
-  }
-
-  String _canonicalTimeZoneId(String timeZoneId) {
-    return switch (timeZoneId.trim()) {
-      'AWST' || 'W. Australia Standard Time' => 'Australia/Perth',
-      _ => timeZoneId.trim(),
-    };
   }
 
   String _statusValue(TaskStatus status) {

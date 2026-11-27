@@ -30,6 +30,12 @@ due-date flag change. The rules that now hold are in ARCHITECTURE.md
       §3.8.2.4). It now gets one, equal to the due.
 - [x] **`UNTIL` of the wrong kind** (§3.3.10). The repeat picker writes a UTC
       `UNTIL`, invalid beside a date-only due; it is now matched to the start.
+- [x] **Reminders showed as "Custom" in Betterbird.** Orlin wrote every reminder
+      as an absolute date and time. With a timed due it now writes an offset
+      from the due (`TRIGGER;RELATED=END:-PT15M`), so other apps name it ("at
+      due time", "15 minutes before") and it follows each occurrence of a
+      repeat. No due or a date-only due stays absolute. A reminder already on
+      the server is only rewritten when it is changed.
 - [x] **Repeat end date came out a day late in other apps.** The picker wrote
       the chosen day as `23:59:59Z` (UTC), which is the next morning east of
       UTC (25 Dec in Perth showed as 26 Dec in iOS Reminders). It now stores a
@@ -44,13 +50,26 @@ due-date flag change. The rules that now hold are in ARCHITECTURE.md
       octets.
 - [x] **`SEQUENCE`**: deliberately left as received (no organizer, §3.8.7.4).
 
+- [x] **Timed dues showed as "GMT" in Apple Reminders.** Orlin wrote non-repeating
+      timed dues in UTC, which Reminders labels "05:00 GMT" instead of the local
+      time. Every timed due now carries the device's IANA zone and a
+      `VTIMEZONE`. The zone is inferred in pure Dart from the device's UTC
+      offsets (`device_time_zone.dart`), with a Windows-name table as a hint to
+      pick the right city, so every device resolves, not only Perth; UTC remains
+      the fallback.
+
 ## Open
 
-- [ ] **Resolve the device's IANA zone properly.** Only a few aliases are mapped
-      (Perth). On other devices a repeating task falls back to UTC, so its time
-      of day drifts by an hour across daylight saving in other apps. Needs a
-      Windows-name → IANA table, or a plugin (run the dependency checklist in
-      AGENTS.md first).
+- [ ] **Reminders show as "Custom" in Betterbird.** Betterbird only names
+      reminders measured from the start (`TRIGGER:PT0S` beside a `DTSTART`); an
+      end-related offset or an absolute time is "Custom… The moment the task
+      ends". Decide: write `DTSTART` equal to the due with a start-related
+      trigger (what Betterbird writes itself), or accept the label. iOS handling
+      of an end-related trigger is untested.
+- [ ] **A zone the device reports with no distinguishing name** (an iOS device
+      that says `GMT+8`) picks a well-known zone among those with the same
+      offsets, so a Perth device could be written as `Asia/Hong_Kong`. The times
+      are right; only the city name is.
 - [ ] **A repeating task with no due date** is written with an `RRULE` and no
       `DTSTART` (there is no date to give it). Decide: require a due date for a
       repeat, or start it from the creation date.

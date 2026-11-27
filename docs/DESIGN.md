@@ -685,9 +685,9 @@ for a permanently-docked text field beside an on-screen keyboard, so
   Ada*, due tomorrow 09:00. English only, parsed on-device (no service, no
   package). Only a trailing phrase is read, so `Call the 5pm club` keeps its
   title; a lead-in `at` / `on` / `by` / `due` is removed with it.
-  - **Reads:** a time (`9am`, `9:30pm`, `9.30am`, `9 am`, `21:00`, `noon`), a
-    day (`today`, `tomorrow`, `tmrw`, a weekday or `next <weekday>` — always the
-    next one **after** today; `in 3 days`, `in 2 weeks`; a month and day —
+  - **Reads:** a time (`9am`, `9:30pm`, `9.30am`, `9 am`, `21:00`, `11.15`,
+    `noon`), a day (`today`, `tomorrow`, `tmrw`, a weekday or `next <weekday>` —
+    always the next one **after** today; `in 3 days`, `in 2 weeks`; a month and day —
     `20 nov`, `nov 20`, `20th November`, the next time it comes round, today
     counting), or both in either order, optionally joined by `at` / `on`
     (`tomorrow at 9am`, `9am friday`, `nov 20 at 9am`, `in 3 days 9am`).
@@ -726,6 +726,11 @@ for a permanently-docked text field beside an on-screen keyboard, so
     or Esc), then dates are read again.
   - **Today view:** with no date typed, a quick-added task is still due today
     (date-only), as before; a typed date or time replaces that.
+  - **New task dialog and sheet:** the title uses the same parser and shows a
+    dismissible preview beside Due. Saving with the preview applies the due
+    and removes the phrase from the title. Dismissing the preview or confirming
+    a choice in Schedule keeps the typed words. The preview also supplies the
+    due to the Repeat and Remind pickers.
 - **List targeting mirrors the FAB's default-list rule** (§Tasks settings —
   default list for new tasks): inside a **single user list's** detail pane the
   new task always goes to **that list** (unambiguous); on **Today** or a smart
@@ -2576,6 +2581,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.37 | 2026-11 | **§reminders — written as an offset from the due, so other apps name them.** Orlin wrote every reminder as an absolute date and time, which Betterbird showed as "Custom…" even when it was at the due time. With a timed due the reminder is now `TRIGGER;RELATED=END:` plus an offset in hours and minutes (`PT0S` at the due time, `-PT15M` for 15 minutes before), so Betterbird, Thunderbird and Reminders show "at due time" / "15 minutes before" and a repeating task reminds on every occurrence. With no due or an all-day due there is no time to measure from, so it stays an absolute UTC time. A reminder already on the server is only rewritten when it is changed. Rationale: `docs/ARCHITECTURE.md` "CalDAV serialization rules". |
 | 9.36 | 2026-11 | **§repeat label — the repeat chip and card spell out the days and the end.** "Every week" hid which weekdays a repeat ran on and when it stopped, so a Thursday-until-Christmas task read the same as an open-ended Monday one. The label (editor chip, task detail card, list tooltip) is now e.g. `Every week on Thu until 25/12/2026`, `Every 2 weeks on Mon, Thu for 3 occurrences`, or `Every week on every day`; daily, monthly and yearly repeats add only the end. It is plain text rather than a "Custom" chip, which would tell the reader less; because the chip text is the whole rule, screen readers announce all of it. Dates follow the date-format setting. The detail card lets this value wrap onto up to four lines (paired cards stay the same height) rather than cutting it with an ellipsis. The Repeat dialog's end-date button uses the same formatter, so the date reads identically in the dialog, chip and card. |
 | 9.35 | 2026-11 | **§repeat picker — "Ends on a date" is the last day in your own day.** The picker wrote the chosen day as `UNTIL=…T235959Z` (UTC), which is the next morning east of UTC: 25 Dec in Perth showed as 26 Dec in iOS Reminders. It now stores the bare date and sync writes the end of that day in the task zone as UTC (a `DATE` for an all-day repeat). Reading a UTC `UNTIL` back shows the day it falls on locally. Repeats saved by earlier builds keep their old rule until re-saved. Rationale: `docs/ARCHITECTURE.md` "CalDAV serialization rules". |
 | 9.34 | 2026-11 | **§repeat picker — "Weekly" repeats on the task's due weekday, not always Monday.** The weekday chips pre-selected Monday whatever the due date, so a Friday task saved as Weekly was written `FREQ=WEEKLY;BYDAY=MO` and other apps showed "every Monday" (and, per RFC 5545, a `DTSTART` that does not match the rule is undefined). With a due date the picker now pre-selects that date's weekday (a date-only due by its own day, a timed due in the device zone); with no due date it stays Monday. A rule that already has `BYDAY` is untouched. No visual change |
