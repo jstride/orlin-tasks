@@ -128,10 +128,8 @@ void main() {
         contains('DUE;TZID=Australia/Perth:20260625T220000'),
       );
       expect(remoteObject.calendarData, contains('TZID:Australia/Perth'));
-      expect(
-        remoteObject.calendarData,
-        contains('TRIGGER;VALUE=DATE-TIME:20260625T090000Z'),
-      );
+      // The 09:00Z reminder is five hours before the 14:00Z due.
+      expect(remoteObject.calendarData, contains('TRIGGER;RELATED=END:-PT5H'));
       expect(remoteObject.calendarData, isNot(contains('TRIGGER;TZID')));
       expect(remoteObject.calendarData, contains('RRULE:FREQ=WEEKLY'));
       expect(remoteObject.calendarData, contains('PRIORITY:1'));
@@ -723,7 +721,10 @@ class _SyncHarness {
     final credentialStore = _MemoryCredentialStore();
     final syncService = TaskSyncService(
       taskRepository: taskRepository,
-      calDavService: HttpCalDavDiscoveryService(client: client),
+      calDavService: HttpCalDavDiscoveryService(
+        client: client,
+        localTimeZoneId: 'Australia/Perth',
+      ),
       credentialStore: credentialStore,
     );
 

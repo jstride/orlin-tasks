@@ -732,6 +732,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     (collection) => collection.collectionId,
                   ),
                 );
+            final quickAddTimes = QuickAddTimes(
+              morning: QuickAddTime(
+                taskCreationPreferences.morningTime.hour,
+                taskCreationPreferences.morningTime.minute,
+              ),
+              afternoon: QuickAddTime(
+                taskCreationPreferences.afternoonTime.hour,
+                taskCreationPreferences.afternoonTime.minute,
+              ),
+              evening: QuickAddTime(
+                taskCreationPreferences.eveningTime.hour,
+                taskCreationPreferences.eveningTime.minute,
+              ),
+            );
             final content = _HomeDestinationView(
               accounts: accounts,
               collections: filteredCollections,
@@ -761,20 +775,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               quickAddCollectionId: ambiguousNewTaskCollectionId,
               quickAddInterpreter: buildQuickAddInterpreter(
                 formatter: dateTimeFormatter,
-                times: QuickAddTimes(
-                  morning: QuickAddTime(
-                    taskCreationPreferences.morningTime.hour,
-                    taskCreationPreferences.morningTime.minute,
-                  ),
-                  afternoon: QuickAddTime(
-                    taskCreationPreferences.afternoonTime.hour,
-                    taskCreationPreferences.afternoonTime.minute,
-                  ),
-                  evening: QuickAddTime(
-                    taskCreationPreferences.eveningTime.hour,
-                    taskCreationPreferences.eveningTime.minute,
-                  ),
-                ),
+                times: quickAddTimes,
                 defaultsToToday: _destination == _HomeDestination.today,
               ),
               onQuickAdd: (submission, collectionId) => _createQuickTask(
@@ -972,6 +973,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onAddPressed: () => _openTaskEditor(
                 filteredCollections,
                 dateTimeFormatter: dateTimeFormatter,
+                interpretTitle: buildQuickAddInterpreter(
+                  formatter: dateTimeFormatter,
+                  times: quickAddTimes,
+                  defaultsToToday: false,
+                ),
                 initialCollectionId: _initialCollectionIdForNewTask(
                   effectiveListsSelection,
                   ambiguousNewTaskCollectionId,
@@ -1371,6 +1377,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _openTaskEditor(
     List<TaskCollection> collections, {
     required AppDateTimeFormatter dateTimeFormatter,
+    required QuickAddInterpreter interpretTitle,
     Task? task,
     String? initialCollectionId,
   }) async {
@@ -1392,6 +1399,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           initialTask: task,
           initialCollectionId: initialCollectionId,
           dateTimeFormatter: dateTimeFormatter,
+          interpretTitle: interpretTitle,
         );
       },
     );
@@ -3387,6 +3395,7 @@ class _TaskEditorDialog extends StatefulWidget {
   const _TaskEditorDialog({
     required this.collections,
     required this.dateTimeFormatter,
+    required this.interpretTitle,
     this.muteToTheme = false,
     this.initialTask,
     this.initialCollectionId,
@@ -3398,6 +3407,7 @@ class _TaskEditorDialog extends StatefulWidget {
   /// the List field's dots match the rows, chips and Lists screen.
   final bool muteToTheme;
   final AppDateTimeFormatter dateTimeFormatter;
+  final QuickAddInterpreter interpretTitle;
   final Task? initialTask;
   final String? initialCollectionId;
 
@@ -3414,8 +3424,14 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   late String _collectionId;
   String? _recurrenceRule;
   int? _priority;
+  bool _readDueFromTitle = true;
+  QuickAddReading? _typedDue;
 
   bool get _isEditing => widget.initialTask != null;
+  DateTime? get _dueAt =>
+      _typedDue?.dueAt ?? _parseDateOrDateTime(_dueDateController.text);
+  bool get _dueIsDateOnly =>
+      _typedDue?.dueIsDateOnly ?? _isDateOnlyText(_dueDateController.text);
 
   Color _collectionColor(ColorScheme colorScheme, String collectionId) {
     final index = widget.collections.indexWhere(
@@ -3437,12 +3453,6 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     super.initState();
     final task = widget.initialTask;
     _titleController = TextEditingController(text: task?.title ?? '');
-    // Save stays disabled while the title is empty.
-    _titleController.addListener(() {
-      if (mounted) {
-        setState(() {});
-      }
-    });
     _dueDateController = TextEditingController(
       text: task?.dueAt == null ? '' : _dueText(task!),
     );
@@ -3556,6 +3566,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
                 TextFormField(
                   controller: _titleController,
                   autofocus: true,
+                  onChanged: _titleChanged,
                   textInputAction: TextInputAction.done,
                   onFieldSubmitted: (_) => _save(),
                   style: Theme.of(context).textTheme.headlineMedium,
@@ -3578,9 +3589,11 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
                     _TaskEditorFieldChip(
                       icon: Symbols.event,
                       label: _dueDateLabel(),
-                      isSelected: _dueDateController.text.trim().isNotEmpty,
+                      isSelected: _dueDateController.text.isNotEmpty,
                       onPressed: _showDueDialog,
                     ),
+                    if (_typedDue?.dueLabel case final label?)
+                      QuickAddDueChip(label: label, onDismissed: _keepTitleText),
                     _TaskEditorFieldChip(
                       icon: Symbols.loop,
                       label: _recurrenceLabel(_recurrenceRule),
@@ -3724,14 +3737,33 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     );
   }
 
+  void _titleChanged(String title) {
+    setState(() {
+      if (title.trim().isEmpty) _readDueFromTitle = true;
+      if (_isEditing || !_readDueFromTitle || _dueDateController.text.isNotEmpty) {
+        _typedDue = null;
+        return;
+      }
+      final reading = widget.interpretTitle(title);
+      _typedDue = reading.dueAt == null ? null : reading;
+    });
+  }
+
+  void _keepTitleText() {
+    setState(() {
+      _readDueFromTitle = false;
+      _typedDue = null;
+    });
+  }
+
   Future<void> _showDueDialog() async {
     final result = await _showPickerSurface<_ScheduleChoice>(
       context: context,
       builder: (context) => _SchedulePickerDialog(
         title: 'Schedule',
-        taskTitle: _titleController.text.trim(),
-        initialValue: _parseDateOrDateTime(_dueDateController.text),
-        initialIsDateOnly: _isDateOnlyText(_dueDateController.text),
+        taskTitle: _typedDue?.title ?? _titleController.text.trim(),
+        initialValue: _dueAt,
+        initialIsDateOnly: _dueIsDateOnly,
         allowDateOnly: true,
         allowClear: true,
         dateTimeFormatter: widget.dateTimeFormatter,
@@ -3740,11 +3772,13 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     if (!mounted || result == null) {
       return;
     }
-    final previousDueAt = _parseDateOrDateTime(_dueDateController.text);
-    final previousDueIsDateOnly = _isDateOnlyText(_dueDateController.text);
+    final previousDueAt = _dueAt;
+    final previousDueIsDateOnly = _dueIsDateOnly;
     final previousReminderAt = _parseDateTime(_reminderController.text);
     final newDueAt = result.dueAt;
     setState(() {
+      _readDueFromTitle = false;
+      _typedDue = null;
       _dueDateController.text = newDueAt == null
           ? ''
           : result.dateOnly
@@ -3768,9 +3802,9 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     final result = await _showPickerSurface<DateTime?>(
       context: context,
       builder: (context) => _ReminderPickerDialog(
-        taskTitle: _titleController.text.trim(),
-        dueAt: _parseDateOrDateTime(_dueDateController.text),
-        dueIsDateOnly: _isDateOnlyText(_dueDateController.text),
+        taskTitle: _typedDue?.title ?? _titleController.text.trim(),
+        dueAt: _dueAt,
+        dueIsDateOnly: _dueIsDateOnly,
         initialValue: _parseDateTime(_reminderController.text),
         dateTimeFormatter: widget.dateTimeFormatter,
       ),
@@ -3789,7 +3823,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     final result = await _showPickerSurface<String?>(
       context: context,
       builder: (context) => _RepeatPickerDialog(
-        taskTitle: _titleController.text.trim(),
+        taskTitle: _typedDue?.title ?? _titleController.text.trim(),
         initialValue: _recurrenceRule,
         dueWeekday: _dueWeekday(),
         dateTimeFormatter: widget.dateTimeFormatter,
@@ -3827,11 +3861,11 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     final description = _notesController.text.trim();
     Navigator.of(context).pop(
       _TaskEditorResult(
-        title: _titleController.text.trim(),
+        title: _typedDue?.title ?? _titleController.text.trim(),
         collectionId: _collectionId,
         description: description.isEmpty ? null : description,
-        dueAt: _parseDateOrDateTime(_dueDateController.text),
-        dueIsDateOnly: _isDateOnlyText(_dueDateController.text),
+        dueAt: _dueAt,
+        dueIsDateOnly: _dueIsDateOnly,
         reminderAt: _parseDateTime(_reminderController.text),
         recurrenceRule: _recurrenceRule,
         priority: _priority,
@@ -3925,12 +3959,11 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   /// The weekday the entered due falls on (`DateTime.weekday`), or null with no
   /// valid due. A date is read by its own day; a time in the device's zone.
   int? _dueWeekday() {
-    final text = _dueDateController.text;
-    final due = _parseDateOrDateTime(text);
+    final due = _dueAt;
     if (due == null) {
       return null;
     }
-    return _isDateOnlyText(text) ? due.toUtc().weekday : due.toLocal().weekday;
+    return _dueIsDateOnly ? due.toUtc().weekday : due.toLocal().weekday;
   }
 
   String _dueDateLabel() {
@@ -3951,7 +3984,16 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     if (reminderAt == null) {
       return 'Remind';
     }
-    return widget.dateTimeFormatter.formatNumericDateTime(reminderAt);
+    // The same wording as the task detail card: "At due time" or "15 minutes
+    // before" when the reminder is a tidy lead from a timed due, else its own
+    // date and time.
+    final lead = reminderLead(
+      reminderAt: reminderAt,
+      dueAt: _dueIsDateOnly ? null : _dueAt,
+    );
+    final leadLabel = lead == null ? null : reminderLeadLabel(lead);
+    return leadLabel ??
+        widget.dateTimeFormatter.formatNumericDateTime(reminderAt);
   }
 
   String _recurrenceLabel(String? recurrenceRule) {
