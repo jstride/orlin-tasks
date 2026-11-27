@@ -10394,6 +10394,21 @@ void main() {
     );
     expect((todayList.padding! as EdgeInsets).bottom, 88);
 
+    // The compact bar is 64dp (M3 Expressive); its icon pill and label fit
+    // inside it, and the FAB keeps 16dp above it.
+    final navBar = find.byType(NavigationBar);
+    expect(tester.getSize(navBar).height, 64);
+    final navLabel = find.descendant(of: navBar, matching: find.text('Lists'));
+    expect(
+      tester.getRect(navLabel).bottom,
+      lessThanOrEqualTo(tester.getRect(navBar).bottom),
+    );
+    expect(
+      tester.getRect(navBar).top -
+          tester.getRect(find.byType(FloatingActionButton)).bottom,
+      closeTo(16, 0.1),
+    );
+
     // Header controls sit on the title's optical centre — 2dp below its line
     // box, onto the lowercase x-height band — and the supporting line has
     // clear air under the title (DESIGN.md §page header).

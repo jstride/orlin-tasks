@@ -5,6 +5,11 @@ import 'package:orlin_tasks/app/theme/app_theme.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('the compact navigation bar is the 64dp M3 Expressive bar', () {
+    expect(OrlinTheme.light.navigationBarTheme.height, 64);
+    expect(OrlinTheme.dark.navigationBarTheme.height, 64);
+  });
+
   test('every type role uses even leading', () {
     // Proportional leading (Flutter's default) drew a 16sp row title ~1.5dp
     // below the checkbox and list dot centred on its 24dp line.
