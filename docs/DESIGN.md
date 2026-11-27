@@ -186,6 +186,12 @@ Use the standard M3 type scale and role **names**; do not rename or resize.
 | `labelMedium` | 12 · 500 | counts |
 | `labelSmall` | 11 · 500 · +0.5, uppercase | eyebrows, section tags |
 
+**Every role uses even leading** (`TextLeadingDistribution.even`): a role's spare
+line height is split equally above and below the glyphs, as the M3 type scale and
+CSS assume. Flutter's default (proportional) puts ~80% of it above, so text sits
+low in its line box — a 16sp task title drew ~1.5dp below the checkbox and list dot
+centred on its 24dp line. Set it once on the theme's type roles, never per widget.
+
 Sentence case in UI copy — no Title Case.
 
 ---
@@ -2627,6 +2633,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.41 | 2026-11 | **§typography — even leading on every type role.** Task-row titles sat ~1.5dp low against the checkbox and list dot although all three shared one 24dp line centre: Flutter's default proportional leading puts most of a line's spare height above the glyphs. The theme now sets even leading on all fifteen roles, so text is centred in its line box app-wide (the M3/CSS model); no layout boxes moved |
 | 9.40 | 2026-11 | **§page header / §menus / §pickers — screenshot fixes, and an open task page now follows its task.** Page-header controls sharing the title's row drop 2dp onto the title's optical (x-height) centre — they sat on the cap height and read high beside "Today"; the supporting line gets 4dp under the title from its own row's spare space. The sync popover's status header was `labelSmall` (11) beside 14sp actions and truncated warnings to one line; it is now `bodyMedium`, wrapping to three lines. The Schedule picker's Time switch no longer sits 4dp inside the content edge (M3 side padding) and its row no longer leaves a 26dp gap above the time boxes. Behaviour: the compact full-screen task detail showed the copy of the task it opened with, so a new due date did not appear until you left the page, and a second edit from it sent that stale copy (old ETag → a 412 "changed on the server" warning, and other fields reverted). It now follows the live task, and detail edits apply only their own fields to the latest stored copy (ARCHITECTURE.md §conflicts) |
 | 9.39 | 2026-11 | **§task creation flow — the editor's List field leads with the list's colour dot.** It showed an outlined `primary` circle for every list (green even for a pink list, and read as an unchecked radio), and the dropdown options had no dots. The field now shows the selected list's colour dot, and every option has its own, matching the rows, chips and Lists screen (and the mute-to-theme setting) |
 | 9.38 | 2026-11 | **§view options / §chips / §FAB — compact padding fixes.** The compact view-options sheet reused the floating menu's 12dp item padding (labels at 12, dots ~19, checkboxes ~15 from the edge) and drew the menu's own rounded `surfaceContainer` inside the sheet; it now sits on the **24dp content margin**, draws no inner surface, and **scrolls** (Sort by was clipped under the sheet's height cap with many lists). The chip-row edge fade was a shader mask plus an overlay that was solid for two-thirds of its width, so chips vanished ~37dp short of the margin; it is now **one even 56dp gradient**. Compact scroll bodies end with **88dp** so the last row clears the FAB |
