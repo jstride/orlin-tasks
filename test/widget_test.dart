@@ -9239,7 +9239,7 @@ void main() {
     );
   });
 
-  testWidgets('add task dialog saves a list changed from Family to Work', (
+  testWidgets('add task dialog saves a typed due and a changed list', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -9333,11 +9333,32 @@ void main() {
     await tester.tap(find.text('Work').last);
     await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Task title'),
-      'Set up session',
-    );
+    final titleField = find.widgetWithText(TextFormField, 'Task title');
+    final preview = find.byType(QuickAddDueChip);
+    final today = DateTime.now();
+    const titleWithDue = 'Set up session today 11.15';
+    await tester.enterText(titleField, 'Book hall 11am');
     await tester.pump();
+    expect(preview, findsOneWidget);
+
+    await tester.enterText(titleField, titleWithDue);
+    await tester.pump();
+    expect(preview, findsOneWidget);
+    expect(tester.widget<QuickAddDueChip>(preview).label, contains('Today'));
+    expect(tester.widget<QuickAddDueChip>(preview).label, contains('11:15'));
+
+    await tester.tap(find.textContaining('11:15'));
+    await tester.pumpAndSettle();
+    expect(preview, findsNothing);
+    expect(
+      tester.widget<TextFormField>(titleField).controller!.text,
+      titleWithDue,
+    );
+
+    await tester.enterText(titleField, '');
+    await tester.enterText(titleField, titleWithDue);
+    await tester.pump();
+    expect(preview, findsOneWidget);
     expect(newTaskSave().onPressed, isNotNull);
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
@@ -9354,6 +9375,12 @@ void main() {
       (task) => task.title == 'Set up session',
     );
     expect(createdTask.collectionId, work.collectionId);
+    expect(
+      createdTask.dueAt,
+      DateTime(today.year, today.month, today.day, 11, 15).toUtc(),
+    );
+    expect(createdTask.dueIsDateOnly, isFalse);
+    expect(createdTask.reminderAt, isNull);
   });
 
   testWidgets('shows the ambient glance while background sync is running', (
@@ -12160,12 +12187,21 @@ void main() {
     expect(find.textContaining('Set ·'), findsNothing);
     await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
     await tester.pumpAndSettle();
+    final titleField = find.widgetWithText(TextFormField, 'Task title');
+    await tester.enterText(titleField, 'Draft release notes tomorrow 11am');
+    await tester.pump();
+    expect(find.byType(QuickAddDueChip), findsNothing);
+    await tester.enterText(titleField, 'Draft release notes');
+    await tester.pump();
     await tester.tap(find.text('Remind'));
     await tester.pumpAndSettle();
     expect(find.byType(DropdownMenu<int>), findsOneWidget);
     await _chooseReminderOption(tester, '15 minutes before');
     await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
     await tester.pumpAndSettle();
+    // The chip reads like the task detail card, not as a raw date and time.
+    expect(find.text('15 minutes before'), findsOneWidget);
+    expect(find.text('Remind'), findsNothing);
     await tester.tap(find.text('Repeat'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Weekly'));
@@ -12678,6 +12714,41 @@ void main() {
         '',
       );
       expect(find.byKey(chipKey), findsNothing);
+    });
+
+    testWidgets('today with a dotted time shows a chip and saves a timed due', (
+      tester,
+    ) async {
+      final repository = await pumpPersonalList(tester);
+      final localNow = DateTime.now();
+
+      await tester.enterText(
+        find.byKey(fieldKey),
+        'Update the exhibit guide today 11.15',
+      );
+      await tester.pump();
+      final chip = find.byKey(chipKey);
+      expect(chip, findsOneWidget);
+      expect(
+        find.descendant(of: chip, matching: find.textContaining('Today')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: chip, matching: find.textContaining('11:15')),
+        findsOneWidget,
+      );
+
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      final tasks = await storedTasks(repository);
+      expect(tasks, hasLength(1));
+      expect(tasks.single.title, 'Update the exhibit guide');
+      expect(tasks.single.dueIsDateOnly, isFalse);
+      expect(
+        tasks.single.dueAt,
+        DateTime(localNow.year, localNow.month, localNow.day, 11, 15).toUtc(),
+      );
     });
 
     testWidgets('a date-only phrase saves a date-only due', (tester) async {
