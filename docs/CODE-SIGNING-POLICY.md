@@ -1,6 +1,6 @@
 # Code signing policy
 
-Orlin Tasks publishes official Windows builds from the
+orlin tasks publishes official Windows builds from the
 [`jstride/orlin-tasks`](https://github.com/jstride/orlin-tasks) repository.
 Release signing is restricted to reviewed source and build definitions in that
 repository.
@@ -45,7 +45,7 @@ for these roles must have multi-factor authentication enabled.
 
 ## Privacy and system changes
 
-Orlin Tasks does not send information to a networked system unless the user
+orlin tasks does not send information to a networked system unless the user
 configures or requests the relevant operation, such as synchronization with a
 CalDAV server chosen by the user. See the [privacy policy](../PRIVACY.md).
 

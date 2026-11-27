@@ -20,6 +20,9 @@ console. Detail in `TODO/TODO.md` §16.
 - [ ] Review the Play feature graphic (the one asset with real design freedom).
 - [ ] Microsoft Store logos — only if that store becomes a channel.
 - [ ] Check/ask if you want to delete an occurrance or the whole series of tasks
+- [ ] First run on an iPhone with a larger text size: header no longer clips
+      ("Todav"), Periodic refresh shows as a menu, the permission prompt reads
+      "orlin tasks" (DESIGN.md §first run, v9.44).
 
 ## Fixes from the v8.6 update (task-detail completion)
 

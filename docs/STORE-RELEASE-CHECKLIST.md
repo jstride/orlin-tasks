@@ -150,7 +150,7 @@ Never paste a secret, certificate or recovery code into this file or an issue.
       `Sindorin Pty Ltd`. Microsoft does not support converting an Individual
       account to Company later.
 - [x] **[Maintainer]** Create the Microsoft Partner Center Company account and reserve
-      the Orlin Tasks product name. Store developer registration currently has
+      the orlin tasks product name (reserved lowercase, exactly as shown in Partner Center). Store developer registration currently has
       no registration fee. Follow Microsoft's
       [developer-account guidance](https://learn.microsoft.com/windows/apps/publish/partner-center/partner-center-developer-account).
 - [x] **[Maintainer]** Record the exact Store package values:

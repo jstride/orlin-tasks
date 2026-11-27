@@ -13,7 +13,7 @@
     ProcessorArchitecture="__ARCHITECTURE__" />
 
   <Properties>
-    <DisplayName>Orlin Tasks</DisplayName>
+    <DisplayName>orlin tasks</DisplayName>
     <PublisherDisplayName>Sindorin Pty Ltd</PublisherDisplayName>
     <Description>Privacy-focused task management with CalDAV synchronization.</Description>
     <Logo>Assets\StoreLogo.png</Logo>
@@ -32,7 +32,7 @@
       Executable="orlin_tasks.exe"
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="Orlin Tasks"
+        DisplayName="orlin tasks"
         Description="Privacy-focused task management with CalDAV synchronization."
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
@@ -46,10 +46,10 @@
           <com:ComServer>
             <com:ExeServer
               Executable="orlin_tasks.exe"
-              DisplayName="Orlin Tasks notification activator">
+              DisplayName="orlin tasks notification activator">
               <com:Class
                 Id="9c7f3e0a-55be-4db2-a67a-9e70bb4af76d"
-                DisplayName="Orlin Tasks notification activator" />
+                DisplayName="orlin tasks notification activator" />
             </com:ExeServer>
           </com:ComServer>
         </com:Extension>

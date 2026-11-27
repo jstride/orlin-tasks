@@ -1,6 +1,6 @@
 # Build and Release
 
-This document describes the intended release setup for Orlin Tasks. Version 1
+This document describes the intended release setup for orlin tasks. Version 1
 ships as a Flutter app for iOS, Android, Windows and macOS. Windows and macOS
 release packaging have different signing and distribution requirements.
 
@@ -233,7 +233,7 @@ Before promoting a Windows build:
 2. Enable task reminders in Settings > Notifications.
 3. Create a task with a reminder a few minutes in the future.
 4. Confirm a native Windows toast appears at the expected time.
-5. Click the toast and confirm Orlin Tasks opens and selects the task.
+5. Click the toast and confirm orlin tasks opens and selects the task.
 6. Create another reminder, then complete the task before it fires.
 7. Confirm the completed task does not show a stale reminder.
 8. Delete a task with a pending reminder and confirm no stale reminder appears.

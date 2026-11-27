@@ -1382,6 +1382,38 @@ legible tone and only let the raw **hue+chroma** through, rather than painting a
 arbitrary hex on an arbitrary hex. The 9px trailing dot must stay legible on
 `surface` in both modes.
 
+### first run
+
+Three steps, one thing at a time: **welcome → connect a server → reminders**.
+
+- **Welcome.** Wordmark, a `titleLarge` `onSurfaceVariant` tagline (theme line
+  height — no override), three `bodyLarge` feature rows, the filled CTA and one
+  `bodyMedium` footnote. Feature icons anchor to their label's **first line**.
+  The wordmark is drawn **start-aligned** (`alignContentStart`): its box has
+  ~15dp of empty space left of the ring, so the ring would otherwise sit inboard
+  of the text column it heads.
+- **Connect.** Only the server card. Settings such as Periodic refresh keep
+  their defaults (30 min) and are changed in **Settings → Accounts** — asking
+  about sync cadence before an account exists is a second thing at once. The
+  credentials sit in an `AutofillGroup` so the platform password manager offers
+  to save them; helper text wraps (never ellipsised).
+- **Connected.** The page title becomes **Account connected**. The account is
+  drawn as its **Settings row** — `surfaceContainer` card, teal
+  `tertiaryContainer` + `account_circle` identity tile, `titleLarge` name, host,
+  and one `cloud_done` status line ("Connected · 8 task lists"). No status pill:
+  a `primary` stadium is a filled button's shape and reads as tappable, and no
+  `primaryContainer` slab (a success banner is louder than *calm*, and
+  `onSurfaceVariant` on it is 3.6:1). The **Task reminders** card is the
+  Settings card (same title, icon anchor and copy). **Continue** is the page's
+  action, below the cards — not inside the reminders card. The back arrow is
+  removed once the account is saved; Continue is the only way on.
+- **The OS shows the product name** in the permission prompt and under the
+  home-screen icon: **orlin tasks** on iOS (`CFBundleDisplayName`,
+  `CFBundleName`) and Android (`android:label`), as on macOS and Windows (the
+  Store `DisplayName`, which must equal the Partner Center reservation — also
+  lowercase — plus the binary's `ProductName` / `FileDescription` and the winget
+  `PackageName`).
+
 ### settings
 
 Settings follows the same adaptive list-detail rule as Today and Lists. On
@@ -1461,7 +1493,13 @@ grouped cards.
   **Segmented buttons are content-sized**: the group sizes to its segments (equal
   width *within* the group) and is **never stretched to the card's full width** —
   a full-width segmented button in one card beside a content-sized one in the next
-  is the bug.
+  is the bug. **A label is never scaled down to fit.** Where the segments'
+  natural width (widest label, measured at the current text scale, plus each
+  segment's padding and check) exceeds the space, the choice becomes a filled
+  **menu** field instead — Periodic refresh's five intervals do this at phone
+  width. A `FittedBox` around a segment label shrinks only the selected one (the
+  check takes its room), so one label reads smaller than its neighbours, and it
+  ignores the system text size.
 - **Dependent controls dim & disable under their master.** When a master toggle is
   **off** (e.g. Notifications → *Task reminders*), the cards it governs (Default
   reminder time, platform behaviour) drop to a **disabled** state (reduced opacity,
@@ -1818,6 +1856,12 @@ symptoms of forking it.
 - **The supporting line sits 4dp below the title row** — inside its reserved 24dp
   row (the line is 20 tall), so the gap opens without moving anything below. A
   date line touching the title's descenders reads as one cramped block.
+- **Reserved rows are minimums, never fixed heights.** The 40dp title row and the
+  24dp supporting row are what the header occupies at the default text size; a
+  larger system text size grows them. A fixed-height box clips the text inside
+  it at the bottom, so "Today" draws as "Todav" and "Friday" as "Fridav" as soon
+  as the user's text size is above default — the 24dp supporting row has no
+  spare height at all.
 - **The trailing group ends at the shared trailing margin** — the same margin the
   pane's rows and cards end at (§layout — content-width rule; the row hairline is
   inset 14dp inside it, §bulk selection).
@@ -2642,6 +2686,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.44 | 2026-11 | **§first run (new) / §page header / §settings — device screenshot review.** Page-header rows were fixed-height, so any system text size above default clipped descenders ("Todav", "Fridav"); they are now minimum heights. Periodic refresh's segment labels sat in a `FittedBox`, so the selected "30 min" shrank to make room for its check; labels are never scaled, and where five segments don't fit (phones) the choice is a menu field. First run: Periodic refresh removed from the connect step (default 30 min, set in Settings); the connected account is drawn as its Settings row (no button-shaped "Connected" pill, no green slab failing AA); the reminders card matches Settings; Continue is a page action; the back arrow goes once the account is saved; the setup copy no longer says data is "stored locally" ("Your data stays on your server."); the password helper wraps; credentials are an `AutofillGroup`. Welcome: tagline line-height override removed, spacing on the 4dp scale, feature icons on the first line, wordmark start-aligned to the text column, footnote no longer repeats "any CalDAV server". iOS, Android and Windows app names are now **orlin tasks** (were "Orlin Tasks" / "orlin_tasks"); the Windows Store `DisplayName` now matches the lowercase Partner Center reservation |
 | 9.43 | 2026-11 | **§navigation — the compact bar is 64dp (M3 Expressive), not 80.** On iPhone the home-indicator inset (34pt) is added under the bar, so the 80dp baseline bar left Today / Lists / Settings ~114pt above the screen edge, well above where an iPhone user expects them. M3 Expressive replaced that bar with a 64dp one, which Flutter has not yet adopted as its default; the theme sets it, on every platform, so nothing branches by OS. The FAB (16dp above the bar) and the 88dp scroll-end space follow the bar automatically |
 | 9.42 | 2026-11 | **§typography — even leading on every type role.** Task-row titles sat ~1.5dp low against the checkbox and list dot although all three shared one 24dp line centre: Flutter's default proportional leading puts most of a line's spare height above the glyphs. The theme now sets even leading on all fifteen roles, so text is centred in its line box app-wide (the M3/CSS model); no layout boxes moved |
 | 9.41 | 2026-11 | **§page header / §menus / §pickers — screenshot fixes, and an open task page now follows its task.** Page-header controls sharing the title's row drop 2dp onto the title's optical (x-height) centre — they sat on the cap height and read high beside "Today"; the supporting line gets 4dp under the title from its own row's spare space. The sync popover's status header was `labelSmall` (11) beside 14sp actions and truncated warnings to one line; it is now `bodyMedium`, wrapping to three lines. The Schedule picker's Time switch no longer sits 4dp inside the content edge (M3 side padding) and its row no longer leaves a 26dp gap above the time boxes. Behaviour: the compact full-screen task detail showed the copy of the task it opened with, so a new due date did not appear until you left the page, and a second edit from it sent that stale copy (old ETag → a 412 "changed on the server" warning, and other fields reverted). It now follows the live task, and detail edits apply only their own fields to the latest stored copy (ARCHITECTURE.md §conflicts) |
