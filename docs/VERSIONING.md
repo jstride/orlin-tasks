@@ -1,6 +1,6 @@
 # Versioning
 
-Orlin Tasks uses the Flutter version field in `pubspec.yaml`:
+orlin tasks uses the Flutter version field in `pubspec.yaml`:
 
 ```yaml
 version: 0.1.0+1

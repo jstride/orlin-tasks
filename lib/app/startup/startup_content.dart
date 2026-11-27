@@ -431,26 +431,26 @@ class _OnboardingPrimaryPanel extends StatelessWidget {
               OrlinWordmark(
                 key: const Key('onboarding-wordmark'),
                 width: wordmarkWidth,
+                alignContentStart: true,
               ),
               const SizedBox(height: 20),
               Text(
                 'Your tasks, synced. Open standards, privacy first.',
                 style: textTheme.titleLarge?.copyWith(
                   color: colorScheme.onSurfaceVariant,
-                  height: 1.4,
                 ),
               ),
-              const SizedBox(height: 40),
+              const SizedBox(height: 32),
               const _OnboardingFeature(
                 icon: Symbols.sync,
                 label: 'Two-way sync with any CalDAV server',
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
               const _OnboardingFeature(
                 icon: Symbols.lock,
                 label: 'Your data stays yours, self-host or cloud',
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
               const _OnboardingFeature(
                 icon: Symbols.devices,
                 label: 'Phone, tablet and desktop, one experience',
@@ -459,7 +459,7 @@ class _OnboardingPrimaryPanel extends StatelessWidget {
                 const SizedBox(height: 32),
                 _OnboardingStatus(message: errorMessage!),
               ],
-              const SizedBox(height: 44),
+              const SizedBox(height: 48),
               FilledButton.icon(
                 onPressed: onConnect,
                 icon: const Icon(
@@ -469,9 +469,9 @@ class _OnboardingPrimaryPanel extends StatelessWidget {
                 ),
                 label: const Text('Connect your account'),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               Text(
-                'Works with Fastmail, Nextcloud, iCloud and any CalDAV server.',
+                'Works with Fastmail, Nextcloud, iCloud and more.',
                 style: textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
@@ -12322,27 +12322,83 @@ class _SyncRefreshSettingsPanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 20),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: SegmentedButton<AppRefreshInterval>(
-              key: const ValueKey('periodic-refresh-segments'),
-              segments: [
-                for (final interval in AppRefreshInterval.values)
-                  ButtonSegment(
-                    value: interval,
-                    label: _RefreshIntervalSegmentLabel(interval.label),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              // Where the segments don't fit, use a menu (DESIGN.md
+              // §settings) rather than shrinking the labels, which would also
+              // defeat the system text size.
+              if (constraints.maxWidth < _refreshSegmentsWidth(context)) {
+                return DropdownButtonFormField<AppRefreshInterval>(
+                  key: const ValueKey('periodic-refresh-menu'),
+                  initialValue: refreshInterval,
+                  decoration: const InputDecoration(
+                    filled: true,
+                    labelText: 'Refresh every',
                   ),
-              ],
-              selected: {refreshInterval},
-              onSelectionChanged: (selection) {
-                onRefreshIntervalChanged(selection.single);
-              },
-            ),
+                  items: [
+                    for (final interval in AppRefreshInterval.values)
+                      DropdownMenuItem(
+                        value: interval,
+                        child: Text(interval.label),
+                      ),
+                  ],
+                  onChanged: (interval) {
+                    if (interval != null) {
+                      onRefreshIntervalChanged(interval);
+                    }
+                  },
+                );
+              }
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: SegmentedButton<AppRefreshInterval>(
+                  key: const ValueKey('periodic-refresh-segments'),
+                  segments: [
+                    for (final interval in AppRefreshInterval.values)
+                      ButtonSegment(
+                        value: interval,
+                        label: Text(
+                          interval.label,
+                          maxLines: 1,
+                          softWrap: false,
+                        ),
+                      ),
+                  ],
+                  selected: {refreshInterval},
+                  onSelectionChanged: (selection) {
+                    onRefreshIntervalChanged(selection.single);
+                  },
+                ),
+              );
+            },
           ),
         ],
       ),
     );
   }
+}
+
+/// Natural width of the periodic-refresh segmented button. Segments are equal
+/// width, so it is the widest label (measured in the real font at the current
+/// text scale) plus each segment's fixed chrome, times the segment count.
+double _refreshSegmentsWidth(BuildContext context) {
+  // 12dp padding each side, the 18dp selected check and its 8dp gap, and the
+  // 1dp divider, with a few dp of slack for rounding.
+  const segmentChrome = 56.0;
+  final style = Theme.of(context).textTheme.labelLarge;
+  final textScaler = MediaQuery.textScalerOf(context);
+  var widestLabel = 0.0;
+  for (final interval in AppRefreshInterval.values) {
+    final painter = TextPainter(
+      text: TextSpan(text: interval.label, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+      maxLines: 1,
+    )..layout();
+    widestLabel = math.max(widestLabel, painter.width);
+    painter.dispose();
+  }
+  return AppRefreshInterval.values.length * (widestLabel + segmentChrome);
 }
 
 class _SettingsSymbolBlock extends StatelessWidget {
@@ -12372,20 +12428,6 @@ class _SettingsSymbolBlock extends StatelessWidget {
           opticalSize: 24,
         ),
       ),
-    );
-  }
-}
-
-class _RefreshIntervalSegmentLabel extends StatelessWidget {
-  const _RefreshIntervalSegmentLabel(this.label);
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Text(label, maxLines: 1, softWrap: false),
     );
   }
 }
@@ -12967,7 +13009,7 @@ class _NotificationsSettingsContent extends ConsumerWidget {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 subtitle: _SettingsProse(
-                  'When prompted by your system, allow notifications to receive reminders. You can take your time to choose.',
+                  'Get a notification when a task is due.',
                   textStyle: Theme.of(context).textTheme.bodySmall,
                 ),
                 value: preferences.remindersEnabled,
@@ -15808,18 +15850,19 @@ class _PageHeader extends StatelessWidget {
           alignment: growTitleRow ? Alignment.topLeft : Alignment.centerLeft,
           child: title,
         );
+        // Both rows reserve a *minimum* height, never a fixed one: at the
+        // default text size they lay out exactly as before, but a larger
+        // system text size grows them instead of clipping the descenders
+        // ("Today" drawing as "Todav").
         final titleBlock = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (growTitleRow)
-              ConstrainedBox(
-                constraints: BoxConstraints(minHeight: titleRowHeight),
-                child: titleRow,
-              )
-            else
-              SizedBox(height: titleRowHeight, child: titleRow),
-            SizedBox(
-              height: supportingRowHeight,
+            ConstrainedBox(
+              constraints: BoxConstraints(minHeight: titleRowHeight),
+              child: titleRow,
+            ),
+            ConstrainedBox(
+              constraints: BoxConstraints(minHeight: supportingRowHeight),
               child: supporting == null
                   ? null
                   : Padding(
@@ -20436,7 +20479,10 @@ class _OnboardingFeature extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
+    // The icon sits on the label's first line (bodyLarge: 24dp line box), so
+    // a label that wraps grows downward beneath it rather than re-centring it.
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Icon(icon, color: colorScheme.primary, weight: 400, opticalSize: 24),
         const SizedBox(width: 16),

@@ -26,6 +26,27 @@ void main() {
     }
   });
 
+  test('iOS and Android show the lowercase product name', () {
+    // DESIGN.md §branding: the product is "orlin tasks", always lowercase.
+    // This is the name under the home-screen icon and in the system
+    // notification-permission prompt.
+    final infoPlist = File('ios/Runner/Info.plist').readAsStringSync();
+    final manifest = File('android/app/src/main/AndroidManifest.xml')
+        .readAsStringSync();
+
+    expect(
+      infoPlist,
+      contains(
+        '<key>CFBundleDisplayName</key>\n\t<string>orlin tasks</string>',
+      ),
+    );
+    expect(
+      infoPlist,
+      contains('<key>CFBundleName</key>\n\t<string>orlin tasks</string>'),
+    );
+    expect(manifest, contains('android:label="orlin tasks"'));
+  });
+
   test('ios keeps the production bundle id and app icon set', () {
     final project = File('ios/Runner.xcodeproj/project.pbxproj')
         .readAsStringSync();
@@ -105,8 +126,8 @@ void main() {
 
     expect(runnerRc, contains('VALUE "CompanyName", "Sindorin Pty Ltd"'));
     expect(runnerRc, contains('VALUE "InternalName", "OrlinTasks"'));
-    expect(runnerRc, contains('VALUE "FileDescription", "Orlin Tasks"'));
-    expect(runnerRc, contains('VALUE "ProductName", "Orlin Tasks"'));
+    expect(runnerRc, contains('VALUE "FileDescription", "orlin tasks"'));
+    expect(runnerRc, contains('VALUE "ProductName", "orlin tasks"'));
     expect(
       runnerRc,
       contains(
@@ -161,5 +182,10 @@ void main() {
     expect(manifest, contains('<PublisherDisplayName>Sindorin Pty Ltd'));
     expect(manifest, contains('Executable="orlin_tasks.exe"'));
     expect(manifest, contains('Id="OrlinTasks"'));
+    // DisplayName must equal the name reserved in Partner Center, which is
+    // lowercase ("orlin tasks"), or Store ingestion rejects the package.
+    expect(manifest, contains('<DisplayName>orlin tasks</DisplayName>'));
+    expect(manifest, contains('DisplayName="orlin tasks"'));
+    expect(manifest, isNot(contains('Orlin Tasks')));
   });
 }

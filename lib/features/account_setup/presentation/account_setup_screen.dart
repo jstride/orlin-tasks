@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:orlin_tasks/app/settings/date_time_preferences.dart';
 import 'package:orlin_tasks/app/settings/notification_preferences.dart';
-import 'package:orlin_tasks/app/settings/sync_preferences.dart';
 import 'package:orlin_tasks/app/theme/app_theme.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/account_setup/application/account_setup_controller.dart';
@@ -87,9 +86,6 @@ class _AccountSetupScreenState extends ConsumerState<AccountSetupScreen> {
     final textTheme = Theme.of(context).textTheme;
     final isFormEnabled =
         !state.isSubmitting && state.status != AccountSetupStatus.connected;
-    final syncPreferences =
-        ref.watch(syncPreferencesControllerProvider).value ??
-        const SyncPreferences();
     final notificationPreferences =
         ref.watch(notificationPreferencesControllerProvider).value ??
         const NotificationPreferences();
@@ -107,12 +103,25 @@ class _AccountSetupScreenState extends ConsumerState<AccountSetupScreen> {
       }
     });
 
-    final title = widget.isFirstRun ? 'Connect your account' : 'Accounts';
+    final isFirstRunConnected =
+        widget.isFirstRun && state.status == AccountSetupStatus.connected;
+    final title = switch ((widget.isFirstRun, isFirstRunConnected)) {
+      (_, true) => 'Account connected',
+      (true, false) => 'Connect your account',
+      (false, _) => 'Accounts',
+    };
+    final supporting = isFirstRunConnected
+        ? 'Reminders are optional. You can change this later in Settings.'
+        : 'Add the CalDAV server you use for tasks. Your data stays on your '
+              'server.';
 
     return Scaffold(
       appBar: AppBar(
         title: widget.isFirstRun ? null : const Text('Accounts'),
-        leading: widget.onCancel == null
+        // Once the first account is saved, the way on is Continue. Back would
+        // return to onboarding with an account already configured.
+        automaticallyImplyLeading: false,
+        leading: widget.onCancel == null || isFirstRunConnected
             ? null
             : IconButton(
                 tooltip: 'Back',
@@ -150,19 +159,17 @@ class _AccountSetupScreenState extends ConsumerState<AccountSetupScreen> {
                         Text(title, style: textTheme.headlineMedium),
                         const SizedBox(height: 8),
                         Text(
-                          'Connect any CalDAV server to sync your tasks and '
-                          'lists. All data is stored locally and securely.',
+                          supporting,
                           style: textTheme.bodyMedium?.copyWith(
                             color: colorScheme.onSurfaceVariant,
                           ),
                         ),
-                        const SizedBox(height: 28),
+                        const SizedBox(height: 24),
                         if (state.status == AccountSetupStatus.connected) ...[
                           _ConnectedAccountCard(state: state),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: 16),
                         ],
-                        if (widget.isFirstRun &&
-                            state.status == AccountSetupStatus.connected) ...[
+                        if (isFirstRunConnected) ...[
                           _FirstRunNotificationsPanel(
                             remindersEnabled:
                                 notificationPreferences.remindersEnabled,
@@ -171,185 +178,187 @@ class _AccountSetupScreenState extends ConsumerState<AccountSetupScreen> {
                             permissionMessage: _notificationPermissionMessage,
                             onRemindersEnabledChanged:
                                 _setFirstRunRemindersEnabled,
-                            onContinue: _finishFirstRun,
+                          ),
+                          const SizedBox(height: 24),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: _FirstRunContinueButton(
+                              isRequestingPermission:
+                                  _isRequestingNotificationPermission,
+                              onContinue: _finishFirstRun,
+                            ),
                           ),
                         ],
-                        if (widget.isFirstRun &&
-                            state.status != AccountSetupStatus.connected) ...[
-                          _FirstRunRefreshPanel(
-                            refreshInterval: syncPreferences.refreshInterval,
-                            onRefreshIntervalChanged: (interval) {
-                              ref
-                                  .read(
-                                    syncPreferencesControllerProvider.notifier,
-                                  )
-                                  .setRefreshInterval(interval);
-                            },
-                          ),
-                          const SizedBox(height: 20),
-                        ],
-                        if (!(widget.isFirstRun &&
-                            state.status == AccountSetupStatus.connected))
+                        if (!isFirstRunConnected)
                           _AccountSetupPanel(
-                            child: Form(
-                              key: _formKey,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      const _StepGlyph(
-                                        key: Key(
-                                          'account-setup-caldav-symbol-block',
+                            // Lets the platform password manager (iOS
+                            // Keychain, Android Autofill) offer to save the
+                            // server credentials once the form is submitted.
+                            child: AutofillGroup(
+                              child: Form(
+                                key: _formKey,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const _StepGlyph(
+                                          key: Key(
+                                            'account-setup-caldav-symbol-block',
+                                          ),
+                                          symbol: Symbols.link,
                                         ),
-                                        symbol: Symbols.link,
-                                      ),
-                                      const SizedBox(width: 16),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              widget.isFirstRun
-                                                  ? 'Add a CalDAV server'
-                                                  : 'Add CalDAV account',
-                                              style: textTheme.titleLarge,
-                                            ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              'Use the server URL from your provider.',
-                                              style: textTheme.bodySmall
-                                                  ?.copyWith(
-                                                    color: colorScheme
-                                                        .onSurfaceVariant,
-                                                  ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 24),
-                                  TextFormField(
-                                    controller: _serverUrlController,
-                                    autocorrect: false,
-                                    autofillHints: const [AutofillHints.url],
-                                    keyboardType: TextInputType.url,
-                                    textInputAction: TextInputAction.next,
-                                    decoration: _fieldDecoration(
-                                      context,
-                                      labelText: 'Server URL',
-                                      hintText: 'https://example.com/caldav',
-                                    ),
-                                    enabled: isFormEnabled,
-                                    onChanged: controller.serverUrlChanged,
-                                  ),
-                                  const SizedBox(height: 16),
-                                  TextFormField(
-                                    controller: _usernameController,
-                                    autocorrect: false,
-                                    autofillHints: const [
-                                      AutofillHints.username,
-                                    ],
-                                    textInputAction: TextInputAction.next,
-                                    decoration: _fieldDecoration(
-                                      context,
-                                      labelText: 'Email or username',
-                                    ),
-                                    enabled: isFormEnabled,
-                                    onChanged: controller.usernameChanged,
-                                  ),
-                                  const SizedBox(height: 16),
-                                  TextFormField(
-                                    controller: _passwordController,
-                                    autocorrect: false,
-                                    autofillHints: const [
-                                      AutofillHints.password,
-                                    ],
-                                    obscureText: _obscurePassword,
-                                    textInputAction: TextInputAction.next,
-                                    decoration: _fieldDecoration(
-                                      context,
-                                      labelText: 'Password',
-                                      helperText: 'Use an app-specific password if your provider requires one.',
-                                      suffixIcon: IconButton(
-                                        tooltip: _obscurePassword
-                                            ? 'Show password'
-                                            : 'Hide password',
-                                        icon: Icon(
-                                          _obscurePassword
-                                              ? Symbols.visibility
-                                              : Symbols.visibility_off,
-                                          weight: 400,
-                                          opticalSize: 24,
-                                        ),
-                                        onPressed: isFormEnabled
-                                            ? () {
-                                                setState(() {
-                                                  _obscurePassword =
-                                                      !_obscurePassword;
-                                                });
-                                              }
-                                            : null,
-                                      ),
-                                    ),
-                                    enabled: isFormEnabled,
-                                  ),
-                                  const SizedBox(height: 16),
-                                  TextFormField(
-                                    controller: _displayNameController,
-                                    autocorrect: false,
-                                    autofillHints: const [AutofillHints.name],
-                                    textInputAction: TextInputAction.done,
-                                    decoration: _fieldDecoration(
-                                      context,
-                                      labelText: 'Display name (optional)',
-                                    ),
-                                    enabled: isFormEnabled,
-                                    onChanged: controller.displayNameChanged,
-                                    onFieldSubmitted: (_) =>
-                                        _submit(state, controller),
-                                  ),
-                                  if (state.errorMessage != null) ...[
-                                    const SizedBox(height: 16),
-                                    _StatusMessage(
-                                      message: state.errorMessage!,
-                                      isError: true,
-                                    ),
-                                  ],
-                                  if (state.successMessage != null) ...[
-                                    const SizedBox(height: 16),
-                                    _StatusMessage(
-                                      message: state.successMessage!,
-                                    ),
-                                  ],
-                                  const SizedBox(height: 24),
-                                  Align(
-                                    alignment: Alignment.centerRight,
-                                    child: FilledButton.icon(
-                                      onPressed: isFormEnabled
-                                          ? () => _submit(state, controller)
-                                          : null,
-                                      icon: state.isSubmitting
-                                          ? SizedBox.square(
-                                              dimension: 18,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                                color: colorScheme.onPrimary,
+                                        const SizedBox(width: 16),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                widget.isFirstRun
+                                                    ? 'Add a CalDAV server'
+                                                    : 'Add CalDAV account',
+                                                style: textTheme.titleLarge,
                                               ),
-                                            )
-                                          : const Icon(Symbols.link),
-                                      label: Text(
-                                        state.isSubmitting
-                                            ? 'Connecting…'
-                                            : 'Connect',
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                'Use the server URL from your provider.',
+                                                style: textTheme.bodySmall
+                                                    ?.copyWith(
+                                                      color: colorScheme
+                                                          .onSurfaceVariant,
+                                                    ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 24),
+                                    TextFormField(
+                                      controller: _serverUrlController,
+                                      autocorrect: false,
+                                      autofillHints: const [AutofillHints.url],
+                                      keyboardType: TextInputType.url,
+                                      textInputAction: TextInputAction.next,
+                                      decoration: _fieldDecoration(
+                                        context,
+                                        labelText: 'Server URL',
+                                        hintText: 'https://example.com/caldav',
+                                      ),
+                                      enabled: isFormEnabled,
+                                      onChanged: controller.serverUrlChanged,
+                                    ),
+                                    const SizedBox(height: 16),
+                                    TextFormField(
+                                      controller: _usernameController,
+                                      autocorrect: false,
+                                      autofillHints: const [
+                                        AutofillHints.username,
+                                      ],
+                                      textInputAction: TextInputAction.next,
+                                      decoration: _fieldDecoration(
+                                        context,
+                                        labelText: 'Email or username',
+                                      ),
+                                      enabled: isFormEnabled,
+                                      onChanged: controller.usernameChanged,
+                                    ),
+                                    const SizedBox(height: 16),
+                                    TextFormField(
+                                      controller: _passwordController,
+                                      autocorrect: false,
+                                      autofillHints: const [
+                                        AutofillHints.password,
+                                      ],
+                                      obscureText: _obscurePassword,
+                                      textInputAction: TextInputAction.next,
+                                      decoration: _fieldDecoration(
+                                        context,
+                                        labelText: 'Password',
+                                        helperText: 'Use an app-specific password if your provider requires one.',
+                                        helperMaxLines: 3,
+                                        suffixIcon: IconButton(
+                                          tooltip: _obscurePassword
+                                              ? 'Show password'
+                                              : 'Hide password',
+                                          icon: Icon(
+                                            _obscurePassword
+                                                ? Symbols.visibility
+                                                : Symbols.visibility_off,
+                                            weight: 400,
+                                            opticalSize: 24,
+                                          ),
+                                          onPressed: isFormEnabled
+                                              ? () {
+                                                  setState(() {
+                                                    _obscurePassword =
+                                                        !_obscurePassword;
+                                                  });
+                                                }
+                                              : null,
+                                        ),
+                                      ),
+                                      enabled: isFormEnabled,
+                                    ),
+                                    const SizedBox(height: 16),
+                                    TextFormField(
+                                      controller: _displayNameController,
+                                      autocorrect: false,
+                                      autofillHints: const [AutofillHints.name],
+                                      textInputAction: TextInputAction.done,
+                                      decoration: _fieldDecoration(
+                                        context,
+                                        labelText: 'Display name (optional)',
+                                      ),
+                                      enabled: isFormEnabled,
+                                      onChanged: controller.displayNameChanged,
+                                      onFieldSubmitted: (_) =>
+                                          _submit(state, controller),
+                                    ),
+                                    if (state.errorMessage != null) ...[
+                                      const SizedBox(height: 16),
+                                      _StatusMessage(
+                                        message: state.errorMessage!,
+                                        isError: true,
+                                      ),
+                                    ],
+                                    if (state.successMessage != null) ...[
+                                      const SizedBox(height: 16),
+                                      _StatusMessage(
+                                        message: state.successMessage!,
+                                      ),
+                                    ],
+                                    const SizedBox(height: 24),
+                                    Align(
+                                      alignment: Alignment.centerRight,
+                                      child: FilledButton.icon(
+                                        onPressed: isFormEnabled
+                                            ? () => _submit(state, controller)
+                                            : null,
+                                        icon: state.isSubmitting
+                                            ? SizedBox.square(
+                                                dimension: 18,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color:
+                                                          colorScheme.onPrimary,
+                                                    ),
+                                              )
+                                            : const Icon(Symbols.link),
+                                        label: Text(
+                                          state.isSubmitting
+                                              ? 'Connecting…'
+                                              : 'Connect',
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -495,17 +504,22 @@ class _AccountSetupScreenState extends ConsumerState<AccountSetupScreen> {
     required String labelText,
     String? hintText,
     String? helperText,
+    int? helperMaxLines,
     Widget? suffixIcon,
   }) {
     return InputDecoration(
       labelText: labelText,
       hintText: hintText,
       helperText: helperText,
+      helperMaxLines: helperMaxLines,
       suffixIcon: suffixIcon,
     );
   }
 }
 
+/// The account just connected, drawn like its row in Settings → Accounts: the
+/// teal identity tile, name and host, and one sync-status line. It is a quiet
+/// surfaceContainer card, not a success banner; the status line says it worked.
 class _ConnectedAccountCard extends StatelessWidget {
   const _ConnectedAccountCard({required this.state});
 
@@ -518,72 +532,68 @@ class _ConnectedAccountCard extends StatelessWidget {
     final serverHost = Uri.tryParse(state.serverUrl)?.host;
     final listCount = state.taskCollections.length;
     final taskCount = state.tasks.length;
-    final details = [
+    final status = [
+      'Connected',
       if (listCount > 0) '$listCount task list${listCount == 1 ? '' : 's'}',
       if (taskCount > 0) '$taskCount task${taskCount == 1 ? '' : 's'}',
     ].join(' · ');
 
     return _AccountSetupPanel(
-      backgroundColor: colorScheme.primaryContainer,
+      key: const Key('account-setup-connected-card'),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _SymbolBlock(
-            symbol: Symbols.cloud_done,
-            backgroundColor: colorScheme.primary,
-            foregroundColor: colorScheme.onPrimary,
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: colorScheme.tertiaryContainer,
+              borderRadius: BorderRadius.circular(OrlinRadii.md),
+            ),
+            child: SizedBox.square(
+              dimension: 48,
+              child: Icon(
+                Symbols.account_circle,
+                color: colorScheme.onTertiaryContainer,
+                weight: 400,
+                opticalSize: 24,
+              ),
+            ),
           ),
           const SizedBox(width: 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text(
+                  state.displayName.trim().isEmpty
+                      ? 'CalDAV account'
+                      : state.displayName.trim(),
+                  style: textTheme.titleLarge,
+                ),
+                if (serverHost != null && serverHost.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    serverHost,
+                    overflow: TextOverflow.ellipsis,
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            state.displayName.trim().isEmpty
-                                ? 'CalDAV account'
-                                : state.displayName.trim(),
-                            style: textTheme.titleMedium,
-                          ),
-                          if (serverHost != null && serverHost.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              serverHost,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    const _StatusPill(label: 'Connected'),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
                     Icon(
                       Symbols.cloud_done,
-                      size: 18,
-                      color: colorScheme.onSurfaceVariant,
+                      size: 16,
+                      color: colorScheme.primary,
                       weight: 400,
                       opticalSize: 24,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        details.isEmpty
-                            ? 'Connection verified'
-                            : 'Connection verified · $details',
+                        status,
                         style: textTheme.bodySmall?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),
@@ -600,14 +610,21 @@ class _ConnectedAccountCard extends StatelessWidget {
   }
 }
 
-class _FirstRunRefreshPanel extends StatelessWidget {
-  const _FirstRunRefreshPanel({
-    required this.refreshInterval,
-    required this.onRefreshIntervalChanged,
+/// The first-run reminders choice, built like the Task reminders card in
+/// Settings → Notifications: a titleLarge header with its bare role-tinted icon
+/// anchored to the title line, and the switch as the card's one control.
+class _FirstRunNotificationsPanel extends StatelessWidget {
+  const _FirstRunNotificationsPanel({
+    required this.remindersEnabled,
+    required this.isRequestingPermission,
+    required this.permissionMessage,
+    required this.onRemindersEnabledChanged,
   });
 
-  final AppRefreshInterval refreshInterval;
-  final ValueChanged<AppRefreshInterval> onRefreshIntervalChanged;
+  final bool remindersEnabled;
+  final bool isRequestingPermission;
+  final String? permissionMessage;
+  final ValueChanged<bool> onRemindersEnabledChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -618,139 +635,83 @@ class _FirstRunRefreshPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const _StepGlyph(
-                key: Key('account-setup-refresh-symbol-block'),
-                symbol: Symbols.sync,
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Periodic refresh', style: textTheme.titleLarge),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Choose how often orlin refreshes while the app is open.',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+          Material(
+            color: colorScheme.surfaceContainer,
+            child: ListTileTheme(
+              data: ListTileTheme.of(context)
+                  .copyWith(minLeadingWidth: 24, horizontalTitleGap: 16),
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: SizedBox(
+                  width: 24,
+                  height: 48,
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: Icon(
+                      Symbols.notifications,
+                      color: colorScheme.primary,
+                      weight: 400,
+                      opticalSize: 24,
                     ),
-                  ],
+                  ),
                 ),
+                title: Text('Task reminders', style: textTheme.titleLarge),
+                subtitle: Text(
+                  'Get a notification when a task is due.',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                value: remindersEnabled,
+                onChanged: isRequestingPermission
+                    ? null
+                    : onRemindersEnabledChanged,
               ),
-            ],
-          ),
-          const SizedBox(height: 24),
-          SegmentedButton<AppRefreshInterval>(
-            segments: [
-              for (final interval in AppRefreshInterval.values)
-                ButtonSegment(
-                  value: interval,
-                  label: _RefreshIntervalSegmentLabel(interval.label),
-                ),
-            ],
-            selected: {refreshInterval},
-            onSelectionChanged: (selection) {
-              onRefreshIntervalChanged(selection.single);
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RefreshIntervalSegmentLabel extends StatelessWidget {
-  const _RefreshIntervalSegmentLabel(this.label);
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Text(label, maxLines: 1, softWrap: false),
-    );
-  }
-}
-
-class _FirstRunNotificationsPanel extends StatelessWidget {
-  const _FirstRunNotificationsPanel({
-    required this.remindersEnabled,
-    required this.isRequestingPermission,
-    required this.permissionMessage,
-    required this.onRemindersEnabledChanged,
-    required this.onContinue,
-  });
-
-  final bool remindersEnabled;
-  final bool isRequestingPermission;
-  final String? permissionMessage;
-  final ValueChanged<bool> onRemindersEnabledChanged;
-  final VoidCallback onContinue;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return _AccountSetupPanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            secondary: Icon(
-              Symbols.notifications,
-              color: colorScheme.primary,
-              weight: 400,
-              opticalSize: 24,
             ),
-            title: const Text('Enable task reminders'),
-            subtitle: Text(
-              'When prompted by your system, allow notifications to receive reminders. You can take your time to choose.',
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: colorScheme.onSurfaceVariant),
-            ),
-            value: remindersEnabled,
-            onChanged: isRequestingPermission
-                ? null
-                : onRemindersEnabledChanged,
           ),
           if (permissionMessage != null) ...[
             const SizedBox(height: 12),
             _StatusMessage(message: permissionMessage!, isError: true),
           ],
-          const SizedBox(height: 18),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              onPressed: isRequestingPermission ? null : onContinue,
-              icon: isRequestingPermission
-                  ? SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: colorScheme.onPrimary,
-                      ),
-                    )
-                  : const Icon(Symbols.arrow_forward),
-              label: Text(isRequestingPermission ? 'Checking…' : 'Continue'),
-            ),
-          ),
         ],
       ),
     );
   }
 }
 
+/// Finishes first run. It is the page's action, not the reminders card's, so
+/// it sits below the cards rather than inside one.
+class _FirstRunContinueButton extends StatelessWidget {
+  const _FirstRunContinueButton({
+    required this.isRequestingPermission,
+    required this.onContinue,
+  });
+
+  final bool isRequestingPermission;
+  final VoidCallback onContinue;
+
+  @override
+  Widget build(BuildContext context) {
+    return FilledButton.icon(
+      onPressed: isRequestingPermission ? null : onContinue,
+      icon: isRequestingPermission
+          ? SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Theme.of(context).colorScheme.onPrimary,
+              ),
+            )
+          : const Icon(Symbols.arrow_forward),
+      label: Text(isRequestingPermission ? 'Checking…' : 'Continue'),
+    );
+  }
+}
+
 class _AccountSetupPanel extends StatelessWidget {
-  const _AccountSetupPanel({required this.child, this.backgroundColor});
+  const _AccountSetupPanel({required this.child, super.key});
 
   final Widget child;
-  final Color? backgroundColor;
 
   @override
   Widget build(BuildContext context) {
@@ -760,8 +721,9 @@ class _AccountSetupPanel extends StatelessWidget {
       width: double.infinity,
       child: Card(
         key: const Key('account-setup-panel'),
-        color: backgroundColor ?? colorScheme.surfaceContainer,
-        child: Padding(padding: const EdgeInsets.all(20), child: child),
+        color: colorScheme.surfaceContainer,
+        // DESIGN.md §settings: group cards pad 24.
+        child: Padding(padding: const EdgeInsets.all(24), child: child),
       ),
     );
   }
@@ -785,57 +747,6 @@ class _StepGlyph extends StatelessWidget {
           color: Theme.of(context).colorScheme.primary,
           weight: 400,
           opticalSize: 24,
-        ),
-      ),
-    );
-  }
-}
-
-class _SymbolBlock extends StatelessWidget {
-  const _SymbolBlock({
-    required this.symbol,
-    required this.backgroundColor,
-    required this.foregroundColor,
-  });
-
-  final IconData symbol;
-  final Color backgroundColor;
-  final Color foregroundColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 48,
-      height: 48,
-      decoration: BoxDecoration(
-        color: backgroundColor,
-        borderRadius: BorderRadius.circular(OrlinRadii.md),
-      ),
-      child: Icon(symbol, color: foregroundColor, weight: 400, opticalSize: 24),
-    );
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colorScheme.primary,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelMedium
-              ?.copyWith(color: colorScheme.onPrimary),
         ),
       ),
     );

@@ -147,7 +147,11 @@ void main() {
             ),
           )
           .painter,
-      isA<OrlinWordmarkPainter>(),
+      isA<OrlinWordmarkPainter>().having(
+        (painter) => painter.alignContentStart,
+        'ring starts on the text column edge',
+        isTrue,
+      ),
     );
     final wordmarkBounds = tester.getSize(wordmarkFinder);
     expect(wordmarkBounds.width, 230);
@@ -163,9 +167,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text(
-        'Works with Fastmail, Nextcloud, iCloud and any CalDAV server.',
-      ),
+      find.text('Works with Fastmail, Nextcloud, iCloud and more.'),
       findsOneWidget,
     );
 
@@ -1810,7 +1812,7 @@ void main() {
     expect(find.text('Task reminders'), findsOneWidget);
     expect(find.text('Default reminder time'), findsOneWidget);
     expect(find.text('Send test notification'), findsOneWidget);
-    expect(find.textContaining('allow notifications'), findsWidgets);
+    expect(find.textContaining('Get a notification when a task is due'), findsWidgets);
     expect(find.textContaining('your notification settings'), findsOneWidget);
     expect(notificationGateway.testNotifications, 0);
     expect(
@@ -1867,7 +1869,7 @@ void main() {
     }
     final supportingLines = [
       find.text(
-        'When prompted by your system, allow notifications to receive reminders. You can take your time to choose.',
+        'Get a notification when a task is due.',
       ),
       find.text(
         'Tasks with a due time but no explicit reminder use this timing.',
@@ -13649,6 +13651,138 @@ void main() {
       expect(selectedTasksIcon.fill, 1);
     },
   );
+
+  group('design review regressions', () {
+    Future<void> pumpHome(
+      WidgetTester tester, {
+      required double width,
+      double textScale = 1,
+    }) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final now = DateTime.now().toUtc();
+      final account = CalDavAccount(
+        accountId: 'account-review',
+        displayName: 'Fastmail',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      await SqliteAccountRepository(database: database).saveAccount(account);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskSyncServiceProvider.overrideWith(
+              (ref) async => _SuccessfulTaskSyncService(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: OrlinTheme.light,
+            darkTheme: OrlinTheme.dark,
+            themeMode: ThemeMode.dark,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child!,
+            ),
+            home: HomeScreen(account: account),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    void expectNotClippedVertically(WidgetTester tester, Finder text) {
+      final paragraph = tester.renderObject<RenderParagraph>(text);
+      expect(
+        paragraph.size.height,
+        greaterThanOrEqualTo(
+          paragraph.getMinIntrinsicHeight(paragraph.size.width) - 0.01,
+        ),
+        reason: 'descenders are clipped when the box is shorter than the text',
+      );
+    }
+
+    for (final textScale in [1.0, 1.3, 2.0]) {
+      testWidgets('page header grows with ${textScale}x text instead of '
+          'clipping descenders', (tester) async {
+        await pumpHome(tester, width: 393, textScale: textScale);
+
+        final title = find.byWidgetPredicate(
+          (widget) =>
+              widget is Text &&
+              widget.data == 'Today' &&
+              widget.style?.fontSize == 28,
+        );
+        expect(title, findsOneWidget);
+        expectNotClippedVertically(tester, title);
+
+        final supporting = find.byWidgetPredicate(
+          (widget) =>
+              widget is Text && (widget.data?.endsWith(' tasks') ?? false),
+        );
+        expect(supporting, findsOneWidget);
+        expectNotClippedVertically(tester, supporting);
+      });
+    }
+
+    testWidgets('periodic refresh is a menu where five segments do not fit', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393);
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-nav-accounts')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('periodic-refresh-menu')), findsOne);
+      expect(
+        find.byKey(const ValueKey('periodic-refresh-segments')),
+        findsNothing,
+      );
+      // Labels are never scaled down to fit.
+      expect(find.byType(FittedBox), findsNothing);
+    });
+
+    testWidgets('periodic refresh segments are offered only where they fit', (
+      tester,
+    ) async {
+        await pumpHome(tester, width: 1280);
+        await tester.tap(find.text('Settings').first);
+        await tester.pumpAndSettle();
+
+        final segments = find.byKey(
+          const ValueKey('periodic-refresh-segments'),
+        );
+        expect(segments, findsOneWidget);
+        // Segments are only offered where they fit: never wider than the
+        // card that holds them, and never laid out with an overflow.
+        expect(tester.takeException(), isNull);
+        final refreshCard = find
+            .ancestor(
+              of: find.text('Periodic refresh'),
+              matching: find.byType(Card),
+            )
+            .first;
+        expect(
+          tester.getSize(segments).width,
+          lessThan(tester.getSize(refreshCard).width),
+        );
+        final selectedLabel = tester.widget<Text>(find.text('30 min'));
+        expect(selectedLabel.style?.fontSize, anyOf(isNull, 14));
+        expect(
+          tester.getSize(find.text('30 min')).height,
+          tester.getSize(find.text('60 min')).height,
+        );
+    });
+  });
 }
 
 class _ControllableTaskCreationPreferencesRepository

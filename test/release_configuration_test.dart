@@ -127,8 +127,8 @@ void main() {
   test('Windows binary metadata is suitable for signing policy checks', () {
     final resources = read('windows/runner/Runner.rc');
     expect(resources, contains('VALUE "CompanyName", "Sindorin Pty Ltd"'));
-    expect(resources, contains('VALUE "ProductName", "Orlin Tasks"'));
-    expect(resources, contains('VALUE "FileDescription", "Orlin Tasks"'));
+    expect(resources, contains('VALUE "ProductName", "orlin tasks"'));
+    expect(resources, contains('VALUE "FileDescription", "orlin tasks"'));
   });
 
   test('project is licensed under MPL 2.0', () {

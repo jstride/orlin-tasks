@@ -29,6 +29,8 @@ class _StartupScreenState extends ConsumerState<StartupScreen> {
           setState(() {
             _isConnecting = false;
           });
+          // Re-read rather than trust the list from before setup opened.
+          ref.invalidate(configuredAccountsProvider);
         },
         onConnected: () {
           setState(() {

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_symbols_icons/symbols.dart';
 import 'package:orlin_tasks/app/settings/notification_preferences.dart';
 import 'package:orlin_tasks/app/theme/app_theme.dart';
 import 'package:orlin_tasks/core/errors/app_error.dart';
@@ -114,10 +115,7 @@ void main() {
     await pumpScreen(tester, isFirstRun: true);
 
     final colorScheme = OrlinTheme.dark.colorScheme;
-    for (final key in const [
-      Key('account-setup-caldav-symbol-block'),
-      Key('account-setup-refresh-symbol-block'),
-    ]) {
+    for (final key in const [Key('account-setup-caldav-symbol-block')]) {
       final glyph = find.byKey(key);
       expect(glyph, findsOneWidget);
       // No filled tile behind a settings-group glyph (DESIGN.md).
@@ -196,16 +194,56 @@ void main() {
     expect(find.byKey(const Key('account-setup-scroll-view')), findsOneWidget);
   });
 
-  testWidgets('keeps first-run auto-refresh segment labels on one line', (
+  testWidgets('first run asks only for the server, not periodic refresh', (
     tester,
   ) async {
+    // Refresh keeps its 30 min default and lives in Settings → Accounts; the
+    // first screen is one thing at a time.
     await pumpScreen(tester, isFirstRun: true, size: const Size(520, 900));
 
     await tester.pumpAndSettle();
 
-    final thirtyMinuteLabel = tester.widget<Text>(find.text('30 min'));
-    expect(thirtyMinuteLabel.maxLines, 1);
-    expect(thirtyMinuteLabel.softWrap, isFalse);
+    expect(find.text('Periodic refresh'), findsNothing);
+    expect(find.byType(SegmentedButton<Object>), findsNothing);
+    expect(find.text('Add a CalDAV server'), findsOneWidget);
+  });
+
+  testWidgets('describes where data lives without mentioning the cache', (
+    tester,
+  ) async {
+    await pumpScreen(tester, isFirstRun: true);
+
+    expect(find.textContaining('Your data stays on your server.'), findsOne);
+    expect(find.textContaining('stored locally'), findsNothing);
+  });
+
+  testWidgets('password helper wraps instead of truncating', (tester) async {
+    await pumpScreen(tester, isFirstRun: true, size: const Size(393, 852));
+
+    final passwordField = tester.widget<TextField>(
+      find.descendant(
+        of: find.widgetWithText(TextFormField, 'Password'),
+        matching: find.byType(TextField),
+      ),
+    );
+    expect(passwordField.decoration!.helperMaxLines, greaterThan(1));
+  });
+
+  testWidgets('groups credentials for the platform password manager', (
+    tester,
+  ) async {
+    await pumpScreen(tester, isFirstRun: true);
+
+    for (final label in ['Server URL', 'Email or username', 'Password']) {
+      expect(
+        find.ancestor(
+          of: find.widgetWithText(TextFormField, label),
+          matching: find.byType(AutofillGroup),
+        ),
+        findsOneWidget,
+        reason: '$label must be inside the AutofillGroup',
+      );
+    }
   });
 
   testWidgets(
@@ -330,7 +368,7 @@ void main() {
     expect(find.text(accountSetupSuccessMessage), findsOneWidget);
   });
 
-  testWidgets('first run shows refresh then notifications choices', (
+  testWidgets('first run shows the connected account then reminders', (
     tester,
   ) async {
     var completed = false;
@@ -368,6 +406,7 @@ void main() {
           themeMode: ThemeMode.dark,
           home: AccountSetupScreen(
             isFirstRun: true,
+            onCancel: () {},
             onConnected: () {
               completed = true;
             },
@@ -378,8 +417,53 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('Enable task reminders'), findsOneWidget);
+    expect(find.text('Task reminders'), findsOneWidget);
     expect(find.text('Periodic refresh'), findsNothing);
+    expect(find.text('Account connected'), findsOneWidget);
+    expect(find.text('Connect your account'), findsNothing);
+
+    // Once connected, the way on is Continue; back would strand the saved
+    // account behind onboarding.
+    expect(find.byTooltip('Back'), findsNothing);
+
+    // The account reads like its Settings row: teal identity tile, one status
+    // line, no button-shaped "Connected" pill.
+    final colorScheme = OrlinTheme.dark.colorScheme;
+    final connectedCard = find.byKey(const Key('account-setup-connected-card'));
+    expect(connectedCard, findsOneWidget);
+    expect(
+      tester
+          .widget<Card>(
+            find.descendant(of: connectedCard, matching: find.byType(Card)),
+          )
+          .color,
+      colorScheme.surfaceContainer,
+    );
+    expect(
+      find.descendant(
+        of: connectedCard,
+        matching: find.byIcon(Symbols.account_circle),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: connectedCard,
+        matching: find.textContaining('Connected'),
+      ),
+      findsOneWidget,
+    );
+
+    // Continue finishes the page; it is not part of the reminders card.
+    expect(
+      find.ancestor(
+        of: find.widgetWithText(FilledButton, 'Continue'),
+        matching: find.byType(Card),
+      ),
+      findsNothing,
+    );
+    final remindersTitle = tester.widget<Text>(find.text('Task reminders'));
+    expect(remindersTitle.style?.fontSize, 22);
     expect(find.text('Task lists'), findsNothing);
     expect(find.text('Tasks'), findsNothing);
     expect(find.text('Preview task'), findsNothing);
@@ -456,7 +540,7 @@ void main() {
     );
 
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Enable task reminders'));
+    await tester.tap(find.text('Task reminders'));
     await tester.pumpAndSettle();
 
     expect(gateway.permissionRequests, 1);
