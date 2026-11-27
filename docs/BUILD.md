@@ -66,7 +66,10 @@ The scripts auto-detect ignored local credential files when present:
 
 The `-UseDevCredentials` / `--use-dev-credentials` and `-LiveCalDavTests` /
 `--live-caldav-tests` switches remain available when you want the script to fail
-fast if the corresponding file is missing.
+fast if the corresponding file is missing. `-SkipLiveCalDavTests` /
+`--skip-live-caldav-tests` leaves the live smoke test out even when
+`.env.credentials.testing` exists (it cannot be combined with the switch that
+requires it).
 
 Credential files must use disposable accounts or app-specific passwords and
 must never be committed.
@@ -266,3 +269,28 @@ between channels. A production release should be traceable to:
 - A release archive checksum.
 - The `pubspec.yaml` version.
 - Release notes describing user-visible changes.
+
+### Apple local notification verification
+
+Use a debug macOS app or iOS simulator/device build with the existing bundle
+identifier. No APNs account, push entitlement, or remote notification mode is
+required for local reminders.
+
+1. Launch with task reminders off; confirm no notification prompt appears.
+2. Enable Settings > Notifications > Task reminders; wait at least 10 seconds
+   before allowing alert and sound access. Confirm no premature timeout occurs. Confirm dependent controls become available.
+3. Send a test notification with the app in the foreground, then verify a
+   scheduled reminder with the app in the background.
+4. Tap a task reminder and confirm the matching task opens; repeat with the
+   app closed.
+5. Edit, complete, and delete scheduled tasks; confirm obsolete reminders are
+   cancelled.
+6. Deny notification access in system settings. Enable reminders again and
+   confirm the switch stays off with guidance to system settings; repeat to
+   ensure denial is not cached as success.
+7. Grant access in system settings and retry without restarting the app.
+   Confirm test delivery and scheduling recover.
+
+Focus modes and system alert/sound settings can suppress visible delivery even
+when authorization is granted. Record device checks separately from automated
+tests; method-channel tests cannot establish OS delivery.

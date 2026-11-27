@@ -16,6 +16,7 @@ software_rendering=false
 stop_dev_processes=false
 use_dev_credentials=false
 live_caldav_tests=false
+skip_live_caldav_tests=false
 
 for arg in "$@"; do
   case "${arg}" in
@@ -36,6 +37,9 @@ for arg in "$@"; do
       ;;
     --use-dev-credentials)
       use_dev_credentials=true
+      ;;
+    --skip-live-caldav-tests)
+      skip_live_caldav_tests=true
       ;;
     --live-caldav-tests)
       live_caldav_tests=true
@@ -73,6 +77,11 @@ fi
 
 if [[ "${use_dev_credentials}" == "true" && "${run_mode}" != "debug" ]]; then
   printf 'Local dev credential prefill is debug-only and cannot be used with --%s.\n' "${run_mode}" >&2
+  exit 2
+fi
+
+if [[ "${live_caldav_tests}" == "true" && "${skip_live_caldav_tests}" == "true" ]]; then
+  printf -- '--live-caldav-tests and --skip-live-caldav-tests cannot be used together.\n' >&2
   exit 2
 fi
 
@@ -233,8 +242,18 @@ credential_define_args() {
   printf '%s\n' "--dart-define=ORLIN_LOCAL_DEV_PREFILL=true"
 }
 
+# Default: the live tests run when .env.credentials.testing exists.
+# --skip-live-caldav-tests turns them off, even if the file exists or the
+# variables were already set. --live-caldav-tests fails fast if the file is
+# missing. The variables are exported only inside this script's process.
 load_live_caldav_test_credentials() {
   local path="${REPO_ROOT}/.env.credentials.testing"
+
+  if [[ "${skip_live_caldav_tests}" == "true" ]]; then
+    printf 'Skipping live CalDAV smoke tests (--skip-live-caldav-tests).\n'
+    unset ORLIN_RUN_LIVE_CALDAV ORLIN_LIVE_CALDAV_CREDENTIALS_FILE
+    return
+  fi
 
   if [[ ! -f "${path}" ]]; then
     if [[ "${live_caldav_tests}" == "true" ]]; then
@@ -244,7 +263,7 @@ load_live_caldav_test_credentials() {
     return
   fi
 
-  printf 'Using .env.credentials.testing for optional live CalDAV smoke tests.\n'
+  printf 'Using .env.credentials.testing for optional live CalDAV smoke tests (pass --skip-live-caldav-tests to leave them out).\n'
   export ORLIN_RUN_LIVE_CALDAV=true
   export ORLIN_LIVE_CALDAV_CREDENTIALS_FILE="${path}"
 }

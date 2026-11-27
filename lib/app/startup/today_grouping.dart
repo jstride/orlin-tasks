@@ -24,8 +24,7 @@ TodayGroup todayGroupForTask({
   required Task task,
   required DateTime now,
   required DateTime Function(DateTime value) displayDateTime,
-  required bool Function(DateTime dueAt) isDateOnlyDue,
-  required bool Function(DateTime dueAt, DateTime now) isOverdue,
+  required bool Function(Task task, DateTime now) isOverdue,
 }) {
   if (task.isCompleted) {
     return TodayGroup.completed;
@@ -35,10 +34,10 @@ TodayGroup todayGroupForTask({
   if (dueAt == null) {
     return TodayGroup.anytime;
   }
-  if (isOverdue(dueAt, now)) {
+  if (isOverdue(task, now)) {
     return TodayGroup.overdue;
   }
-  if (isDateOnlyDue(dueAt)) {
+  if (task.dueIsDateOnly) {
     return TodayGroup.anytime;
   }
 
@@ -56,20 +55,15 @@ TodayGroup todayGroupForTask({
   return TodayGroup.evening;
 }
 
-int compareTodayGroupTasks(
-  Task left,
-  Task right, {
-  required TodayGroup group,
-  required bool Function(DateTime dueAt) isDateOnlyDue,
-}) {
+int compareTodayGroupTasks(Task left, Task right, {required TodayGroup group}) {
   if (group == TodayGroup.anytime) {
     return _compareCreationOrder(left, right);
   }
 
   final leftDueAt = left.dueAt;
   final rightDueAt = right.dueAt;
-  final leftHasTime = leftDueAt != null && !isDateOnlyDue(leftDueAt);
-  final rightHasTime = rightDueAt != null && !isDateOnlyDue(rightDueAt);
+  final leftHasTime = leftDueAt != null && !left.dueIsDateOnly;
+  final rightHasTime = rightDueAt != null && !right.dueIsDateOnly;
   if (!leftHasTime && !rightHasTime) {
     return _compareCreationOrder(left, right);
   }

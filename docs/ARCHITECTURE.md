@@ -143,6 +143,14 @@ Responsibilities:
 
 The CalDAV service must not know about Flutter widgets.
 
+Relative CalDAV reminders use DTSTART by default, or DUE for RELATED=END.
+When DUE is absent, DTSTART plus DURATION supplies the end anchor. Calendar
+days/weeks respect the anchor timezone's daylight-saving changes; hours and
+smaller units are elapsed time. Invalid or out-of-range durations remain unset.
+Cached objects only force a collection re-fetch for reminder recovery when the
+same parser can resolve their relative alarm, so unsupported alarms do not
+bypass unchanged collection markers on every sync.
+
 ### Local storage layer
 
 SQLite is used as the local cache and offline resilience layer.
@@ -196,8 +204,9 @@ Version 1 notification rules:
 - Tasks with a due date/time schedule due notifications. If both `reminderAt`
   and `dueAt` are present, both notifications are scheduled unless they resolve
   to the same instant.
-- Date-only due tasks are treated as due at the start of that UTC day in the
-  current model and receive a 09:00 UTC fallback reminder.
+- Date-only due tasks (`dueIsDateOnly`) receive a 09:00 notification on that
+  calendar day in the device's own zone (not 09:00 UTC, which is the afternoon
+  in Perth).
 - Completed tasks, deleted tasks, pending-delete tasks and already-overdue
   reminder times are not eligible.
 - Notification IDs are stable FNV-1a hashes of the local task identity plus
@@ -236,8 +245,17 @@ Platform constraints that affect v1:
   reminder category. Scheduling uses inexact reminders by default so the app
   does not require exact-alarm permissions for v1.
 - iOS and macOS permissions are not requested during plugin initialisation;
-  permission prompts are deferred until the app first needs to schedule a task
-  reminder.
+  permission prompts are deferred until reminders are enabled or a test
+  notification is requested. Apple initialization with permission requests
+  disabled returns false in plugin 23.0.2; this is an authorization result,
+  not a setup failure. Explicit permission requests are checked on each use
+  so denial and subsequent changes in system settings are respected.
+  Missing Apple implementations and initialization timeouts fail explicitly
+  and remain retryable. Apple authorization requests wait for the native
+  accept/deny response without a timeout; concurrent requests share that
+  pending response. Diagnostics record the stage and exception type, not task data.
+  iOS forwards notification-center callbacks through FlutterAppDelegate;
+  macOS uses the plugin's existing delegate registration.
 - Notification preferences, such as enabling reminders and choosing the
   due-date fallback timing, are local app preferences stored outside CalDAV
   task fields so they do not affect vTODO interoperability.
@@ -341,6 +359,7 @@ Suggested fields:
 - `description`
 - `status`
 - `dueAt`
+- `dueIsDateOnly`
 - `reminderAt`
 - `recurrenceRule`
 - `priority`
@@ -350,14 +369,43 @@ Suggested fields:
 - `lastSyncedAt`
 - `syncStatus`
 
+Due dates are one of two things, and `dueIsDateOnly` says which:
+
+- **Timed** (`dueIsDateOnly == false`): `dueAt` is an instant, stored in UTC.
+  The vTODO is `DUE;TZID=…` in the device's zone with a matching `VTIMEZONE`,
+  so other apps show the local time and a repeat's time of day follows daylight
+  saving. If the zone cannot be resolved it is `DUE:…Z` (see *CalDAV
+  serialization rules*).
+- **Date-only** (`dueIsDateOnly == true`): `dueAt` is a calendar day with no
+  time and no zone, held as `DateTime.utc(y, m, d)` so its year, month and day
+  read back the same in every zone. The vTODO is `DUE;VALUE=DATE`. It is never
+  converted to local time: `AppDateTimeFormatter.dueInstant` maps it to midnight
+  of that day in the display zone for the date methods to read.
+
+The flag is stored (`tasks.due_is_date_only`), never inferred from the clock
+value. A timed due can land on exactly 00:00 UTC (8am in Perth), and an
+inferred "midnight means date-only" rule showed such a task with no time and
+wrote it back to the server as `VALUE=DATE`, dropping the time. Consequently a
+timed 00:00 local is a valid value. `Task.copyWith(dueAt: …)` resets the flag to
+timed unless the caller passes `dueIsDateOnly`, so a stale flag cannot follow a
+new due value.
+
+The column was added with a one-time backfill: a due at exactly 00:00:00 UTC
+stays date-only (as it was displayed), unless the cached server copy shows a
+timed `DUE` (`DUE;TZID=…`, `DUE:…T…`), which proves it was timed.
+
 Version 1 should only expose fields that map cleanly to CalDAV/vTODO.
 
 Avoid adding app-only task features until the core sync model is stable.
 
 Interoperable task metadata mappings:
 
-- Due dates use vTODO `DUE`.
-- Reminders use iCalendar `VALARM` with a date-time `TRIGGER`.
+- Due dates use vTODO `DUE`: a `DATE` value (`VALUE=DATE`, or an 8-digit value)
+  is a date-only due; a `DATE-TIME` value is a timed due.
+- Reminders use iCalendar `VALARM`. With a timed due the `TRIGGER` is an offset
+  from the due (`RELATED=END`); otherwise it is an absolute time in UTC (RFC 5545
+  §3.8.6.3 does not allow a `TZID` on a trigger). See *CalDAV serialization
+  rules*.
 - Repeat settings use vTODO/iCalendar `RRULE`.
 - Flagged tasks use vTODO `PRIORITY`; any non-zero priority is treated as
   flagged in smart lists, with `1`, `5` and `9` displayed as high, medium and
@@ -424,6 +472,13 @@ How conflicts and ETags behave today:
   return the new ETag, the client asks for it (PROPFIND `getetag`); if that also
   fails the ETag is cleared rather than kept, because a stale `If-Match` would be
   rejected and look like a server conflict on the next edit.
+- A detail edit (title, notes, list, due, repeat, reminder, priority, Undo of a
+  due change) is applied to the **latest stored copy** of the task, taking only
+  the fields that edit owns (`_mergeDetailEdit`). The UI may hold an older
+  snapshot — an open detail page, an Undo snackbar — and saving that whole
+  snapshot would revert earlier edits and send an outdated ETag, which the
+  server rejects as a conflict. The compact task-detail page also follows the
+  live cached task by `localId`, so it never shows a stale copy.
 
 - A push the server refuses for good (HTTP 404 / 405 / 410 — typically a task
   created in a list that no longer exists) does **not** abort the sync. The task is
@@ -543,6 +598,71 @@ The CalDAV implementation should investigate:
 - task list discovery
 
 Do not assume every server supports every optional feature.
+
+### CalDAV serialization rules
+
+What Orlin writes must be valid iCalendar (RFC 5545) that any CalDAV client can
+read. These rules are covered by `test/infrastructure/caldav/`.
+
+- **A `TZID` needs its `VTIMEZONE`.** RFC 5545 §3.2.19 requires a `VTIMEZONE`
+  component in the same calendar object for every `TZID` used. Every timed due
+  is written as `DUE;TZID=Australia/Perth:20261120T080000` in the device's zone,
+  and its object includes a `VTIMEZONE` generated from the time-zone database
+  (`lib/infrastructure/caldav/icalendar_timezone.dart`). A UTC time is not used
+  because Apple Reminders labels it "GMT" and shows the wrong clock time; a zone
+  also keeps a repeat's 8am at 8am across daylight saving.
+- **Zone must be one the database knows.** Dart does not expose the device's
+  IANA id, so `device_time_zone.dart` infers it in pure Dart (no plugin): the
+  zones whose UTC offsets match the device's over the next few years, daylight
+  saving included. Zones with the same rules give the same times; the device's
+  own zone name (`W. Australia Standard Time` from `windows_time_zones.dart`, or
+  an abbreviation such as `AWST`) only picks the right city among them (Perth
+  rather than Hong Kong, both UTC+8). If no zone can be resolved, or the device
+  is on UTC, timed dues are written as UTC (`DUE:…Z`) instead of with an invalid
+  `TZID`. The zone is read once per run; a device zone change needs a restart.
+- **A reminder is an offset from a timed due.** Written as
+  `TRIGGER;RELATED=END:-PT15M` (`PT0S` at the due time), which Thunderbird,
+  Betterbird and Apple Reminders show as "at due time" / "15 minutes before"
+  rather than a custom date, and which repeats with each occurrence of a
+  repeating task. The offset is hours, minutes and seconds only, never days, so
+  it is the exact instant the user chose across a daylight-saving change. Orlin
+  still stores the reminder as an absolute time and turns it into an offset on
+  write; relative triggers from other apps were already read the same way.
+- **Absolute alarm triggers are UTC.** With no due, or a date-only one (no time
+  to measure from), `TRIGGER;VALUE=DATE-TIME:…Z`, never with a `TZID` (§3.8.6.3).
+- **Date versus date-time.** A `DATE` value is a date-only due, a `DATE-TIME` a
+  timed one (see *Task*). Orlin never writes a date-only due as a midnight
+  date-time.
+- **The app's time-zone setting is display only.** Choosing System or UTC in
+  settings changes how times are shown, never what is written: a UTC instant is
+  the same whichever is chosen.
+- **`DUE` must match `DTSTART`.** RFC 5545 §3.8.2.3 requires a VTODO's `DUE` to
+  be the same kind as its `DTSTART` (date or date-time, UTC or local) and not
+  earlier. Orlin keeps the server's `DTSTART` while it is consistent with the
+  due; otherwise it replaces it with the due (a start date from another app
+  never makes Orlin's write invalid). `DURATION` is dropped when a due is
+  written, since the two must not appear together.
+- **A repeating task has a `DTSTART`.** §3.8.2.4 requires one with an `RRULE`.
+  When there is none, Orlin writes it equal to the due (as Apple Reminders
+  does). This is a deliberate small deviation: §3.8.2.3 says `DUE` must be
+  *later* than `DTSTART`, and equal is what clients accept in practice.
+- **`UNTIL` matches the start (§3.3.10).** A date-only start takes a `DATE`
+  `UNTIL`; a UTC or zoned start takes a UTC one. The repeat picker stores the
+  last day the user chose as a bare date (`UNTIL=20261225`). Sync turns it into
+  a `DATE`, or into the end of that day in the task's zone (else the device's)
+  expressed in UTC, so other apps show the same last day. Reading a UTC `UNTIL`
+  back, the picker shows the day it falls on locally.
+- **Unknown properties and components are kept.** An update re-sends the
+  server's properties Orlin does not model (see `sourceCalendarData`), every
+  `VTIMEZONE` (a kept property may name its `TZID`), and every alarm except the
+  one Orlin shows as the reminder (the last with a `TRIGGER`). An unchanged
+  reminder is re-sent exactly as received; an absolute trigger written earlier
+  with a `TZID` is repaired to UTC.
+- **Lines fold on whole characters, at 75 octets** (§3.1). Folding by UTF-16
+  units can split an emoji and corrupt the title.
+- **`SEQUENCE` is not changed.** RFC 5545 §3.8.7.4 ties it to an organizer
+  making a significant revision; a personal task has no organizer, and the
+  server's value is sent back as received.
 
 Server compatibility should be tested against at least:
 

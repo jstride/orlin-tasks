@@ -350,7 +350,291 @@ END:VCALENDAR</c:calendar-data>
     final floating = tasks.singleWhere((task) => task.uid == 'floating');
 
     expect(beach.dueAt, DateTime.utc(2026, 6, 27));
+    // 08:00 in Perth is midnight UTC, but it has a time: it is not a date.
+    expect(beach.dueIsDateOnly, isFalse);
     expect(floating.dueAt, DateTime(2026, 6, 27, 8).toUtc());
+    expect(floating.dueIsDateOnly, isFalse);
+  });
+
+  test(
+    'ignores malformed optional vtodo dates without failing refresh',
+    () async {
+      const calendarData = '''BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:task-with-bad-dates
+SUMMARY:Task with malformed dates
+DTSTAMP:20260620T100000Z
+CREATED:2026ABCD
+LAST-MODIFIED:202606XXT130000Z
+DUE:202606XXT090000Z
+COMPLETED:NOTADATE
+BEGIN:VALARM
+TRIGGER:20260623T08XX00Z
+ACTION:DISPLAY
+END:VALARM
+END:VTODO
+END:VCALENDAR''';
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          return http.Response('''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response>
+    <d:href>/calendars/demo/tasks/bad-dates.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"etag-bad-dates"</d:getetag>
+        <c:calendar-data>$calendarData</c:calendar-data>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+</d:multistatus>
+''', 207);
+        }),
+      );
+
+      final result = await service.loadTasks(
+        accountId: 'account-1',
+        collections: [
+          TaskCollection(
+            collectionId: 'collection-1',
+            accountId: 'account-1',
+            displayName: 'Tasks',
+            collectionUrl: Uri.parse(
+              'https://example.com/calendars/demo/tasks/',
+            ),
+          ),
+        ],
+        username: 'demo',
+        password: 'secret',
+      );
+
+      final task = (result as Success<List<Task>>).value.single;
+      expect(task.createdAt, DateTime.utc(2026, 6, 20, 10));
+      expect(task.updatedAt, task.createdAt);
+      expect(task.dueAt, isNull);
+      expect(task.completedAt, isNull);
+      expect(task.reminderAt, isNull);
+      expect(task.sourceCalendarData, calendarData);
+    },
+  );
+
+  test(
+    'resolves END alarms from DTSTART and DURATION with folded properties',
+    () async {
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          return http.Response('''
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+<d:response><d:href>/tasks/duration.ics</d:href><d:propstat><d:prop>
+<c:calendar-data>BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:duration-task
+DTSTART;TZID=Australia/Perth:20261120T100000
+DURATION:PT2H
+BEGIN:VALARM
+TRIGGER;RELATED=END:
+ -PT30M
+END:VALARM
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+</d:prop></d:propstat></d:response></d:multistatus>''', 207);
+        }),
+      );
+      final result = await service.loadTasks(
+        accountId: 'account-1',
+        collections: [
+          TaskCollection(
+            collectionId: 'collection-1',
+            accountId: 'account-1',
+            displayName: 'Tasks',
+            collectionUrl: Uri.parse('https://example.com/tasks/'),
+          ),
+        ],
+        username: 'test',
+        password: 'test',
+      );
+      final task = (result as Success<List<Task>>).value.single;
+      expect(task.reminderAt, DateTime.utc(2026, 11, 20, 3, 30));
+      expect(
+        hasResolvableCalDavRelativeReminder(task.sourceCalendarData!),
+        isTrue,
+      );
+    },
+  );
+
+  test('resolves nominal duration days across daylight saving', () async {
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        return http.Response('''
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+<d:response><d:href>/tasks/duration.ics</d:href><d:propstat><d:prop>
+<c:calendar-data>BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:duration-task
+DTSTART;TZID=Europe/London:20260328T100000
+DURATION:P1D
+BEGIN:VALARM
+TRIGGER;RELATED=END:
+ -PT30M
+END:VALARM
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+</d:prop></d:propstat></d:response></d:multistatus>''', 207);
+      }),
+    );
+    final result = await service.loadTasks(
+      accountId: 'account-1',
+      collections: [
+        TaskCollection(
+          collectionId: 'collection-1',
+          accountId: 'account-1',
+          displayName: 'Tasks',
+          collectionUrl: Uri.parse('https://example.com/tasks/'),
+        ),
+      ],
+      username: 'test',
+      password: 'test',
+    );
+    final task = (result as Success<List<Task>>).value.single;
+    expect(task.reminderAt, DateTime.utc(2026, 3, 29, 8, 30));
+    expect(
+      hasResolvableCalDavRelativeReminder(task.sourceCalendarData!),
+      isTrue,
+    );
+  });
+
+  test('resolves nominal days with supported timezone aliases', () async {
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        return http.Response('''
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+<d:response><d:href>/tasks/duration.ics</d:href><d:propstat><d:prop>
+<c:calendar-data>BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:duration-task
+DTSTART;TZID=AWST:20260328T100000
+DURATION:P1D
+BEGIN:VALARM
+TRIGGER;RELATED=END:
+ -PT30M
+END:VALARM
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+</d:prop></d:propstat></d:response></d:multistatus>''', 207);
+      }),
+    );
+    final result = await service.loadTasks(
+      accountId: 'account-1',
+      collections: [
+        TaskCollection(
+          collectionId: 'collection-1',
+          accountId: 'account-1',
+          displayName: 'Tasks',
+          collectionUrl: Uri.parse('https://example.com/tasks/'),
+        ),
+      ],
+      username: 'test',
+      password: 'test',
+    );
+    final task = (result as Success<List<Task>>).value.single;
+    expect(task.reminderAt, DateTime.utc(2026, 3, 29, 1, 30));
+    expect(
+      hasResolvableCalDavRelativeReminder(task.sourceCalendarData!),
+      isTrue,
+    );
+  });
+
+  test('relative reminder recovery rejects unsupported and invalid anchors', () {
+    for (final fields in [
+      'DURATION:PT2H',
+      'DTSTART:invalid\nDURATION:PT2H',
+      'DTSTART:20261120T100000Z\nDURATION:garbage',
+      'DTSTART:20261120T100000Z\nDURATION:P999999999999999999999999W',
+      'DTSTART:20261120T100000Z\nDURATION:-PT2H',
+    ]) {
+      expect(
+        hasResolvableCalDavRelativeReminder(
+          'BEGIN:VCALENDAR\nBEGIN:VTODO\n$fields\nBEGIN:VALARM\nTRIGGER;RELATED=END:-PT30M\nEND:VALARM\nEND:VTODO\nEND:VCALENDAR',
+        ),
+        isFalse,
+      );
+    }
+  });
+
+  test('resolves relative vtodo alarm durations to editable times', () async {
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        return http.Response('''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <d:response>
+    <d:href>/calendars/demo/tasks/relative-end.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <c:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:relative-end
+SUMMARY:Relative end alarm
+DUE;TZID=Australia/Perth:20261117T090000
+BEGIN:VALARM
+ACTION:DISPLAY
+TRIGGER;RELATED=END:PT80172S
+END:VALARM
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+  <d:response>
+    <d:href>/calendars/demo/tasks/relative-start.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <c:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:relative-start
+SUMMARY:Relative start alarm
+DTSTART:20261120T100000Z
+BEGIN:VALARM
+ACTION:DISPLAY
+TRIGGER:-P1DT2H30M
+END:VALARM
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+      </d:prop>
+    </d:propstat>
+  </d:response>
+</d:multistatus>
+''', 207);
+      }),
+    );
+
+    final result = await service.loadTasks(
+      accountId: 'account-1',
+      collections: [
+        TaskCollection(
+          collectionId: 'collection-1',
+          accountId: 'account-1',
+          displayName: 'Tasks',
+          collectionUrl: Uri.parse('https://example.com/calendars/demo/tasks/'),
+        ),
+      ],
+      username: 'demo',
+      password: 'secret',
+    );
+
+    final tasks = (result as Success<List<Task>>).value;
+    expect(
+      tasks.singleWhere((task) => task.uid == 'relative-end').reminderAt,
+      DateTime.utc(2026, 11, 17, 23, 16, 12),
+    );
+    expect(
+      tasks.singleWhere((task) => task.uid == 'relative-start').reminderAt,
+      DateTime.utc(2026, 11, 19, 7, 30),
+    );
   });
 
   test('creates vtodo tasks with safe PUT serialization', () async {
@@ -399,21 +683,25 @@ END:VCALENDAR</c:calendar-data>
     expect(capturedRequest.body, contains('UID:task-1'));
     expect(capturedRequest.body, contains('SUMMARY:Draft roadmap'));
     expect(capturedRequest.body, contains(r'DESCRIPTION:Line one\nLine two'));
+    // A repeating task keeps its zone, so the object must carry the VTIMEZONE
+    // that its TZID refers to (RFC 5545 §3.2.19).
     expect(
       capturedRequest.body,
       contains('DUE;TZID=Australia/Perth:20260624T220000'),
     );
+    expect(capturedRequest.body, contains('BEGIN:VTIMEZONE'));
+    expect(capturedRequest.body, contains('TZID:Australia/Perth'));
+    expect(
+      capturedRequest.body.indexOf('BEGIN:VTIMEZONE'),
+      lessThan(capturedRequest.body.indexOf('BEGIN:VTODO')),
+    );
     expect(capturedRequest.body, contains('RRULE:FREQ=WEEKLY'));
     expect(capturedRequest.body, contains('PRIORITY:1'));
     expect(capturedRequest.body, contains('BEGIN:VALARM'));
-    expect(
-      capturedRequest.body,
-      contains('TRIGGER;TZID=Australia/Perth;VALUE=DATE-TIME:20260624T170000'),
-    );
-    expect(
-      capturedRequest.body,
-      isNot(contains('TRIGGER;VALUE=DATE-TIME:20260624T090000Z')),
-    );
+    // With a timed due the reminder is an offset from it (14:00Z due, 09:00Z
+    // reminder); an absolute trigger would have to be UTC, never a TZID.
+    expect(capturedRequest.body, contains('TRIGGER;RELATED=END:-PT5H'));
+    expect(capturedRequest.body, isNot(contains('TRIGGER;TZID')));
 
     final success = result as Success<Task>;
     expect(success.value.syncStatus, TaskSyncStatus.synced);
@@ -446,6 +734,7 @@ END:VCALENDAR</c:calendar-data>
           title: 'Sort donated books',
           status: TaskStatus.needsAction,
           dueAt: DateTime.utc(2026, 7, 3),
+          dueIsDateOnly: true,
           createdAt: now,
           updatedAt: now,
           syncStatus: TaskSyncStatus.pendingCreate,
@@ -462,6 +751,117 @@ END:VCALENDAR</c:calendar-data>
 
       expect(capturedRequest.body, contains('DUE;VALUE=DATE:20260703'));
       expect(capturedRequest.body, isNot(contains('DUE:20260703T000000Z')));
+    },
+  );
+
+  test('reads DATE dues as date-only and DATE-TIME dues as timed', () async {
+    String todo(String uid, String due) =>
+        '''
+  <d:response>
+    <d:href>/calendars/demo/tasks/$uid.ics</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:getetag>"etag-$uid"</d:getetag>
+        <c:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:$uid
+SUMMARY:$uid
+$due
+CREATED:20260620T100000Z
+LAST-MODIFIED:20260622T130000Z
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+      </d:prop>
+    </d:propstat>
+  </d:response>''';
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        return http.Response('''
+<?xml version="1.0" encoding="utf-8" ?>
+<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+${todo('value-date', 'DUE;VALUE=DATE:20260703')}
+${todo('bare-date', 'DUE:20260703')}
+${todo('utc-midnight', 'DUE:20260703T000000Z')}
+${todo('perth-8am', 'DUE;TZID=Australia/Perth:20260703T080000')}
+${todo('no-due', 'PRIORITY:5')}
+</d:multistatus>
+''', 207);
+      }),
+    );
+
+    final result = await service.loadTasks(
+      accountId: 'account-1',
+      collections: [
+        TaskCollection(
+          collectionId: 'collection-1',
+          accountId: 'account-1',
+          displayName: 'Tasks',
+          collectionUrl: Uri.parse('https://example.com/calendars/demo/tasks/'),
+        ),
+      ],
+      username: 'demo',
+      password: 'secret',
+    );
+
+    final tasks = {
+      for (final task in (result as Success<List<Task>>).value) task.uid: task,
+    };
+    expect(tasks['value-date']!.dueIsDateOnly, isTrue);
+    expect(tasks['value-date']!.dueAt, DateTime.utc(2026, 7, 3));
+    expect(tasks['bare-date']!.dueIsDateOnly, isTrue);
+    // A DATE-TIME at exactly 00:00Z is still a time, not a date.
+    expect(tasks['utc-midnight']!.dueIsDateOnly, isFalse);
+    expect(tasks['utc-midnight']!.dueAt, DateTime.utc(2026, 7, 3));
+    expect(tasks['perth-8am']!.dueIsDateOnly, isFalse);
+    expect(tasks['perth-8am']!.dueAt, DateTime.utc(2026, 7, 3));
+    expect(tasks['no-due']!.dueAt, isNull);
+    expect(tasks['no-due']!.dueIsDateOnly, isFalse);
+  });
+
+  test(
+    'a timed due at 00:00 UTC keeps its time when written to the server',
+    () async {
+      late http.Request capturedRequest;
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          capturedRequest = request;
+          return http.Response('', 201, headers: {'etag': '"etag-created"'});
+        }),
+        localTimeZoneId: 'Australia/Perth',
+      );
+      final now = DateTime.utc(2026, 6, 23, 10);
+
+      await service.createTask(
+        task: Task(
+          localId: 'local-1',
+          accountId: 'account-1',
+          collectionId: 'collection-1',
+          uid: 'task-perth-8am',
+          title: 'Early start',
+          status: TaskStatus.needsAction,
+          // 08:00 AWST is exactly 00:00 UTC.
+          dueAt: DateTime.utc(2026, 7, 3),
+          createdAt: now,
+          updatedAt: now,
+          syncStatus: TaskSyncStatus.pendingCreate,
+        ),
+        collection: TaskCollection(
+          collectionId: 'collection-1',
+          accountId: 'account-1',
+          displayName: 'Tasks',
+          collectionUrl: Uri.parse('https://example.com/calendars/demo/tasks/'),
+        ),
+        username: 'demo',
+        password: 'secret',
+      );
+
+      // Written as wall-clock time in the device zone, never as a DATE.
+      expect(
+        capturedRequest.body,
+        contains('DUE;TZID=Australia/Perth:20260703T080000'),
+      );
+      expect(capturedRequest.body, isNot(contains('VALUE=DATE:')));
     },
   );
 

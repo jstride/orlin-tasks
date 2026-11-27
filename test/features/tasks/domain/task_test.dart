@@ -46,4 +46,48 @@ void main() {
     expect(updated.etag, task.etag);
     expect(updated.syncStatus, TaskSyncStatus.pendingUpdate);
   });
+
+  group('due date-only flag', () {
+    final now = DateTime.utc(2026, 1, 1);
+    Task base({DateTime? dueAt, bool dateOnly = false}) => Task(
+      localId: 'local-1',
+      accountId: 'account-1',
+      collectionId: 'collection-1',
+      uid: 'uid-1',
+      title: 'Pay rent',
+      status: TaskStatus.needsAction,
+      dueAt: dueAt,
+      dueIsDateOnly: dateOnly,
+      createdAt: now,
+      updatedAt: now,
+      syncStatus: TaskSyncStatus.synced,
+    );
+
+    test('is timed by default', () {
+      expect(base(dueAt: DateTime.utc(2026, 7, 3)).dueIsDateOnly, isFalse);
+    });
+
+    test('is kept when other fields change', () {
+      final task = base(dueAt: DateTime.utc(2026, 7, 3), dateOnly: true);
+      expect(task.copyWith(title: 'Pay rent today').dueIsDateOnly, isTrue);
+    });
+
+    test('a new due value is timed unless the caller says it is a date', () {
+      final task = base(dueAt: DateTime.utc(2026, 7, 3), dateOnly: true);
+      final moved = task.copyWith(dueAt: DateTime.utc(2026, 7, 4, 9));
+      expect(moved.dueIsDateOnly, isFalse);
+      final movedDay = task.copyWith(
+        dueAt: DateTime.utc(2026, 7, 4),
+        dueIsDateOnly: true,
+      );
+      expect(movedDay.dueIsDateOnly, isTrue);
+    });
+
+    test('clearing the due date clears the flag', () {
+      final task = base(dueAt: DateTime.utc(2026, 7, 3), dateOnly: true);
+      final cleared = task.copyWith(clearDueAt: true);
+      expect(cleared.dueAt, isNull);
+      expect(cleared.dueIsDateOnly, isFalse);
+    });
+  });
 }

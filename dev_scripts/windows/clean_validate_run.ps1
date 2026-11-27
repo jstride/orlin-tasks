@@ -11,7 +11,8 @@ param(
     [switch]$ResetAppData,
     [switch]$StopDevProcesses,
     [switch]$UseDevCredentials,
-    [switch]$LiveCalDavTests
+    [switch]$LiveCalDavTests,
+    [switch]$SkipLiveCalDavTests
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,6 +27,10 @@ if ($RunMode -eq "release") {
 
 if ($UseDevCredentials -and $RunMode -ne "debug") {
     throw "Local dev credential prefill is debug-only and cannot be used with -RunMode $RunMode."
+}
+
+if ($LiveCalDavTests -and $SkipLiveCalDavTests) {
+    throw "-LiveCalDavTests and -SkipLiveCalDavTests cannot be used together."
 }
 
 if (-not [string]::IsNullOrWhiteSpace($WindowsTargetPlatform)) {
@@ -123,18 +128,56 @@ function Get-CredentialDefineArgs {
     )
 }
 
+$liveCalDavEnvironmentNames = @(
+    "ORLIN_RUN_LIVE_CALDAV",
+    "ORLIN_LIVE_CALDAV_CREDENTIALS_FILE"
+)
+
+# Sets up the live CalDAV smoke test for the test run and returns the previous
+# values so Restore-LiveCalDavTestEnvironment can put them back. Environment
+# variables set by a script outlive it in the calling terminal, so without the
+# restore a later plain `flutter test` would also hit the live server.
+#
+# Default: the live tests run when .env.credentials.testing exists.
+# -SkipLiveCalDavTests turns them off, even if the file exists or the variables
+# were already set. -LiveCalDavTests fails fast if the file is missing.
 function Enable-LiveCalDavTestCredentials {
+    $previous = @{}
+    foreach ($name in $liveCalDavEnvironmentNames) {
+        $previous[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+    }
+
+    if ($SkipLiveCalDavTests) {
+        Write-Host "Skipping live CalDAV smoke tests (-SkipLiveCalDavTests)."
+        foreach ($name in $liveCalDavEnvironmentNames) {
+            [Environment]::SetEnvironmentVariable($name, $null, "Process")
+        }
+        return $previous
+    }
+
     $path = Join-Path $repoRoot ".env.credentials.testing"
     if (-not (Test-Path -LiteralPath $path)) {
         if ($LiveCalDavTests) {
             throw "Missing .env.credentials.testing. Copy .env.credentials.testing.example and fill it locally, or remove -LiveCalDavTests."
         }
-        return
+        return $previous
     }
 
-    Write-Host "Using .env.credentials.testing for optional live CalDAV smoke tests."
+    Write-Host "Using .env.credentials.testing for optional live CalDAV smoke tests (pass -SkipLiveCalDavTests to leave them out)."
     $env:ORLIN_RUN_LIVE_CALDAV = "true"
     $env:ORLIN_LIVE_CALDAV_CREDENTIALS_FILE = $path
+    return $previous
+}
+
+function Restore-LiveCalDavTestEnvironment {
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Previous
+    )
+
+    foreach ($name in $liveCalDavEnvironmentNames) {
+        [Environment]::SetEnvironmentVariable($name, $Previous[$name], "Process")
+    }
 }
 
 function Stop-WindowsDevProcesses {
@@ -352,13 +395,17 @@ the latest release.
 Write-Host "Running analyzer..."
 flutter analyze
 
-Enable-LiveCalDavTestCredentials
-
-if ($SkipTests) {
-    Write-Host "Skipping tests."
-} else {
-    Write-Host "Running tests..."
-    flutter test
+$previousLiveCalDavEnvironment = Enable-LiveCalDavTestCredentials
+try {
+    if ($SkipTests) {
+        Write-Host "Skipping tests."
+    } else {
+        Write-Host "Running tests..."
+        flutter test
+    }
+}
+finally {
+    Restore-LiveCalDavTestEnvironment -Previous $previousLiveCalDavEnvironment
 }
 
 Write-Host "Launching $Target $RunMode build..."

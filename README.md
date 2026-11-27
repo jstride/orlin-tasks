@@ -410,6 +410,21 @@ file and fail fast if it is missing:
 ./dev_scripts/bash/clean_validate_run.sh windows --live-caldav-tests
 ```
 
+To leave the live smoke test out even though `.env.credentials.testing` exists,
+pass the opt-out switch. It also overrides `ORLIN_RUN_LIVE_CALDAV` if you had
+already set it, and it cannot be combined with the switch above:
+
+```powershell
+.\dev_scripts\windows\clean_validate_run.ps1 -Target windows -SkipLiveCalDavTests
+```
+
+```bash
+./dev_scripts/bash/clean_validate_run.sh windows --skip-live-caldav-tests
+```
+
+The Windows script sets the live-test variables only for the test run and then
+restores them, so they do not stay set in your terminal afterwards.
+
 These local scripts reject release mode. Use the Windows Release Build commands
 above for release bundles and production promotion.
 

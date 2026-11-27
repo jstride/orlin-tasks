@@ -32,7 +32,27 @@ class FlutterLocalTaskNotificationGateway implements TaskNotificationGateway {
   final Map<int, Timer> _windowsAuditTimers = {};
 
   Future<Result<void>>? _initialization;
-  bool _permissionRequested = false;
+  Future<Result<void>>? _permissionRequest;
+  bool get _isApple =>
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.macOS;
+
+  Failure<void> _appleFailure(String stage, Object error) {
+    // Exception messages can contain external data. Log only safe diagnostics.
+    final code = error is PlatformException ? ' code=${error.code}' : '';
+    _log.warning(
+      'Apple notification $stage failed type=${error.runtimeType}$code',
+    );
+    return Failure(
+      AppError(
+        code: AppErrorCode.unknown,
+        message: stage == 'initialization'
+            ? 'Could not initialise notifications.'
+            : 'Could not request notification permission. Please try again.',
+        cause: error,
+      ),
+    );
+  }
 
   @override
   Future<Result<void>> prepareForReminders() async {
@@ -47,16 +67,17 @@ class FlutterLocalTaskNotificationGateway implements TaskNotificationGateway {
   }
 
   @override
-  Future<Result<void>> requestPermissionIfNeeded() async {
+  Future<Result<void>> requestPermissionIfNeeded() {
+    return _permissionRequest ??= _requestPermission().whenComplete(() {
+      _permissionRequest = null;
+    });
+  }
+
+  Future<Result<void>> _requestPermission() async {
     final initialized = await _ensureInitialized();
     if (initialized case Failure(:final error)) {
       return Failure(error);
     }
-    if (_permissionRequested) {
-      return const Success(null);
-    }
-    _permissionRequested = true;
-
     try {
       final granted = switch (defaultTargetPlatform) {
         TargetPlatform.android =>
@@ -71,31 +92,41 @@ class FlutterLocalTaskNotificationGateway implements TaskNotificationGateway {
               .resolvePlatformSpecificImplementation<
                 IOSFlutterLocalNotificationsPlugin
               >()
-              ?.requestPermissions(alert: true, badge: false, sound: true)
-              .timeout(_pluginTimeout),
+              // The native prompt waits for a human response, with no deadline.
+              ?.requestPermissions(alert: true, badge: false, sound: true),
         TargetPlatform.macOS =>
           await _plugin
               .resolvePlatformSpecificImplementation<
                 MacOSFlutterLocalNotificationsPlugin
               >()
-              ?.requestPermissions(alert: true, badge: false, sound: true)
-              .timeout(_pluginTimeout),
+              // The native prompt waits for a human response, with no deadline.
+              ?.requestPermissions(alert: true, badge: false, sound: true),
         _ => true,
       };
+      if (_isApple && granted == null) {
+        return _appleFailure('permission', StateError('No permission result'));
+      }
       if (granted == false) {
         return const Failure(
           AppError(
             code: AppErrorCode.validationFailed,
-            message: 'Notifications are disabled for orlin.',
+            message: 'Notifications are disabled for orlin. Enable access in system settings.',
           ),
         );
       }
       return const Success(null);
-    } on MissingPluginException {
-      return const Success(null);
-    } on TimeoutException {
-      return const Success(null);
+    } on MissingPluginException catch (error) {
+      return _isApple
+          ? _appleFailure('permission', error)
+          : const Success(null);
+    } on TimeoutException catch (error) {
+      return _isApple
+          ? _appleFailure('permission', error)
+          : const Success(null);
     } on Object catch (error) {
+      if (_isApple) {
+        return _appleFailure('permission', error);
+      }
       return Failure(
         AppError(
           code: AppErrorCode.unknown,
@@ -640,7 +671,15 @@ class FlutterLocalTaskNotificationGateway implements TaskNotificationGateway {
             },
           )
           .timeout(_pluginTimeout);
-      if (initialized == false) {
+      // On Apple, initialize returns the authorization result: false is
+      // expected when all permission requests above are deliberately disabled.
+      if (_isApple && initialized == null) {
+        return _appleFailure(
+          'initialization',
+          StateError('No initialization result'),
+        );
+      }
+      if (!_isApple && initialized == false) {
         return const Failure(
           AppError(
             code: AppErrorCode.unknown,
@@ -658,11 +697,18 @@ class FlutterLocalTaskNotificationGateway implements TaskNotificationGateway {
       }
       _log.info('Notification gateway initialized');
       return const Success(null);
-    } on MissingPluginException {
-      return const Success(null);
-    } on TimeoutException {
-      return const Success(null);
+    } on MissingPluginException catch (error) {
+      return _isApple
+          ? _appleFailure('initialization', error)
+          : const Success(null);
+    } on TimeoutException catch (error) {
+      return _isApple
+          ? _appleFailure('initialization', error)
+          : const Success(null);
     } on Object catch (error) {
+      if (_isApple) {
+        return _appleFailure('initialization', error);
+      }
       return Failure(
         AppError(
           code: AppErrorCode.unknown,
