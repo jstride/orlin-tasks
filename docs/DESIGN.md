@@ -2120,7 +2120,11 @@ built-ins, which give the icon-only pill + state layer for free.
     `tooltip:` for hover, `onPressed:` opens the popover) — it gets the **circular
     40dp** state layer for free; do **not** wrap it in a destination or give it a
     `StadiumBorder`.
-- **Bar** (`<600`) — one `NavigationBar`: background left at its default
+- **Bar** (`<600`) — one `NavigationBar`, **64dp tall** (M3 Expressive's
+  navigation bar height, set as `NavigationBarThemeData.height`; Flutter's 80dp
+  default is the superseded baseline bar). On iPhone the 34pt home-indicator
+  inset sits below it, and 80 + 34 left the labels floating high above the edge;
+  never add platform-specific bars to fix that. Background left at its default
   (`surfaceContainer`),
   `indicatorColor: secondaryContainer`, `indicatorShape: const StadiumBorder()`,
   `labelBehavior: NavigationDestinationLabelBehavior.alwaysShow`, same three
@@ -2633,6 +2637,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.42 | 2026-11 | **§navigation — the compact bar is 64dp (M3 Expressive), not 80.** On iPhone the home-indicator inset (34pt) is added under the bar, so the 80dp baseline bar left Today / Lists / Settings ~114pt above the screen edge, well above where an iPhone user expects them. M3 Expressive replaced that bar with a 64dp one, which Flutter has not yet adopted as its default; the theme sets it, on every platform, so nothing branches by OS. The FAB (16dp above the bar) and the 88dp scroll-end space follow the bar automatically |
 | 9.41 | 2026-11 | **§typography — even leading on every type role.** Task-row titles sat ~1.5dp low against the checkbox and list dot although all three shared one 24dp line centre: Flutter's default proportional leading puts most of a line's spare height above the glyphs. The theme now sets even leading on all fifteen roles, so text is centred in its line box app-wide (the M3/CSS model); no layout boxes moved |
 | 9.40 | 2026-11 | **§page header / §menus / §pickers — screenshot fixes, and an open task page now follows its task.** Page-header controls sharing the title's row drop 2dp onto the title's optical (x-height) centre — they sat on the cap height and read high beside "Today"; the supporting line gets 4dp under the title from its own row's spare space. The sync popover's status header was `labelSmall` (11) beside 14sp actions and truncated warnings to one line; it is now `bodyMedium`, wrapping to three lines. The Schedule picker's Time switch no longer sits 4dp inside the content edge (M3 side padding) and its row no longer leaves a 26dp gap above the time boxes. Behaviour: the compact full-screen task detail showed the copy of the task it opened with, so a new due date did not appear until you left the page, and a second edit from it sent that stale copy (old ETag → a 412 "changed on the server" warning, and other fields reverted). It now follows the live task, and detail edits apply only their own fields to the latest stored copy (ARCHITECTURE.md §conflicts) |
 | 9.39 | 2026-11 | **§task creation flow — the editor's List field leads with the list's colour dot.** It showed an outlined `primary` circle for every list (green even for a pink list, and read as an unchecked radio), and the dropdown options had no dots. The field now shows the selected list's colour dot, and every option has its own, matching the rows, chips and Lists screen (and the mute-to-theme setting) |

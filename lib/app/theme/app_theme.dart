@@ -224,7 +224,14 @@ abstract final class OrlinTheme {
         ),
       ),
 
+      // M3 Expressive's 64dp navigation bar, which replaces the original
+      // 80dp bar (Flutter still defaults to 80). The 32dp indicator, 4dp gap
+      // and 16dp label fit with 6dp spare above and below; each destination
+      // stays a full-width third, so targets remain well over 48dp. On an
+      // iPhone the home-indicator inset is added below, so the shorter bar
+      // keeps the labels close to the bottom edge (DESIGN.md §navigation).
       navigationBarTheme: NavigationBarThemeData(
+        height: 64,
         indicatorColor: cs.secondaryContainer,
         elevation: 0,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
