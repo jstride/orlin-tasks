@@ -21,6 +21,7 @@ import 'package:orlin_tasks/app/startup/today_grouping.dart';
 import 'package:orlin_tasks/app/theme/app_theme.dart';
 import 'package:orlin_tasks/app/theme/task_collection_colors.dart';
 import 'package:orlin_tasks/app/theme/theme_mode_controller.dart';
+import 'package:orlin_tasks/core/app_info/app_version.dart';
 import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/logging/app_logger.dart';
 import 'package:orlin_tasks/core/result/result.dart';
@@ -206,6 +207,12 @@ const double _pageHeaderControlOpticalDrop = 2;
 /// The space above a page header's supporting line. The line is 20 tall in its
 /// 24dp row, so this takes the row's spare space and nothing below moves.
 const double _pageHeaderSupportingGap = 4;
+
+/// Which part of a [_PageHeader] to build. A page that scrolls as one piece
+/// (a compact Settings section) pins the [chrome] row and scrolls the
+/// [titleBlock] with its content: the M3 large top app bar
+/// (DESIGN.md §page header — collapsing header).
+enum _PageHeaderPart { whole, chrome, titleBlock }
 const double _menuHeaderHeight = 36;
 
 _WindowSizeClass _windowSizeClassForWidth(double width) {
@@ -11421,46 +11428,41 @@ class _SettingsHome extends ConsumerWidget {
       _SettingsSection.about => 'About',
     };
     final selectedSupportingText = switch (selectedSection) {
-      _SettingsSection.accounts =>
-        'Connect CalDAV servers to sync your tasks and lists.',
+      _SettingsSection.accounts => 'Connect CalDAV servers to sync your tasks.',
       _SettingsSection.appearance => 'Theme, date and time, and list colours.',
       _SettingsSection.tasks => 'Defaults for how new tasks are created.',
-      _SettingsSection.notifications => 'Reminders are scheduled on this device from your task due dates and reminder times.',
-      _SettingsSection.about =>
-        'App details and local diagnostic logs for bug reports.',
+      _SettingsSection.notifications => 'Task reminders on this device.',
+      _SettingsSection.about => 'App details and diagnostic logs.',
     };
+    // Kept short enough for one line on a phone; a larger text size wraps
+    // to a second line rather than cutting the sentence off.
+    final selectedSupporting = Text(
+      selectedSupportingText,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: colorScheme.onSurfaceVariant),
+    );
+    final selectedTitleText = Text(
+      selectedTitle,
+      style: Theme.of(context).textTheme.headlineMedium,
+    );
+    final selectedTrailingActions = selectedSection == _SettingsSection.accounts
+        ? [
+            FilledButton.icon(
+              onPressed: onAddAccount,
+              icon: const Icon(Symbols.add),
+              label: const Text('Add account'),
+            ),
+          ]
+        : const <Widget>[];
     final selectedPage = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _PageHeader(
-          leading: !hasDetailPane && isSectionOpen
-              ? IconButton(
-                  key: const ValueKey('settings-section-back'),
-                  tooltip: 'Back to settings',
-                  onPressed: onSectionBack,
-                  icon: const Icon(Symbols.arrow_back),
-                )
-              : null,
-          title: Text(
-            selectedTitle,
-            style: Theme.of(context).textTheme.headlineMedium,
-          ),
-          supporting: Text(
-            selectedSupportingText,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: colorScheme.onSurfaceVariant),
-          ),
-          trailingActions: selectedSection == _SettingsSection.accounts
-              ? [
-                  FilledButton.icon(
-                    onPressed: onAddAccount,
-                    icon: const Icon(Symbols.add),
-                    label: const Text('Add account'),
-                  ),
-                ]
-              : const [],
+          title: selectedTitleText,
+          supporting: selectedSupporting,
+          trailingActions: selectedTrailingActions,
         ),
         const SizedBox(height: 28),
         selectedContent,
@@ -11529,21 +11531,13 @@ class _SettingsHome extends ConsumerWidget {
         );
       }
 
-      return Align(
-        alignment: Alignment.topLeft,
-        child: SingleChildScrollView(
-          key: const ValueKey('settings-section-page'),
-          padding: EdgeInsets.fromLTRB(
-            kAppHorizontalContentMargin,
-            0,
-            kAppHorizontalContentMargin,
-            _pageBottomPadding(context),
-          ),
-          child: ContentWidthConstraint(
-            contentKey: const ValueKey('settings-detail-content'),
-            child: selectedPage,
-          ),
-        ),
+      return _CollapsingSettingsSectionPage(
+        title: selectedTitle,
+        titleText: selectedTitleText,
+        supporting: selectedSupporting,
+        trailingActions: selectedTrailingActions,
+        onBack: onSectionBack,
+        content: selectedContent,
       );
     }
 
@@ -12322,55 +12316,14 @@ class _SyncRefreshSettingsPanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 20),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              // Where the segments don't fit, use a menu (DESIGN.md
-              // §settings) rather than shrinking the labels, which would also
-              // defeat the system text size.
-              if (constraints.maxWidth < _refreshSegmentsWidth(context)) {
-                return DropdownButtonFormField<AppRefreshInterval>(
-                  key: const ValueKey('periodic-refresh-menu'),
-                  initialValue: refreshInterval,
-                  decoration: const InputDecoration(
-                    filled: true,
-                    labelText: 'Refresh every',
-                  ),
-                  items: [
-                    for (final interval in AppRefreshInterval.values)
-                      DropdownMenuItem(
-                        value: interval,
-                        child: Text(interval.label),
-                      ),
-                  ],
-                  onChanged: (interval) {
-                    if (interval != null) {
-                      onRefreshIntervalChanged(interval);
-                    }
-                  },
-                );
-              }
-              return Align(
-                alignment: Alignment.centerLeft,
-                child: SegmentedButton<AppRefreshInterval>(
-                  key: const ValueKey('periodic-refresh-segments'),
-                  segments: [
-                    for (final interval in AppRefreshInterval.values)
-                      ButtonSegment(
-                        value: interval,
-                        label: Text(
-                          interval.label,
-                          maxLines: 1,
-                          softWrap: false,
-                        ),
-                      ),
-                  ],
-                  selected: {refreshInterval},
-                  onSelectionChanged: (selection) {
-                    onRefreshIntervalChanged(selection.single);
-                  },
-                ),
-              );
-            },
+          _SegmentsOrMenu<AppRefreshInterval>(
+            segmentsKey: const ValueKey('periodic-refresh-segments'),
+            menuKey: const ValueKey('periodic-refresh-menu'),
+            menuLabel: 'Refresh every',
+            values: AppRefreshInterval.values,
+            labelOf: (interval) => interval.label,
+            selected: refreshInterval,
+            onChanged: onRefreshIntervalChanged,
           ),
         ],
       ),
@@ -12378,27 +12331,96 @@ class _SyncRefreshSettingsPanel extends StatelessWidget {
   }
 }
 
-/// Natural width of the periodic-refresh segmented button. Segments are equal
-/// width, so it is the widest label (measured in the real font at the current
-/// text scale) plus each segment's fixed chrome, times the segment count.
-double _refreshSegmentsWidth(BuildContext context) {
-  // 12dp padding each side, the 18dp selected check and its 8dp gap, and the
-  // 1dp divider, with a few dp of slack for rounding.
-  const segmentChrome = 56.0;
-  final style = Theme.of(context).textTheme.labelLarge;
-  final textScaler = MediaQuery.textScalerOf(context);
-  var widestLabel = 0.0;
-  for (final interval in AppRefreshInterval.values) {
-    final painter = TextPainter(
-      text: TextSpan(text: interval.label, style: style),
-      textDirection: TextDirection.ltr,
-      textScaler: textScaler,
-      maxLines: 1,
-    )..layout();
-    widestLabel = math.max(widestLabel, painter.width);
-    painter.dispose();
+/// A single choice drawn as a segmented button where every segment's label
+/// fits on one line, and as a menu field where it doesn't (phones, larger
+/// text sizes). Labels are never shrunk or wrapped: a `FittedBox` shrinks only
+/// the selected label (its check takes the room) and also defeats the system
+/// text size, and a wrapped label turns "At due time" into a three-line
+/// column (DESIGN.md §settings — segmented buttons).
+class _SegmentsOrMenu<T> extends StatelessWidget {
+  const _SegmentsOrMenu({
+    required this.segmentsKey,
+    required this.menuKey,
+    required this.menuLabel,
+    required this.values,
+    required this.labelOf,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final Key segmentsKey;
+  final Key menuKey;
+  final String menuLabel;
+  final List<T> values;
+  final String Function(T value) labelOf;
+  final T selected;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < _segmentsNaturalWidth(context)) {
+          return DropdownButtonFormField<T>(
+            key: menuKey,
+            initialValue: selected,
+            isExpanded: true,
+            decoration: InputDecoration(filled: true, labelText: menuLabel),
+            items: [
+              for (final value in values)
+                DropdownMenuItem(
+                  value: value,
+                  child: Text(labelOf(value), overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (value) {
+              if (value != null) {
+                onChanged(value);
+              }
+            },
+          );
+        }
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: SegmentedButton<T>(
+            key: segmentsKey,
+            segments: [
+              for (final value in values)
+                ButtonSegment(
+                  value: value,
+                  label: Text(labelOf(value), maxLines: 1, softWrap: false),
+                ),
+            ],
+            selected: {selected},
+            onSelectionChanged: (selection) => onChanged(selection.single),
+          ),
+        );
+      },
+    );
   }
-  return AppRefreshInterval.values.length * (widestLabel + segmentChrome);
+
+  /// Segments are equal width, so the natural width is the widest label
+  /// (measured in the real font at the current text scale) plus each
+  /// segment's fixed chrome, times the segment count.
+  double _segmentsNaturalWidth(BuildContext context) {
+    // 12dp padding each side, the 18dp selected check and its 8dp gap, and
+    // the 1dp divider, with a few dp of slack for rounding.
+    const segmentChrome = 56.0;
+    final style = Theme.of(context).textTheme.labelLarge;
+    final textScaler = MediaQuery.textScalerOf(context);
+    var widestLabel = 0.0;
+    for (final value in values) {
+      final painter = TextPainter(
+        text: TextSpan(text: labelOf(value), style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: textScaler,
+        maxLines: 1,
+      )..layout();
+      widestLabel = math.max(widestLabel, painter.width);
+      painter.dispose();
+    }
+    return values.length * (widestLabel + segmentChrome);
+  }
 }
 
 class _SettingsSymbolBlock extends StatelessWidget {
@@ -12587,7 +12609,6 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
   late TimeOfDay _afternoon;
   late TimeOfDay _evening;
   String? _errorText;
-  var _isSavingQuickSet = false;
   var _isSavingDefault = false;
 
   @override
@@ -12608,6 +12629,9 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
     _morning = widget.preferences.morningTime;
     _afternoon = widget.preferences.afternoonTime;
     _evening = widget.preferences.eveningTime;
+    // Stored times from an older build or another device can be out of
+    // range; show that straight away rather than waiting for an edit.
+    _errorText = _quickSetDraftIsValid ? null : _quickSetValidationMessage();
   }
 
   @override
@@ -12631,22 +12655,29 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
               const _SettingsPanelHeading(
                 icon: Symbols.checklist,
                 title: 'Default list',
-                subtitle: 'Used when the FAB or quick-add has no single list already in view.',
+                subtitle: "Where new tasks go when you're not viewing a single list.",
               ),
               const SizedBox(height: 20),
               DropdownButtonFormField<String?>(
                 key: const ValueKey('tasks-default-list-field'),
                 initialValue: selectedDefault,
+                isExpanded: true,
                 decoration: const InputDecoration(filled: true),
                 items: [
                   const DropdownMenuItem<String?>(
                     value: null,
-                    child: Text('Last used (no default)'),
+                    child: Text(
+                      'Last used (no default)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   for (final collection in widget.collections)
                     DropdownMenuItem<String?>(
                       value: collection.collectionId,
-                      child: Text(collection.displayName),
+                      child: Text(
+                        collection.displayName,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                 ],
                 onChanged: _isSavingDefault ? null : _saveDefaultCollection,
@@ -12672,7 +12703,7 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
                 value: _morning,
                 formattedValue: _formatTime(_morning),
                 hasError: _errorText != null && _morning.hour >= 12,
-                onChanged: (value) => setState(() => _morning = value),
+                onChanged: (value) => _changeQuickSetTime(() => _morning = value),
               ),
               const SizedBox(height: 8),
               _TaskQuickSetRow(
@@ -12684,7 +12715,7 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
                 hasError:
                     _errorText != null &&
                     (_afternoon.hour < 12 || _afternoon.hour >= 18),
-                onChanged: (value) => setState(() => _afternoon = value),
+                onChanged: (value) => _changeQuickSetTime(() => _afternoon = value),
               ),
               const SizedBox(height: 8),
               _TaskQuickSetRow(
@@ -12694,7 +12725,7 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
                 value: _evening,
                 formattedValue: _formatTime(_evening),
                 hasError: _errorText != null && _evening.hour < 18,
-                onChanged: (value) => setState(() => _evening = value),
+                onChanged: (value) => _changeQuickSetTime(() => _evening = value),
               ),
               if (_errorText != null) ...[
                 const SizedBox(height: 10),
@@ -12707,32 +12738,11 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
               ],
               const SizedBox(height: 14),
               _SettingsProse(
-                "Today's Overdue/Morning/Afternoon/Evening grouping thresholds (12:00, 18:00) are fixed and don't change with these.",
+                'Today still splits the day at ${_formatTime(const TimeOfDay(hour: 12, minute: 0))} '
+                'and ${_formatTime(const TimeOfDay(hour: 18, minute: 0))}, '
+                'whatever you choose here.',
                 contentKey: const ValueKey('tasks-grouping-thresholds-copy'),
                 textStyle: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 14),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton(
-                  key: const ValueKey('tasks-quick-set-save'),
-                  onPressed: _isSavingQuickSet ? null : _saveQuickSetTimes,
-                  child: AnimatedSwitcher(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : OrlinMotion.state,
-                    child: _isSavingQuickSet
-                        ? const SizedBox.square(
-                            key: ValueKey('tasks-quick-set-saving'),
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text(
-                            'Save',
-                            key: ValueKey('tasks-quick-set-save-label'),
-                          ),
-                  ),
-                ),
               ),
             ],
           ),
@@ -12744,10 +12754,21 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
   String _formatTime(TimeOfDay time) =>
       _quickTimeLabel(widget.dateTimeFormatter, time.hour, time.minute);
 
-  Future<void> _saveQuickSetTimes() async {
-    setState(() {
-      _isSavingQuickSet = true;
-    });
+  bool get _quickSetDraftIsValid =>
+      _morning.hour < 12 &&
+      _afternoon.hour >= 12 &&
+      _afternoon.hour < 18 &&
+      _evening.hour >= 18;
+
+  /// Settings apply as soon as they change, like every other settings page
+  /// (DESIGN.md §settings — one save model). A time outside its part of the
+  /// day stays on screen, marked as an error and unsaved, until it is fixed.
+  Future<void> _changeQuickSetTime(VoidCallback change) async {
+    setState(change);
+    if (!_quickSetDraftIsValid) {
+      setState(() => _errorText = _quickSetValidationMessage());
+      return;
+    }
     final saved = await widget.onQuickSetTimesChanged(
       morning: _morning,
       afternoon: _afternoon,
@@ -12755,12 +12776,8 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
     );
     if (!mounted) return;
     setState(() {
-      _isSavingQuickSet = false;
       _errorText = saved ? null : _quickSetValidationMessage();
     });
-    if (saved) {
-      _showSettingsSavedSnackBar(context);
-    }
   }
 
   String _quickSetValidationMessage() {
@@ -12790,7 +12807,6 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
     setState(() {
       _isSavingDefault = false;
     });
-    _showSettingsSavedSnackBar(context);
   }
 }
 
@@ -13041,17 +13057,19 @@ class _NotificationsSettingsContent extends ConsumerWidget {
           heading: const _SettingsPanelHeading(
             icon: Symbols.alarm,
             title: 'Default reminder time',
-            subtitle: 'Tasks with a due time but no explicit reminder use this timing.',
+            subtitle: 'For tasks with a due time and no reminder of their own.',
           ),
-          child: SegmentedButton<DueDateReminderTiming>(
-            key: const ValueKey('notification-default-reminder-segments'),
-            segments: [
-              for (final timing in DueDateReminderTiming.values)
-                ButtonSegment(value: timing, label: Text(timing.label)),
-            ],
-            selected: {preferences.dueDateReminderTiming},
-            onSelectionChanged: (selection) async {
-              await controller.setDueDateReminderTiming(selection.single);
+          child: _SegmentsOrMenu<DueDateReminderTiming>(
+            segmentsKey: const ValueKey(
+              'notification-default-reminder-segments',
+            ),
+            menuKey: const ValueKey('notification-default-reminder-menu'),
+            menuLabel: 'Remind me',
+            values: DueDateReminderTiming.values,
+            labelOf: (timing) => timing.label,
+            selected: preferences.dueDateReminderTiming,
+            onChanged: (timing) async {
+              await controller.setDueDateReminderTiming(timing);
               await reconcileAfterChange();
             },
           ),
@@ -13062,7 +13080,7 @@ class _NotificationsSettingsContent extends ConsumerWidget {
           enabled: remindersEnabled,
           heading: _SettingsPanelHeading(
             icon: Symbols.info,
-            title: 'Permission and platform behaviour',
+            title: 'About notifications',
             subtitle: _notificationPlatformMessage(),
             subtitleKey: const ValueKey('notification-platform-behaviour-copy'),
           ),
@@ -13487,12 +13505,17 @@ class _ListColourPreviewSwatchHalf extends StatelessWidget {
 class _AboutSettingsContent extends ConsumerWidget {
   const _AboutSettingsContent();
 
-  static const _appVersion = '0.1.0+1';
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colorScheme = Theme.of(context).colorScheme;
     final logStore = ref.watch(appLogStoreProvider);
+    final appVersion = ref.watch(appVersionProvider);
+    // Loading takes a frame; keep the line's height so nothing jumps.
+    final versionLabel = switch (appVersion) {
+      AsyncData(value: final version?) => 'Version $version',
+      AsyncData() || AsyncError() => 'Version unavailable',
+      _ => '',
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -13526,7 +13549,8 @@ class _AboutSettingsContent extends ConsumerWidget {
                               ?.copyWith(color: colorScheme.onSurfaceVariant),
                         ),
                         Text(
-                          'Version $_appVersion',
+                          versionLabel,
+                          key: const ValueKey('about-version'),
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: colorScheme.onSurfaceVariant),
                         ),
@@ -13582,7 +13606,7 @@ class _AboutSettingsContent extends ConsumerWidget {
               const _SettingsPanelHeading(
                 icon: Symbols.gavel,
                 title: 'Legal',
-                subtitle: 'Privacy information and software licenses.',
+                subtitle: 'Privacy information and software licences.',
               ),
               const SizedBox(height: 20),
               _ResponsiveActionRow(
@@ -13622,10 +13646,10 @@ class _AboutSettingsContent extends ConsumerWidget {
               ),
               Divider(height: 1, color: colorScheme.outlineVariant),
               _ResponsiveActionRow(
-                tooltip: 'Open open-source licenses',
+                tooltip: 'Open open-source licences',
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Open-source licenses'),
+                  title: const Text('Open-source licences'),
                   trailing: const Icon(Symbols.chevron_right),
                   onTap: () async {
                     await Future<void>.delayed(Duration.zero);
@@ -13633,7 +13657,7 @@ class _AboutSettingsContent extends ConsumerWidget {
                     showLicensePage(
                       context: context,
                       applicationName: 'orlin tasks',
-                      applicationVersion: _appVersion,
+                      applicationVersion: appVersion.value,
                       applicationIcon: const OrlinMark(size: 48),
                     );
                   },
@@ -15796,6 +15820,151 @@ class _QuickAddRowState extends State<_QuickAddRow> {
   }
 }
 
+/// A Settings section on a phone, where the whole page scrolls. It is the M3
+/// large top app bar: the back / sync row stays pinned, the large title and
+/// supporting line scroll with the content, and once the title has gone
+/// under the pinned row it reappears there in `titleLarge`. The back button
+/// is therefore always reachable (DESIGN.md §page header — collapsing header).
+class _CollapsingSettingsSectionPage extends StatefulWidget {
+  const _CollapsingSettingsSectionPage({
+    required this.title,
+    required this.titleText,
+    required this.supporting,
+    required this.trailingActions,
+    required this.onBack,
+    required this.content,
+  });
+
+  final String title;
+  final Widget titleText;
+  final Widget supporting;
+  final List<Widget> trailingActions;
+  final VoidCallback onBack;
+  final Widget content;
+
+  @override
+  State<_CollapsingSettingsSectionPage> createState() =>
+      _CollapsingSettingsSectionPageState();
+}
+
+class _CollapsingSettingsSectionPageState
+    extends State<_CollapsingSettingsSectionPage> {
+  final _scrollController = ScrollController();
+  bool _isCollapsed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollController
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    // Collapsed once the large title's row has scrolled under the pinned row.
+    final isCollapsed =
+        _scrollController.offset > _pageHeaderTitleRowHeight / 2;
+    if (isCollapsed != _isCollapsed) {
+      setState(() => _isCollapsed = isCollapsed);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : OrlinMotion.state;
+    const horizontalPadding = EdgeInsets.symmetric(
+      horizontal: kAppHorizontalContentMargin,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // M3: a top app bar with content scrolled under it takes
+        // surfaceContainer, so the pinned row reads as separate from the
+        // content passing beneath it.
+        AnimatedContainer(
+          key: const ValueKey('settings-section-app-bar'),
+          duration: duration,
+          color: _isCollapsed ? colorScheme.surfaceContainer : colorScheme.surface,
+          padding: horizontalPadding,
+          child: ContentWidthConstraint(
+            child: _PageHeader(
+              part: _PageHeaderPart.chrome,
+              leading: IconButton(
+                key: const ValueKey('settings-section-back'),
+                tooltip: 'Back to settings',
+                onPressed: widget.onBack,
+                icon: const Icon(Symbols.arrow_back),
+              ),
+              title: widget.titleText,
+              trailingActions: widget.trailingActions,
+              collapsedTitle: AnimatedSwitcher(
+                duration: duration,
+                child: _isCollapsed
+                    // The large title is still in the tree (scrolled away),
+                    // so screen readers hear the page name once.
+                    ? ExcludeSemantics(
+                        key: const ValueKey('settings-section-collapsed-title'),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            widget.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleLarge,
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SingleChildScrollView(
+              key: const ValueKey('settings-section-page'),
+              controller: _scrollController,
+              padding: EdgeInsets.fromLTRB(
+                kAppHorizontalContentMargin,
+                0,
+                kAppHorizontalContentMargin,
+                _pageBottomPadding(context),
+              ),
+              child: ContentWidthConstraint(
+                contentKey: const ValueKey('settings-detail-content'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _PageHeader(
+                      part: _PageHeaderPart.titleBlock,
+                      title: widget.titleText,
+                      supporting: widget.supporting,
+                    ),
+                    const SizedBox(height: 28),
+                    widget.content,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _PageHeader extends StatelessWidget {
   const _PageHeader({
     required this.title,
@@ -15806,6 +15975,8 @@ class _PageHeader extends StatelessWidget {
     this.supportingRowHeight = _pageHeaderSupportingRowHeight,
     this.growTitleRow = false,
     this.overlayTrailingActions = false,
+    this.part = _PageHeaderPart.whole,
+    this.collapsedTitle,
   });
 
   final Widget title;
@@ -15819,6 +15990,13 @@ class _PageHeader extends StatelessWidget {
   final double supportingRowHeight;
   final bool growTitleRow;
   final bool overlayTrailingActions;
+
+  /// [_PageHeaderPart.whole] unless the page pins its chrome row separately.
+  final _PageHeaderPart part;
+
+  /// Shown between the leading and trailing controls of the [chrome] part,
+  /// once the large title has scrolled under it.
+  final Widget? collapsedTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -15834,8 +16012,9 @@ class _PageHeader extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, _) {
         final separatesChrome =
-            MediaQuery.sizeOf(context).width < kExpandedBreakpoint &&
-            leading != null;
+            part != _PageHeaderPart.whole ||
+            (MediaQuery.sizeOf(context).width < kExpandedBreakpoint &&
+                leading != null);
         // Touch targets are 48dp, so the trailing group is 48 tall and 4dp
         // wider on each side than its 40dp layer: nudge it so the glyph stays
         // on the content margin.
@@ -15878,6 +16057,35 @@ class _PageHeader extends StatelessWidget {
           ],
         );
 
+        final chromeRow = SizedBox(
+          height: 48,
+          child: Row(
+            children: [
+              ?effectiveLeading,
+              if (collapsedTitle != null) ...[
+                if (effectiveLeading != null) const SizedBox(width: 4),
+                Expanded(child: collapsedTitle!),
+              ] else
+                const Spacer(),
+              if (effectiveTrailingActions.isNotEmpty) trailingGroup(),
+            ],
+          ),
+        );
+        switch (part) {
+          case _PageHeaderPart.chrome:
+            return Padding(
+              padding: const EdgeInsets.only(top: _pageHeaderTopOffset),
+              child: chromeRow,
+            );
+          case _PageHeaderPart.titleBlock:
+            return Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: titleBlock,
+            );
+          case _PageHeaderPart.whole:
+            break;
+        }
+
         return Padding(
           padding: EdgeInsets.only(
             top: separatesChrome
@@ -15888,17 +16096,7 @@ class _PageHeader extends StatelessWidget {
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SizedBox(
-                      height: 48,
-                      child: Row(
-                        children: [
-                          ?effectiveLeading,
-                          const Spacer(),
-                          if (effectiveTrailingActions.isNotEmpty)
-                            trailingGroup(),
-                        ],
-                      ),
-                    ),
+                    chromeRow,
                     const SizedBox(height: 8),
                     titleBlock,
                   ],
@@ -17493,9 +17691,9 @@ IconData _taskSyncStatusIcon(TaskSyncStatus syncStatus) {
 }
 
 String _notificationPlatformMessage() {
-  return 'orlin schedules reminders with your device. It may only appear in '
-      'your notification settings after the first reminder or test '
-      'notification is delivered.';
+  return "orlin tasks may not appear in your system's notification settings "
+      'until its first notification arrives. Send a test to check that '
+      'reminders reach you.';
 }
 
 class _ListDetailPane extends StatelessWidget {

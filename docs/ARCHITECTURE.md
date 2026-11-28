@@ -580,6 +580,17 @@ Initial dependency decisions:
 - Use `material_symbols_icons` for UI iconography. It supports iOS, Android and
   Windows and macOS, uses the Apache-2.0 licence, depends only on Flutter, and aligns with
   the project design system in `docs/DESIGN.md`.
+- Use `package_info_plus` behind `AppVersionSource`
+  (`lib/core/app_info/app_version.dart`) to show the installed build's version
+  on About. A hard-coded constant drifted from `pubspec.yaml` and could never
+  show the CI `--build-number`. Flutter has no API for this. The package is
+  Flutter Community (plus_plugins), BSD-3-Clause, and supports iOS, Android,
+  Windows and macOS: native code on iOS/macOS/Android, pure Dart FFI reading the
+  exe's version resource on Windows. It adds one transitive package (its
+  platform interface); its other dependencies were already in the lock file. It
+  has no telemetry, and its only network code is the web implementation (not a
+  target). If it is abandoned, `AppVersionSource` can be implemented with a
+  build-time `--dart-define` instead.
 
 ## CalDAV implementation notes
 
