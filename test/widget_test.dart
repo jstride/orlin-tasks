@@ -13654,6 +13654,7 @@ void main() {
       required double width,
       double textScale = 1,
       int taskCount = 0,
+      SecureCredentialStore? credentials,
     }) async {
       tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1;
@@ -13707,6 +13708,8 @@ void main() {
             taskSyncServiceProvider.overrideWith(
               (ref) async => _SuccessfulTaskSyncService(),
             ),
+            if (credentials != null)
+              secureCredentialStoreProvider.overrideWithValue(credentials),
           ],
           child: MaterialApp(
             theme: OrlinTheme.light,
@@ -14122,6 +14125,50 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('an account shows its username and a first-line sync icon', (
+      tester,
+    ) async {
+      final credentials = _MemoryCredentialStore();
+      await credentials.write(
+        accountId: 'account-review',
+        kind: CredentialKind.username,
+        value: 'me@example.com',
+      );
+      await pumpHome(
+        tester,
+        width: 393,
+        textScale: 1.5,
+        taskCount: 3,
+        credentials: credentials,
+      );
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-nav-accounts')));
+      await tester.pumpAndSettle();
+
+      final usernameField = find.ancestor(
+        of: find.text('me@example.com'),
+        matching: find.byType(TextField),
+      );
+      expect(usernameField, findsOneWidget);
+      final field = tester.widget<TextField>(usernameField);
+      expect(field.readOnly, isTrue);
+      expect(field.decoration?.labelText, 'Username');
+
+      // The status wraps at this size; the icon sits on its first line.
+      final status = find.textContaining(' task list');
+      final style = tester.widget<Text>(status).style!;
+      final lineHeight = 1.5 * style.fontSize! * (style.height ?? 1);
+      expect(tester.getSize(status).height, greaterThan(lineHeight * 1.5));
+      final icon = find.descendant(
+        of: find.ancestor(of: status, matching: find.byType(Row)).first,
+        matching: find.byType(Icon),
+      );
+      final firstLineCentre = tester.getTopLeft(status).dy + lineHeight / 2;
+      expect(tester.getCenter(icon).dy, closeTo(firstLineCentre, 1));
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('a phone list page keeps back pinned while scrolling', (

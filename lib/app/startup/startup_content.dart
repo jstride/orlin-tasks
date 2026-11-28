@@ -14242,6 +14242,62 @@ class _ResponsiveActionRow extends StatelessWidget {
   }
 }
 
+/// The height of one line of [style] at the current text size, so a leading
+/// icon can centre on a paragraph's first line.
+double _firstLineHeight(BuildContext context, TextStyle? style) {
+  final fontSize = style?.fontSize ?? 12;
+  final lineHeight = style?.height ?? 1.0;
+  return MediaQuery.textScalerOf(context).scale(fontSize) * lineHeight;
+}
+
+/// The username an account signs in with, read-only. It is part of the
+/// account's identity on the server, so changing it means a new account, like
+/// the server URL.
+class _AccountUsernameField extends ConsumerWidget {
+  const _AccountUsernameField({
+    required this.accountId,
+    required this.labelStyle,
+  });
+
+  final String accountId;
+  final TextStyle? labelStyle;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final username = ref.watch(accountUsernameProvider(accountId));
+    final value = switch (username) {
+      AsyncData(:final value) => value ?? 'Not available',
+      AsyncError() => 'Not available',
+      _ => '',
+    };
+    return TextFormField(
+      // Rebuilt with the loaded value; initialValue is read only once.
+      key: ValueKey('account-username-$accountId-$value'),
+      initialValue: value,
+      readOnly: true,
+      minLines: 1,
+      maxLines: 3,
+      decoration: InputDecoration(
+        labelText: 'Username',
+        labelStyle: labelStyle,
+        floatingLabelStyle: labelStyle,
+        suffixIcon: Icon(
+          Symbols.lock,
+          color: colorScheme.onSurfaceVariant,
+          weight: 400,
+          opticalSize: 24,
+        ),
+        filled: false,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 20,
+          vertical: 12,
+        ),
+      ),
+    );
+  }
+}
+
 class _AccountSyncStatusLine extends StatelessWidget {
   const _AccountSyncStatusLine({
     required this.account,
@@ -14281,14 +14337,20 @@ class _AccountSyncStatusLine extends StatelessWidget {
       children: [
         Tooltip(
           message: _absoluteSyncTooltip(),
+          // The icon centres on the first line, so a status that wraps keeps
+          // it beside "Synced" rather than floating between the lines.
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                isPaused ? Symbols.pause_circle : _syncStateIcon(syncState),
-                size: 16,
-                color: contentColor,
-                weight: 400,
-                opticalSize: 24,
+              SizedBox(
+                height: _firstLineHeight(context, textTheme.bodySmall),
+                child: Icon(
+                  isPaused ? Symbols.pause_circle : _syncStateIcon(syncState),
+                  size: 16,
+                  color: contentColor,
+                  weight: 400,
+                  opticalSize: 24,
+                ),
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -14307,12 +14369,18 @@ class _AccountSyncStatusLine extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                Symbols.error,
-                size: 16,
-                color: colorScheme.error,
-                weight: 400,
-                opticalSize: 24,
+              SizedBox(
+                height: _firstLineHeight(
+                  context,
+                  textTheme.bodySmall?.copyWith(height: 1.35),
+                ),
+                child: Icon(
+                  Symbols.error,
+                  size: 16,
+                  color: colorScheme.error,
+                  weight: 400,
+                  opticalSize: 24,
+                ),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -14518,9 +14586,17 @@ class _ReconnectAccountPanelState extends State<_ReconnectAccountPanel> {
           ],
         ),
         const SizedBox(height: 16),
+        _AccountUsernameField(
+          accountId: widget.account.accountId,
+          labelStyle: fieldLabelStyle,
+        ),
+        const SizedBox(height: 16),
         TextFormField(
           initialValue: widget.account.serverUrl.toString(),
           readOnly: true,
+          // Read-only, so it wraps rather than cutting the address off.
+          minLines: 1,
+          maxLines: 3,
           decoration: InputDecoration(
             labelText: 'Server URL',
             labelStyle: fieldLabelStyle,
@@ -14533,6 +14609,7 @@ class _ReconnectAccountPanelState extends State<_ReconnectAccountPanel> {
             ),
             helperText:
                 "Server can't be changed — remove and re-add to move servers.",
+            helperMaxLines: 3,
             filled: false,
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 20,
@@ -14552,6 +14629,7 @@ class _ReconnectAccountPanelState extends State<_ReconnectAccountPanel> {
             floatingLabelStyle: fieldLabelStyle,
             helperText:
                 'Use an app-specific password if your provider requires one.',
+            helperMaxLines: 3,
             suffixIcon: IconButton(
               tooltip: _obscurePassword ? 'Show password' : 'Hide password',
               icon: Icon(

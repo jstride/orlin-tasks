@@ -190,6 +190,11 @@ Platform expectations:
 
 Do not store credentials in SQLite, SharedPreferences or logs.
 
+The Accounts page shows each account's username read-only. It is read from the
+secure credential store through `accountUsernameProvider` (widgets never touch
+the store), is only displayed, and is never logged. Passwords are never read
+back for display.
+
 ### On-device notifications
 
 Task notifications are generated and reconciled on device from local task data.
