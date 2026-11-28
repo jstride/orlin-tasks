@@ -3216,7 +3216,8 @@ void main() {
           )
           .first,
     );
-    expect(appearanceIcon.size, 20);
+    // M3 navigation-drawer icon size, the same as the Lists rows.
+    expect(appearanceIcon.size, 24);
     expect(appearanceIcon.weight, 400);
     expect(appearanceIcon.opticalSize, 24);
     expect(appearanceIcon.color, colorScheme.onSurfaceVariant);
@@ -13851,10 +13852,16 @@ void main() {
         find.descendant(of: collapsedTitle, matching: find.text('Notifications')),
         findsOneWidget,
       );
-      final bar = tester.widget<AnimatedContainer>(appBar);
       expect(
-        (bar.decoration as BoxDecoration?)?.color,
+        tester.widget<ColoredBox>(appBar).color,
         colorScheme.surfaceContainer,
+      );
+      // M3 64dp bar: the collapsed title is centred, not sat on the bottom.
+      final barRect = tester.getRect(appBar);
+      expect(barRect.height, 64);
+      expect(
+        tester.getCenter(find.text('Notifications').first).dy,
+        closeTo(barRect.center.dy, 1),
       );
 
       await tester.tap(back);
