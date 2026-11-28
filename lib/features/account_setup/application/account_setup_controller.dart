@@ -31,6 +31,21 @@ final secureCredentialStoreProvider = Provider<SecureCredentialStore>((ref) {
   return const PlatformSecureCredentialStore();
 });
 
+/// The username an account signs in with, read from secure storage so the
+/// Accounts page can show it (read-only). Null when it is missing or cannot be
+/// read. The value is never logged.
+final accountUsernameProvider = FutureProvider.autoDispose
+    .family<String?, String>((ref, accountId) async {
+      final result = await ref
+          .watch(secureCredentialStoreProvider)
+          .read(accountId: accountId, kind: CredentialKind.username);
+      return switch (result) {
+        Success(:final value) when value != null && value.trim().isNotEmpty =>
+          value.trim(),
+        _ => null,
+      };
+    });
+
 final clockProvider = Provider<Clock>((ref) {
   return const SystemClock();
 });

@@ -1622,9 +1622,13 @@ future Delete). Anatomy:
   (on a phone), then **Periodic refresh** — a setting about the accounts, not
   the page's subject.
 - **Periodic refresh:** a segmented interval (Off · 5 · 15 · 30 · 60 min).
-- **Reconnect card:** editable **Name** (filled field + Save), a **read-only Server
+- **Reconnect card:** editable **Name** (filled field + Save), a **read-only
+  Username** (same flat treatment and trailing `lock` as Server URL — the sign-in
+  is part of the account's identity, so the user can always see which login an
+  account uses), a **read-only Server
   URL** (no fill, trailing `lock`, caption "remove and re-add to move servers" —
-  changing servers is a new account, not an edit), a **Password** field with a
+  changing servers is a new account, not an edit; read-only values and captions
+  wrap rather than ellipsize), a **Password** field with a
   `visibility` reveal toggle, a **Reconnect** button, and the `error` **Remove
   account** text button (confirm dialog).
 - **Add-account dialog** (from the header button): standard M3 dialog — surface
@@ -2769,6 +2773,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.49 | 2026-11 | **§settings — account card.** The sync-status icon centred on the whole wrapped status, floating between its two lines; it now centres on the **first line**, as every leading icon on a wrapping line does. The card shows the account's **Username** read-only (from secure storage), and the Server URL and field captions **wrap** instead of cutting off |
 | 9.48 | 2026-11 | **§task item / §settings / §FAB — iPhone screenshot review.** Task-row checkbox and trailing flag / dot are **centred on the row** (M3 list item), replacing v4.9's first-line alignment. On a phone **Add account** leaves the pinned top app bar (icon actions only) for a button after the account cards. Accounts lists the **accounts before Periodic refresh**. The compact add-task **FAB is hidden on Settings** |
 | 9.47 | 2026-11 | **§page header — collapsing header everywhere on a phone.** 9.45 collapsed only Settings sections; Today and the list pages kept a fixed or fully scrolling header, so on Gifts the back arrow scrolled away and on Today the title, date and chips held ~170dp. Compact and medium windows now use the M3 large top app bar on Today, lists, smart lists and Settings: pinned 64dp row (back, sync, actions), title, supporting line and Today's chips scroll away, title collapses into the row. Bulk selection takes over the pinned row. Today's chip row scrolls only itself when bringing a chip into view. Follow-up from device screenshots: a short list collapsed while bounced past its end on iOS (only real scroll extent counts now); Today pins its title inline with sync and ⋮ at the shared tab-title position instead of a separate row above it |
 | 9.46 | 2026-11 | **§page header / §navigation list rows — collapsed-bar follow-up.** The pinned row kept the 28dp page top offset above it and nothing below, so the collapsed title sat on the bar's bottom edge; phone-width back rows are now M3's 64dp small top app bar (8 · 48 · 8) on every page that has one, and the scrolled-under colour runs up behind the status bar. Settings sub-nav glyphs were 20dp beside Lists' 24dp for the same control; both are 24dp (M3 drawer icon) |
