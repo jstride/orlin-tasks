@@ -26,6 +26,9 @@ console. Detail in `TODO/TODO.md` §16.
 - [ ] Settings on an iPhone: scrolling a section collapses the title beside
       the back arrow, Default reminder time is a menu, About shows the real
       build version (check a CI build shows its run number) (DESIGN.md v9.45).
+- [ ] Today and a list (e.g. Gifts) on an iPhone: sync and ⋮ (and back) stay
+      pinned while the title, date and chips scroll away; long-press selection
+      shows "N selected" in the pinned row (DESIGN.md v9.47).
 
 ## Fixes from the v8.6 update (task-detail completion)
 

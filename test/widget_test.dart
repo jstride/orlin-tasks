@@ -973,10 +973,16 @@ void main() {
     );
     expect(todayTitle, findsOneWidget);
     expect(todayOptions, findsOneWidget);
+    // Medium width has no detail pane, so Today uses the large top app bar:
+    // the options sit in the pinned row and the title starts under it.
+    final todayBar = find.byKey(const ValueKey('today-app-bar'));
     expect(
-      (tester.getCenter(todayTitle).dy - tester.getCenter(todayOptions).dy)
-          .abs(),
-      lessThan(32),
+      find.descendant(of: todayBar, matching: todayOptions),
+      findsOneWidget,
+    );
+    expect(
+      tester.getTopLeft(todayTitle).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(todayBar).dy),
     );
 
     await tester.tap(find.text('Settings').first);
@@ -10449,16 +10455,22 @@ void main() {
       closeTo(16, 0.1),
     );
 
-    // Header controls sit on the title's optical centre — 2dp below its line
-    // box, onto the lowercase x-height band — and the supporting line has
-    // clear air under the title (DESIGN.md §page header).
+    // Compact Today is an M3 large top app bar: the options sit centred in
+    // the pinned 64dp row, the large title starts under it, and the
+    // supporting line has clear air under the title (DESIGN.md §page header).
     final todayTitle = find.text('Today').first;
     final todayOptions = find.byKey(
       const ValueKey('today-view-options-button'),
     );
+    final todayBar = find.byKey(const ValueKey('today-app-bar'));
+    expect(tester.getSize(todayBar).height, 64);
     expect(
-      tester.getCenter(todayOptions).dy - tester.getCenter(todayTitle).dy,
-      closeTo(2, 0.1),
+      tester.getCenter(todayOptions).dy,
+      closeTo(tester.getCenter(todayBar).dy, 0.5),
+    );
+    expect(
+      tester.getTopLeft(todayTitle).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(todayBar).dy),
     );
     final todaySummary = find.textContaining(' · ').first;
     expect(
@@ -13637,6 +13649,7 @@ void main() {
       WidgetTester tester, {
       required double width,
       double textScale = 1,
+      int taskCount = 0,
     }) async {
       tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1;
@@ -13654,6 +13667,35 @@ void main() {
         updatedAt: now,
       );
       await SqliteAccountRepository(database: database).saveAccount(account);
+      if (taskCount > 0) {
+        // Due an hour ago, so every task is on Today (as due or overdue).
+        final dueAt = DateTime.now().subtract(const Duration(hours: 1));
+        await SqliteTaskRepository(database: database).saveRemoteSnapshot(
+          collections: [
+            TaskCollection(
+              collectionId: 'collection-review',
+              accountId: account.accountId,
+              displayName: 'Gifts',
+              collectionUrl: Uri.parse('https://caldav.example.com/gifts/'),
+            ),
+          ],
+          tasks: [
+            for (var index = 0; index < taskCount; index++)
+              Task(
+                localId: 'review-task-$index',
+                accountId: account.accountId,
+                collectionId: 'collection-review',
+                uid: 'review-task-$index@example.com',
+                title: 'Review task ${index + 1}',
+                status: TaskStatus.needsAction,
+                dueAt: dueAt,
+                createdAt: now,
+                updatedAt: now,
+                syncStatus: TaskSyncStatus.synced,
+              ),
+          ],
+        );
+      }
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -13870,6 +13912,153 @@ void main() {
         find.byKey(const ValueKey('settings-section-index')),
         findsOneWidget,
       );
+    });
+
+    Future<void> expectPinnedRowCollapses(
+      WidgetTester tester, {
+      required Finder appBar,
+      required Finder pinnedControl,
+      required Finder collapsedTitle,
+      required String title,
+      required Finder scrollable,
+    }) async {
+      final colorScheme = Theme.of(tester.element(appBar)).colorScheme;
+      final controlTop = tester.getTopLeft(pinnedControl).dy;
+      expect(tester.getSize(appBar).height, 64);
+      expect(collapsedTitle, findsNothing);
+      expect(
+        tester.widget<ColoredBox>(appBar).color,
+        colorScheme.surface,
+      );
+
+      await tester.drag(scrollable, const Offset(0, -300));
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(pinnedControl).dy, controlTop);
+      expect(pinnedControl.hitTestable(), findsOneWidget);
+      expect(collapsedTitle, findsOneWidget);
+      expect(
+        find.descendant(of: collapsedTitle, matching: find.text(title)),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<ColoredBox>(appBar).color,
+        colorScheme.surfaceContainer,
+      );
+      expect(
+        tester.getCenter(collapsedTitle).dy,
+        closeTo(tester.getCenter(appBar).dy, 1),
+      );
+
+      // Back at the top the large title returns and the row clears.
+      await tester.drag(scrollable, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      expect(collapsedTitle, findsNothing);
+    }
+
+    testWidgets('phone Today pins its actions row and scrolls the title', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393, taskCount: 30);
+
+      final appBar = find.byKey(const ValueKey('today-app-bar'));
+      final options = find.byKey(const ValueKey('today-view-options-button'));
+      expect(find.descendant(of: appBar, matching: options), findsOneWidget);
+      expect(
+        find.descendant(
+          of: appBar,
+          matching: find.byKey(const ValueKey('compact-header-sync-glance')),
+        ),
+        findsOneWidget,
+      );
+      // The chips scroll with the page rather than staying pinned.
+      expect(
+        find.descendant(
+          of: find.byKey(
+            const PageStorageKey<String>('today-task-list-scroll'),
+          ),
+          matching: find.byKey(const ValueKey('today-collection-chip-row')),
+        ),
+        findsOneWidget,
+      );
+
+      await expectPinnedRowCollapses(
+        tester,
+        appBar: appBar,
+        pinnedControl: options,
+        collapsedTitle: find.byKey(const ValueKey('today-collapsed-title')),
+        title: 'Today',
+        scrollable: find.byKey(
+          const PageStorageKey<String>('today-task-list-scroll'),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('phone Today selection takes over the pinned row', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393, taskCount: 30);
+
+      await tester.longPress(find.text('Review task 1'));
+      await tester.pumpAndSettle();
+
+      final appBar = find.byKey(const ValueKey('today-app-bar'));
+      final selectionBar = find.byKey(const ValueKey('bulk-selection-bar'));
+      expect(find.descendant(of: appBar, matching: selectionBar), findsOneWidget);
+      expect(
+        find.descendant(of: appBar, matching: find.text('1 selected')),
+        findsOneWidget,
+      );
+      // The selection actions replace sync in the row.
+      expect(
+        find.descendant(
+          of: appBar,
+          matching: find.byKey(const ValueKey('compact-header-sync-glance')),
+        ),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const ValueKey('bulk-selection-close')));
+      await tester.pumpAndSettle();
+      expect(selectionBar, findsNothing);
+    });
+
+    testWidgets('a phone list page keeps back pinned while scrolling', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393, taskCount: 30);
+      await tester.tap(find.text('Lists').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gifts').first);
+      await tester.pumpAndSettle();
+
+      final appBar = find.byKey(const ValueKey('list-detail-app-bar'));
+      final back = find.descendant(
+        of: appBar,
+        matching: find.byTooltip('Back'),
+      );
+      expect(back, findsOneWidget);
+      // The bar spans the screen; the pane supplies its own margins.
+      expect(tester.getSize(appBar).width, 393);
+
+      await expectPinnedRowCollapses(
+        tester,
+        appBar: appBar,
+        pinnedControl: back,
+        collapsedTitle: find.byKey(
+          const ValueKey('list-detail-collapsed-title'),
+        ),
+        title: 'Gifts',
+        scrollable: find.byKey(
+          const PageStorageKey<String>('list-detail-scroll-collection-review'),
+        ),
+      );
+
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(appBar, findsNothing);
     });
   });
 }
