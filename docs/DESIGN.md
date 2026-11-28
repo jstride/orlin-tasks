@@ -1882,7 +1882,13 @@ symptoms of forking it.
   back arrow and trailing actions is **pinned**; the large title and supporting
   line scroll with the content; once the title has passed under the pinned row
   it reappears there in `titleLarge`, beside the back arrow, and the row takes
-  `surfaceContainer` (M3's scrolled-under colour). Back is therefore always
+  `surfaceContainer` (M3's scrolled-under colour). The pinned row is M3's
+  **64dp small top app bar** — 8dp above and below the 48dp row — so the
+  collapsed title is centred in the band, not sat on its bottom edge, and the
+  bar's colour continues up behind the status bar (one band to the top of the
+  screen, never a lighter strip floating below a dark status bar). Every
+  phone-width page with a back arrow uses the same 64dp row, scrolling or not,
+  so the back arrow sits in one place app-wide. Back is therefore always
   reachable and the page always named — the intent of *the header is
   persistent*. The collapsed title is hidden from screen readers (the large one
   is still in the tree). Pages whose header sits above their own scrolling list
@@ -2320,6 +2326,9 @@ rows are the same control — an M3 **navigation-drawer item** — and share one
 treatment. Two different row metrics for the same-looking thing is what makes one
 screen read as smaller or denser than the other.
 
+- leading glyph **24dp** (M3 navigation-drawer icon) in its 32dp slot, in Settings
+  and Lists alike — a 20dp glyph beside the same 14sp label reads as a
+  different, lesser control.
 - label **`labelLarge` (14 · 500)** — not `bodyLarge`; leading glyph or colour
   tile; optional trailing count as a plain right-aligned number (§lists screen),
   never a pill.
@@ -2734,6 +2743,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.46 | 2026-11 | **§page header / §navigation list rows — collapsed-bar follow-up.** The pinned row kept the 28dp page top offset above it and nothing below, so the collapsed title sat on the bar's bottom edge; phone-width back rows are now M3's 64dp small top app bar (8 · 48 · 8) on every page that has one, and the scrolled-under colour runs up behind the status bar. Settings sub-nav glyphs were 20dp beside Lists' 24dp for the same control; both are 24dp (M3 drawer icon) |
 | 9.45 | 2026-11 | **§page header / §settings / §About — Settings screenshot review.** On a phone a Settings section scrolled its whole header away, back arrow included; it is now the M3 large top app bar (pinned back row, title collapses into it on scroll, `surfaceContainer` when scrolled under). Settings subtitles ellipsized mid-sentence ("…scheduled on this device fro…"); they are one short sentence and wrap rather than truncate. Default reminder time wrapped "At due time" to three lines; it uses the same segments-or-menu rule as Periodic refresh. **One save model:** Tasks mixed an auto-saving Default list (with a "Saved." toast) and quick-set times behind a Save button; settings now apply immediately with no toast, invalid times stay flagged and unsaved. Copy: “About notifications” card in plain words with the full product name; Default list and the Today-grouping note drop “FAB” and “grouping thresholds”; “licences”. About's version is read from the installed build (`package_info_plus`) instead of a hard-coded `0.1.0+1` that ignored the CI build number. Menu fields ellipsize instead of overflowing at large text sizes |
 | 9.44 | 2026-11 | **§first run (new) / §page header / §settings — device screenshot review.** Page-header rows were fixed-height, so any system text size above default clipped descenders ("Todav", "Fridav"); they are now minimum heights. Periodic refresh's segment labels sat in a `FittedBox`, so the selected "30 min" shrank to make room for its check; labels are never scaled, and where five segments don't fit (phones) the choice is a menu field. First run: Periodic refresh removed from the connect step (default 30 min, set in Settings); the connected account is drawn as its Settings row (no button-shaped "Connected" pill, no green slab failing AA); the reminders card matches Settings; Continue is a page action; the back arrow goes once the account is saved; the setup copy no longer says data is "stored locally" ("Your data stays on your server."); the password helper wraps; credentials are an `AutofillGroup`. Welcome: tagline line-height override removed, spacing on the 4dp scale, feature icons on the first line, wordmark start-aligned to the text column, footnote no longer repeats "any CalDAV server". iOS, Android and Windows app names are now **orlin tasks** (were "Orlin Tasks" / "orlin_tasks"); the Windows Store `DisplayName` now matches the lowercase Partner Center reservation |
 | 9.43 | 2026-11 | **§navigation — the compact bar is 64dp (M3 Expressive), not 80.** On iPhone the home-indicator inset (34pt) is added under the bar, so the 80dp baseline bar left Today / Lists / Settings ~114pt above the screen edge, well above where an iPhone user expects them. M3 Expressive replaced that bar with a 64dp one, which Flutter has not yet adopted as its default; the theme sets it, on every platform, so nothing branches by OS. The FAB (16dp above the bar) and the 88dp scroll-end space follow the bar automatically |

@@ -208,6 +208,11 @@ const double _pageHeaderControlOpticalDrop = 2;
 /// 24dp row, so this takes the row's spare space and nothing below moves.
 const double _pageHeaderSupportingGap = 4;
 
+/// Space above and below the back / actions row on a phone-width page: with
+/// the 48dp row this is M3's 64dp small top app bar, so the row's controls,
+/// and the collapsed title, sit centred in the bar.
+const double _compactAppBarVerticalPadding = 8;
+
 /// Which part of a [_PageHeader] to build. A page that scrolls as one piece
 /// (a compact Settings section) pins the [chrome] row and scrolls the
 /// [titleBlock] with its content: the M3 large top app bar
@@ -3244,17 +3249,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 class _CompactHeaderSyncScope extends InheritedWidget {
   const _CompactHeaderSyncScope({
     required this.syncAction,
+    required this.statusBarInset,
     required super.child,
   });
 
   final Widget syncAction;
+
+  /// The top inset the home `SafeArea` removes. A pinned top app bar paints
+  /// its colour up behind the status bar, as an M3 app bar does.
+  final double statusBarInset;
 
   static _CompactHeaderSyncScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_CompactHeaderSyncScope>();
 
   @override
   bool updateShouldNotify(_CompactHeaderSyncScope oldWidget) =>
-      oldWidget.syncAction != syncAction;
+      oldWidget.syncAction != syncAction ||
+      oldWidget.statusBarInset != statusBarInset;
 }
 
 class _HomeScaffold extends StatelessWidget {
@@ -3289,6 +3300,7 @@ class _HomeScaffold extends StatelessWidget {
       body: SafeArea(
         child: isCompact
             ? _CompactHeaderSyncScope(
+                statusBarInset: MediaQuery.paddingOf(context).top,
                 syncAction: KeyedSubtree(
                   key: const ValueKey('compact-header-sync-glance'),
                   child: _SyncGlance(
@@ -13799,9 +13811,11 @@ class _SettingsNavItem extends StatelessWidget {
                 SizedBox.square(
                   dimension: 32,
                   child: Center(
+                    // 24dp, the M3 navigation-drawer icon size and the size
+                    // the Lists rows use (DESIGN.md §navigation list rows).
                     child: Icon(
                       icon,
-                      size: 20,
+                      size: 24,
                       color: contentColor,
                       fill: isSelected ? 1 : 0,
                       weight: 400,
@@ -15892,12 +15906,31 @@ class _CollapsingSettingsSectionPageState
         // M3: a top app bar with content scrolled under it takes
         // surfaceContainer, so the pinned row reads as separate from the
         // content passing beneath it.
-        AnimatedContainer(
-          key: const ValueKey('settings-section-app-bar'),
+        TweenAnimationBuilder<Color?>(
           duration: duration,
-          color: _isCollapsed ? colorScheme.surfaceContainer : colorScheme.surface,
-          padding: horizontalPadding,
-          child: ContentWidthConstraint(
+          tween: ColorTween(
+            end: _isCollapsed
+                ? colorScheme.surfaceContainer
+                : colorScheme.surface,
+          ),
+          builder: (context, color, child) => CustomPaint(
+            // The bar's colour continues up behind the status bar, so a
+            // scrolled-under bar is one band to the top of the screen.
+            painter: _StatusBarFillPainter(
+              color: color ?? colorScheme.surface,
+              height: _CompactHeaderSyncScope.maybeOf(context)
+                      ?.statusBarInset ??
+                  0,
+            ),
+            child: ColoredBox(
+              key: const ValueKey('settings-section-app-bar'),
+              color: color ?? colorScheme.surface,
+              child: child,
+            ),
+          ),
+          child: Padding(
+            padding: horizontalPadding,
+            child: ContentWidthConstraint(
             child: _PageHeader(
               part: _PageHeaderPart.chrome,
               leading: IconButton(
@@ -15927,6 +15960,7 @@ class _CollapsingSettingsSectionPageState
                       )
                     : const SizedBox.shrink(),
               ),
+            ),
             ),
           ),
         ),
@@ -15963,6 +15997,28 @@ class _CollapsingSettingsSectionPageState
       ],
     );
   }
+}
+
+/// Paints [color] in the [height] above its own box: the status-bar strip
+/// the home `SafeArea` keeps clear.
+class _StatusBarFillPainter extends CustomPainter {
+  const _StatusBarFillPainter({required this.color, required this.height});
+
+  final Color color;
+  final double height;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (height <= 0) return;
+    canvas.drawRect(
+      Rect.fromLTWH(0, -height, size.width, height),
+      Paint()..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_StatusBarFillPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.height != height;
 }
 
 class _PageHeader extends StatelessWidget {
@@ -16074,14 +16130,13 @@ class _PageHeader extends StatelessWidget {
         switch (part) {
           case _PageHeaderPart.chrome:
             return Padding(
-              padding: const EdgeInsets.only(top: _pageHeaderTopOffset),
+              padding: const EdgeInsets.symmetric(
+                vertical: _compactAppBarVerticalPadding,
+              ),
               child: chromeRow,
             );
           case _PageHeaderPart.titleBlock:
-            return Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: titleBlock,
-            );
+            return titleBlock;
           case _PageHeaderPart.whole:
             break;
         }
@@ -16089,7 +16144,7 @@ class _PageHeader extends StatelessWidget {
         return Padding(
           padding: EdgeInsets.only(
             top: separatesChrome
-                ? _pageHeaderTopOffset
+                ? _compactAppBarVerticalPadding
                 : _pageHeaderTopOffset - lift,
           ),
           child: separatesChrome
@@ -16097,7 +16152,7 @@ class _PageHeader extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     chromeRow,
-                    const SizedBox(height: 8),
+                    const SizedBox(height: _compactAppBarVerticalPadding),
                     titleBlock,
                   ],
                 )
