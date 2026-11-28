@@ -383,10 +383,10 @@ The primary UI unit. Everything else supports it.
   passed if you want to signal "already fired". A list view that reds every dated row (including tasks due later today)
   contradicts Today's own rendering of the same task and devalues `error`: inside a
   user list, `Today · 20:00` stays `onSurfaceVariant` until it is genuinely late.
-- **The leading checkbox aligns to the title's first line, not the row's vertical
-  centre.** Centring the box on the midpoint of title + metadata is the common
-  implementation slip; it breaks the straight checkbox column in a mixed
-  dated/undated list. See the alignment rule below.
+- **The leading checkbox and the trailing marks are centred on the row** (M3 list
+  item: leading and trailing elements are vertically centred on one- and
+  two-line items). Task titles never wrap in a row, so a row is at most two
+  lines. See the alignment rule below.
 - shape (for the selected row / hover state layer): medium (12)
 - padding: 12 vertical, 14 horizontal
 - **Row height is content-driven, never fixed at the two-line height.** A row
@@ -395,13 +395,13 @@ The primary UI unit. Everything else supports it.
   single-line row leaves the content floating in a tall band (the Shopping-vs-
   Personal bug); mixed lists (some items dated, some not) must let each row size
   to its own content.
-- **The leading checkbox aligns to the title's *first line*, per row** — not to a
-  shared row height, and independent of whether a meta subline exists. Row is
-  `align-items: flex-start`; the checkbox optically centers on line 1 (top offset
-  ≈ `(titleLineHeight − 18) / 2`). So a single-line row centers the box on its one
-  line, a two-line row top-aligns it to the title, and in a **mixed** list every
-  box stays in one straight left column, each correct against its own title. No
-  branching on "has metadata."
+- **The leading checkbox, flag, link and list dot centre on their own row** —
+  not on a shared row height. A single-line row centres them on its one line; a
+  dated two-line row centres them between title and metadata. In a mixed list
+  every box still shares one left column (one x position); only its height
+  follows its own row. No branching on "has metadata." (Supersedes v4.9's
+  first-line alignment, which on a phone left the box and dot visibly high
+  against the two-line rows that make up most of Today.)
 - checkbox: 48dp tap target (M3 minimum touch target), **18dp** drawn box,
   radius 2 (M3 default); border is
   **always `onSurfaceVariant` at rest — including overdue rows** (the red cue
@@ -642,8 +642,10 @@ dismiss left, confirm right.
 - background `primary`, icon `onPrimary` (the brand's vivid accent — a deliberate
   expressive choice over the calmer `primaryContainer` default)
 - icon `add` (Material Symbols Outlined)
-- compact: bottom-right, 16 from edge. Medium/expanded: promoted to the top of
-  the `NavigationRail`.
+- compact: bottom-right, 16 from edge, on **Today and Lists only** — Settings
+  has nothing to add, and a FAB there only covered its last row. Medium/expanded:
+  promoted to the top of the `NavigationRail`, where it stays on every
+  destination (it is part of the rail; removing it would move the destinations).
 - **compact scroll bodies clear it.** The FAB floats over the content, so every
   scrolling page body under it (Today, Lists, Settings) ends with **88dp** of
   bottom padding — the 56dp FAB, its 16dp offset and a 16dp gap — so the last
@@ -1382,6 +1384,38 @@ legible tone and only let the raw **hue+chroma** through, rather than painting a
 arbitrary hex on an arbitrary hex. The 9px trailing dot must stay legible on
 `surface` in both modes.
 
+### first run
+
+Three steps, one thing at a time: **welcome → connect a server → reminders**.
+
+- **Welcome.** Wordmark, a `titleLarge` `onSurfaceVariant` tagline (theme line
+  height — no override), three `bodyLarge` feature rows, the filled CTA and one
+  `bodyMedium` footnote. Feature icons anchor to their label's **first line**.
+  The wordmark is drawn **start-aligned** (`alignContentStart`): its box has
+  ~15dp of empty space left of the ring, so the ring would otherwise sit inboard
+  of the text column it heads.
+- **Connect.** Only the server card. Settings such as Periodic refresh keep
+  their defaults (30 min) and are changed in **Settings → Accounts** — asking
+  about sync cadence before an account exists is a second thing at once. The
+  credentials sit in an `AutofillGroup` so the platform password manager offers
+  to save them; helper text wraps (never ellipsised).
+- **Connected.** The page title becomes **Account connected**. The account is
+  drawn as its **Settings row** — `surfaceContainer` card, teal
+  `tertiaryContainer` + `account_circle` identity tile, `titleLarge` name, host,
+  and one `cloud_done` status line ("Connected · 8 task lists"). No status pill:
+  a `primary` stadium is a filled button's shape and reads as tappable, and no
+  `primaryContainer` slab (a success banner is louder than *calm*, and
+  `onSurfaceVariant` on it is 3.6:1). The **Task reminders** card is the
+  Settings card (same title, icon anchor and copy). **Continue** is the page's
+  action, below the cards — not inside the reminders card. The back arrow is
+  removed once the account is saved; Continue is the only way on.
+- **The OS shows the product name** in the permission prompt and under the
+  home-screen icon: **orlin tasks** on iOS (`CFBundleDisplayName`,
+  `CFBundleName`) and Android (`android:label`), as on macOS and Windows (the
+  Store `DisplayName`, which must equal the Partner Center reservation — also
+  lowercase — plus the binary's `ProductName` / `FileDescription` and the winget
+  `PackageName`).
+
 ### settings
 
 Settings follows the same adaptive list-detail rule as Today and Lists. On
@@ -1409,7 +1443,9 @@ grouped cards.
   rest of the app — padding **24**, header =
   role-tinted **leading icon + `titleLarge` + supporting `bodySmall`**. A
   page-level primary action (e.g. **Add account**) is a filled button top-right of
-  the title row. **Cards span the full content-pane width** (title, cards and
+  the title row on windows with a detail pane. On compact and medium windows the
+  pinned top app bar holds icon actions only, so it is a button in the page
+  after the account cards (tonal; filled when there is no account yet). **Cards span the full content-pane width** (title, cards and
   page-action all share the pane's left/right margins) up to **Large**; at
   **Extra-large (≥ 1600)** the content's trailing edge **freezes** and the surplus
   becomes right margin (see *layout — breakpoints & content width*). **No narrow
@@ -1461,7 +1497,26 @@ grouped cards.
   **Segmented buttons are content-sized**: the group sizes to its segments (equal
   width *within* the group) and is **never stretched to the card's full width** —
   a full-width segmented button in one card beside a content-sized one in the next
-  is the bug.
+  is the bug. **A label is never scaled down to fit.** Where the segments'
+  natural width (widest label, measured at the current text scale, plus each
+  segment's padding and check) exceeds the space, the choice becomes a filled
+  **menu** field instead — Periodic refresh's five intervals and Default
+  reminder time's four do this at phone width. A `FittedBox` around a segment
+  label shrinks only the selected one (the check takes its room), so one label
+  reads smaller than its neighbours, and it ignores the system text size. A
+  label is never wrapped either: "At due time" wrapped beside its check became a
+  three-line column taller than its neighbours. Menu fields take the full
+  width and ellipsize a long value rather than overflowing.
+- **One save model: settings apply as soon as they change.** A switch, segment,
+  menu or picked time takes effect immediately, with no Save button and no
+  "Saved." snackbar — the control showing its new value is the confirmation
+  (M3; *Calm*). Mixing models on one page (a menu that saves itself above
+  rows that wait for a Save button) leaves the user unsure what has been kept.
+  A value that fails validation stays on screen, marked with the `error` role
+  and unsaved, until it is fixed. The exception is a typed edit with an
+  explicit button (account **Save name**, **Reconnect**): the button is the
+  commit, and its "Saved." snackbar confirms a change the user can't otherwise
+  see happen.
 - **Dependent controls dim & disable under their master.** When a master toggle is
   **off** (e.g. Notifications → *Task reminders*), the cards it governs (Default
   reminder time, platform behaviour) drop to a **disabled** state (reduced opacity,
@@ -1563,10 +1618,17 @@ future Delete). Anatomy:
   left of its neighbours' reads as a rendering fault rather than a deliberate
   treatment, and it is the flat field — the one already carrying less structure —
   that can least afford to look misplaced.
+- **Order: accounts first.** The account cards lead the page, then Add account
+  (on a phone), then **Periodic refresh** — a setting about the accounts, not
+  the page's subject.
 - **Periodic refresh:** a segmented interval (Off · 5 · 15 · 30 · 60 min).
-- **Reconnect card:** editable **Name** (filled field + Save), a **read-only Server
+- **Reconnect card:** editable **Name** (filled field + Save), a **read-only
+  Username** (same flat treatment and trailing `lock` as Server URL — the sign-in
+  is part of the account's identity, so the user can always see which login an
+  account uses), a **read-only Server
   URL** (no fill, trailing `lock`, caption "remove and re-add to move servers" —
-  changing servers is a new account, not an edit), a **Password** field with a
+  changing servers is a new account, not an edit; read-only values and captions
+  wrap rather than ellipsize), a **Password** field with a
   `visibility` reveal toggle, a **Reconnect** button, and the `error` **Remove
   account** text button (confirm dialog).
 - **Add-account dialog** (from the header button): standard M3 dialog — surface
@@ -1602,8 +1664,11 @@ Notifications (alerts).
   per row): tapping anywhere opens the same M3 time picker used for a task's own
   due time, and the trailing `edit` glyph is a static affordance, not a second
   button with its own ink.
-  **Morning < Afternoon < Evening is enforced on Save** (inline `error`-role
-  validation text if violated) so the three stay a meaningful, ordered set —
+  A picked time **applies immediately** (one save model, above).
+  **Morning < Afternoon < Evening is enforced as each time is picked** (inline
+  `error`-role validation text and an `error` outline on the row; the invalid
+  set is not saved, and out-of-range stored times are flagged on open) so the
+  three stay a meaningful, ordered set —
   and **each value must fall inside its own band** (Morning < 12:00 · Afternoon
   12:00–17:59 · Evening ≥ 18:00), because these are the times a **drag-and-drop
   onto a Today column assigns** (§today layout): a quick-set that sits outside
@@ -1611,12 +1676,21 @@ Notifications (alerts).
   is purely about the picker's shortcut *values*; it is independent of,
   and never changes, **Today's fixed grouping thresholds** (Morning < 12:00 ·
   Afternoon 12:00–17:59 · Evening ≥ 18:00, §today grouping), which stay pinned
-  regardless of what a user sets these shortcuts to.
+  regardless of what a user sets these shortcuts to. The card says so in plain
+  words — “Today still splits the day at 12:00 and 18:00, whatever you choose
+  here.” (times in the user's format) — never “grouping thresholds”.
+- **Copy names the behaviour, not the component.** Default list's supporting
+  line is “Where new tasks go when you're not viewing a single list.” — not
+  “the FAB or quick-add”.
 
 **Notifications.** Local reminders. **Task reminders** is the master `Switch`
 (requests OS permission when enabled); **Default reminder time** is a segmented
-control (At due time · 15 min · 1 hour · 1 day before); **Permission & platform
-behaviour** is an info card + outlined **Send test notification**. The lower two
+control (At due time · 15 min · 1 hour · 1 day before), a **Remind me** menu
+where it doesn't fit; **About notifications** is an info card + outlined **Send
+test notification**. Its copy uses the full product name and says what to
+expect: “orlin tasks may not appear in your system's notification settings
+until its first notification arrives. Send a test to check that reminders reach
+you.” — not “Permission and platform behaviour” (jargon that wraps on a phone). The lower two
 cards **dim when Task reminders is off** (dependent-control rule above). The
 master switch's supporting text explains that the user must allow notifications
 in the system prompt. Wait for accept/deny without a countdown or app timeout;
@@ -1640,6 +1714,14 @@ logs** / **Clear logs** (outlined; Clear is destructive).
   logo, not a generic `info` glyph. `info` is the *sub-nav* icon for the section;
   reusing it as the app's avatar leaves the product with no mark of its own on
   the one screen that is about the product.
+- **The version is read from the installed build, never typed into the UI.**
+  About shows `name+build` as the platform reports it (Info.plist, the Android
+  package, the Windows exe's version resource), so a release built with a CI
+  `--build-number` shows that number. A version that can't be read shows
+  “Version unavailable”, never a stale constant. The licence page is Flutter's
+  own (`showLicensePage`), regenerated at build time from every package compiled
+  in plus the bundled fonts, so it cannot fall out of date; spell it “licences”
+  to match its title in the app's English.
 - **Identity metadata and the logs disclaimer are separate lines.** "Version
   0.1.0+1" belongs under the name with the author; "Logs stay on this device
   unless you copy them" is a property of the **logs**, so it sits with the log
@@ -1649,7 +1731,7 @@ logs** / **Clear logs** (outlined; Clear is destructive).
   mis-aimed click on *Copy* can't land on *Clear*.
 
 A **Legal** group card
-lists **Privacy policy** (`open_in_new`) and **Open-source licenses**
+lists **Privacy policy** (`open_in_new`) and **Open-source licences**
 (`chevron_right`) — table-stakes for a privacy-first app. All copy stays plain (no
 "cached", "queue", "CalDAV" jargon in body text).
 
@@ -1798,13 +1880,53 @@ symptoms of forking it.
   it occupies reserved space below it. The title *block* may grow downward when a
   task-detail title wraps (§task detail presentation) — the baseline of its first
   line does not move.
-- **The header is persistent — it is never scrolled out of view.** Only the content
-  below it scrolls. Programmatic scrolling (scroll-anchoring to a selection,
+- **The header is persistent — it is never scrolled out of view.** On windows
+  with a detail pane (expanded and wider) only the content below it scrolls; on
+  compact and medium windows the large title scrolls away under a pinned top app
+  bar row (next rule), which keeps back, the actions and the page name on
+  screen. Programmatic scrolling (scroll-anchoring to a selection,
   jumping to a group) moves the **list's** scroll position, never the page's: a
   screen that arrives with its title, supporting line, chip row and `more_vert`
   scrolled off the top has lost its identity and its overflow menu, and the first
   section label ends up jammed against the window edge with none of the header's
   top offset above it.
+- **Collapsing header — every page on compact and medium windows.** On a
+  phone a fixed header costs a large share of the screen (Today's title, date
+  line and chips take ~170dp before the first task). Today, a list or smart
+  list, and a Settings section are the **M3 large top app bar** instead: the
+  row holding the back arrow (where there is one), sync and the page's
+  trailing actions is **pinned**; the large title, supporting line and
+  anything under them — Today's list chips included — scroll with the content.
+  Changing the list filter after scrolling means returning to the top, as in
+  any large-top-app-bar page; pinning the chips as well would save little
+  space. **A top-level tab with no back arrow (Today) keeps its title in the
+  pinned row**, beside sync and its actions, at exactly the place every other
+  tab's title sits (Settings, Lists), with 8dp under the row; only the date
+  line and chips scroll away. A separate action row above the title would cost
+  ~36dp and make the title jump between tabs. Pages with a back arrow use the
+  large title below the row; once the title has passed under the pinned row
+  it reappears there in `titleLarge`, beside the back arrow, and the row takes
+  `surfaceContainer` (M3's scrolled-under colour). **Only real scrolling
+  collapses the bar:** content that fits on screen never collapses it, and
+  neither does iOS's pull past the end of a list (bounce). The pinned row is M3's
+  **64dp small top app bar** — 8dp above and below the 48dp row — so the
+  collapsed title is centred in the band, not sat on its bottom edge, and the
+  bar's colour continues up behind the status bar (one band to the top of the
+  screen, never a lighter strip floating below a dark status bar). Every
+  phone-width page with a back arrow uses the same 64dp row, scrolling or not,
+  so the back arrow sits in one place app-wide. Back is therefore always
+  reachable and the page always named — the intent of *the header is
+  persistent*. The collapsed title is hidden from screen readers (the large one
+  is still in the tree). A **bulk selection** replaces the pinned row with the
+  contextual bar — close, “N selected”, then the selection actions; sync steps
+  aside so the count has room. Expanded and wider windows keep the whole header
+  fixed above their own scrolling list, which is what scroll-anchoring to a
+  selection relies on. Scrolling inside the page (a chip row bringing its
+  selected chip into view) moves only that inner scroll, never the page.
+- **The supporting line is one short sentence.** It fits on one line at phone
+  width at the default text size (“Task reminders on this device.”, not a
+  sentence that ellipsizes mid-word); a larger text size wraps it to a second
+  line rather than cutting it off.
 - **All header controls align to the title's first line.** The leading icon
   (`close`/`arrow_back`), the title checkbox and the trailing action group share
   **one optical centre** — the first line of the title — so a wrapping title grows
@@ -1818,6 +1940,12 @@ symptoms of forking it.
 - **The supporting line sits 4dp below the title row** — inside its reserved 24dp
   row (the line is 20 tall), so the gap opens without moving anything below. A
   date line touching the title's descenders reads as one cramped block.
+- **Reserved rows are minimums, never fixed heights.** The 40dp title row and the
+  24dp supporting row are what the header occupies at the default text size; a
+  larger system text size grows them. A fixed-height box clips the text inside
+  it at the bottom, so "Today" draws as "Todav" and "Friday" as "Fridav" as soon
+  as the user's text size is above default — the 24dp supporting row has no
+  spare height at all.
 - **The trailing group ends at the shared trailing margin** — the same margin the
   pane's rows and cards end at (§layout — content-width rule; the row hairline is
   inset 14dp inside it, §bulk selection).
@@ -2228,6 +2356,9 @@ rows are the same control — an M3 **navigation-drawer item** — and share one
 treatment. Two different row metrics for the same-looking thing is what makes one
 screen read as smaller or denser than the other.
 
+- leading glyph **24dp** (M3 navigation-drawer icon) in its 32dp slot, in Settings
+  and Lists alike — a 20dp glyph beside the same 14sp label reads as a
+  different, lesser control.
 - label **`labelLarge` (14 · 500)** — not `bodyLarge`; leading glyph or colour
   tile; optional trailing count as a plain right-aligned number (§lists screen),
   never a pill.
@@ -2642,6 +2773,12 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.49 | 2026-11 | **§settings — account card.** The sync-status icon centred on the whole wrapped status, floating between its two lines; it now centres on the **first line**, as every leading icon on a wrapping line does. The card shows the account's **Username** read-only (from secure storage), and the Server URL and field captions **wrap** instead of cutting off |
+| 9.48 | 2026-11 | **§task item / §settings / §FAB — iPhone screenshot review.** Task-row checkbox and trailing flag / dot are **centred on the row** (M3 list item), replacing v4.9's first-line alignment. On a phone **Add account** leaves the pinned top app bar (icon actions only) for a button after the account cards. Accounts lists the **accounts before Periodic refresh**. The compact add-task **FAB is hidden on Settings** |
+| 9.47 | 2026-11 | **§page header — collapsing header everywhere on a phone.** 9.45 collapsed only Settings sections; Today and the list pages kept a fixed or fully scrolling header, so on Gifts the back arrow scrolled away and on Today the title, date and chips held ~170dp. Compact and medium windows now use the M3 large top app bar on Today, lists, smart lists and Settings: pinned 64dp row (back, sync, actions), title, supporting line and Today's chips scroll away, title collapses into the row. Bulk selection takes over the pinned row. Today's chip row scrolls only itself when bringing a chip into view. Follow-up from device screenshots: a short list collapsed while bounced past its end on iOS (only real scroll extent counts now); Today pins its title inline with sync and ⋮ at the shared tab-title position instead of a separate row above it |
+| 9.46 | 2026-11 | **§page header / §navigation list rows — collapsed-bar follow-up.** The pinned row kept the 28dp page top offset above it and nothing below, so the collapsed title sat on the bar's bottom edge; phone-width back rows are now M3's 64dp small top app bar (8 · 48 · 8) on every page that has one, and the scrolled-under colour runs up behind the status bar. Settings sub-nav glyphs were 20dp beside Lists' 24dp for the same control; both are 24dp (M3 drawer icon) |
+| 9.45 | 2026-11 | **§page header / §settings / §About — Settings screenshot review.** On a phone a Settings section scrolled its whole header away, back arrow included; it is now the M3 large top app bar (pinned back row, title collapses into it on scroll, `surfaceContainer` when scrolled under). Settings subtitles ellipsized mid-sentence ("…scheduled on this device fro…"); they are one short sentence and wrap rather than truncate. Default reminder time wrapped "At due time" to three lines; it uses the same segments-or-menu rule as Periodic refresh. **One save model:** Tasks mixed an auto-saving Default list (with a "Saved." toast) and quick-set times behind a Save button; settings now apply immediately with no toast, invalid times stay flagged and unsaved. Copy: “About notifications” card in plain words with the full product name; Default list and the Today-grouping note drop “FAB” and “grouping thresholds”; “licences”. About's version is read from the installed build (`package_info_plus`) instead of a hard-coded `0.1.0+1` that ignored the CI build number. Menu fields ellipsize instead of overflowing at large text sizes |
+| 9.44 | 2026-11 | **§first run (new) / §page header / §settings — device screenshot review.** Page-header rows were fixed-height, so any system text size above default clipped descenders ("Todav", "Fridav"); they are now minimum heights. Periodic refresh's segment labels sat in a `FittedBox`, so the selected "30 min" shrank to make room for its check; labels are never scaled, and where five segments don't fit (phones) the choice is a menu field. First run: Periodic refresh removed from the connect step (default 30 min, set in Settings); the connected account is drawn as its Settings row (no button-shaped "Connected" pill, no green slab failing AA); the reminders card matches Settings; Continue is a page action; the back arrow goes once the account is saved; the setup copy no longer says data is "stored locally" ("Your data stays on your server."); the password helper wraps; credentials are an `AutofillGroup`. Welcome: tagline line-height override removed, spacing on the 4dp scale, feature icons on the first line, wordmark start-aligned to the text column, footnote no longer repeats "any CalDAV server". iOS, Android and Windows app names are now **orlin tasks** (were "Orlin Tasks" / "orlin_tasks"); the Windows Store `DisplayName` now matches the lowercase Partner Center reservation |
 | 9.43 | 2026-11 | **§navigation — the compact bar is 64dp (M3 Expressive), not 80.** On iPhone the home-indicator inset (34pt) is added under the bar, so the 80dp baseline bar left Today / Lists / Settings ~114pt above the screen edge, well above where an iPhone user expects them. M3 Expressive replaced that bar with a 64dp one, which Flutter has not yet adopted as its default; the theme sets it, on every platform, so nothing branches by OS. The FAB (16dp above the bar) and the 88dp scroll-end space follow the bar automatically |
 | 9.42 | 2026-11 | **§typography — even leading on every type role.** Task-row titles sat ~1.5dp low against the checkbox and list dot although all three shared one 24dp line centre: Flutter's default proportional leading puts most of a line's spare height above the glyphs. The theme now sets even leading on all fifteen roles, so text is centred in its line box app-wide (the M3/CSS model); no layout boxes moved |
 | 9.41 | 2026-11 | **§page header / §menus / §pickers — screenshot fixes, and an open task page now follows its task.** Page-header controls sharing the title's row drop 2dp onto the title's optical (x-height) centre — they sat on the cap height and read high beside "Today"; the supporting line gets 4dp under the title from its own row's spare space. The sync popover's status header was `labelSmall` (11) beside 14sp actions and truncated warnings to one line; it is now `bodyMedium`, wrapping to three lines. The Schedule picker's Time switch no longer sits 4dp inside the content edge (M3 side padding) and its row no longer leaves a 26dp gap above the time boxes. Behaviour: the compact full-screen task detail showed the copy of the task it opened with, so a new due date did not appear until you left the page, and a second edit from it sent that stale copy (old ETag → a 412 "changed on the server" warning, and other fields reverted). It now follows the live task, and detail edits apply only their own fields to the latest stored copy (ARCHITECTURE.md §conflicts) |

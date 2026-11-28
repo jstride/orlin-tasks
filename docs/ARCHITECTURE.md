@@ -190,6 +190,11 @@ Platform expectations:
 
 Do not store credentials in SQLite, SharedPreferences or logs.
 
+The Accounts page shows each account's username read-only. It is read from the
+secure credential store through `accountUsernameProvider` (widgets never touch
+the store), is only displayed, and is never logged. Passwords are never read
+back for display.
+
 ### On-device notifications
 
 Task notifications are generated and reconciled on device from local task data.
@@ -232,8 +237,20 @@ Platform constraints that affect v1:
   support for rehydration after reboot and careful handling of exact-alarm
   permissions on recent Android versions. Some OEM background restrictions can
   still prevent scheduled notifications from firing reliably.
-- iOS keeps a limited number of pending local notifications, so v1 should avoid
-  scheduling unbounded future reminders.
+- iOS keeps only the soonest 64 pending local notifications per app and silently
+  discards the rest. `TaskNotificationService` therefore schedules a **reminder
+  budget**: the soonest 60 reminders across all tasks (four slots stay free for
+  the test and overdue-summary notifications), on every platform so behaviour
+  does not branch by OS. Each task change, deletion and sync snapshot runs a
+  budget pass over all tasks (pure Dart, cheap); it reschedules the changed
+  tasks in full and touches any other task only when the budget moves its
+  reminders in or out, so a freed slot is refilled by the next soonest
+  reminder. The service remembers what it scheduled for the life of the
+  process; on launch that memory is empty, so the first sync reschedules every
+  task with a future reminder. A reminder whose time has passed is never
+  cancelled by a budget pass, so a delivered notification stays in the
+  notification centre. Reminders beyond the budget fire only if the app is
+  opened (or syncs) before their turn: there is no background refresh in v1.
 - Windows uses native toast notifications. Reliable cancellation and active
   notification inspection require package identity, so production Windows
   releases should use MSIX or equivalent packaging. Repeating notifications are
@@ -580,6 +597,17 @@ Initial dependency decisions:
 - Use `material_symbols_icons` for UI iconography. It supports iOS, Android and
   Windows and macOS, uses the Apache-2.0 licence, depends only on Flutter, and aligns with
   the project design system in `docs/DESIGN.md`.
+- Use `package_info_plus` behind `AppVersionSource`
+  (`lib/core/app_info/app_version.dart`) to show the installed build's version
+  on About. A hard-coded constant drifted from `pubspec.yaml` and could never
+  show the CI `--build-number`. Flutter has no API for this. The package is
+  Flutter Community (plus_plugins), BSD-3-Clause, and supports iOS, Android,
+  Windows and macOS: native code on iOS/macOS/Android, pure Dart FFI reading the
+  exe's version resource on Windows. It adds one transitive package (its
+  platform interface); its other dependencies were already in the lock file. It
+  has no telemetry, and its only network code is the web implementation (not a
+  target). If it is abandoned, `AppVersionSource` can be implemented with a
+  build-time `--dart-define` instead.
 
 ## CalDAV implementation notes
 

@@ -21,6 +21,7 @@ import 'package:orlin_tasks/app/startup/today_grouping.dart';
 import 'package:orlin_tasks/app/theme/app_theme.dart';
 import 'package:orlin_tasks/app/theme/task_collection_colors.dart';
 import 'package:orlin_tasks/app/theme/theme_mode_controller.dart';
+import 'package:orlin_tasks/core/app_info/app_version.dart';
 import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/logging/app_logger.dart';
 import 'package:orlin_tasks/core/result/result.dart';
@@ -206,6 +207,17 @@ const double _pageHeaderControlOpticalDrop = 2;
 /// The space above a page header's supporting line. The line is 20 tall in its
 /// 24dp row, so this takes the row's spare space and nothing below moves.
 const double _pageHeaderSupportingGap = 4;
+
+/// Space above and below the back / actions row on a phone-width page: with
+/// the 48dp row this is M3's 64dp small top app bar, so the row's controls,
+/// and the collapsed title, sit centred in the bar.
+const double _compactAppBarVerticalPadding = 8;
+
+/// Which part of a [_PageHeader] to build. A page that scrolls as one piece
+/// (a compact Settings section) pins the [chrome] row and scrolls the
+/// [titleBlock] with its content: the M3 large top app bar
+/// (DESIGN.md §page header — collapsing header).
+enum _PageHeaderPart { whole, chrome, titleBlock }
 const double _menuHeaderHeight = 36;
 
 _WindowSizeClass _windowSizeClassForWidth(double width) {
@@ -431,26 +443,26 @@ class _OnboardingPrimaryPanel extends StatelessWidget {
               OrlinWordmark(
                 key: const Key('onboarding-wordmark'),
                 width: wordmarkWidth,
+                alignContentStart: true,
               ),
               const SizedBox(height: 20),
               Text(
                 'Your tasks, synced. Open standards, privacy first.',
                 style: textTheme.titleLarge?.copyWith(
                   color: colorScheme.onSurfaceVariant,
-                  height: 1.4,
                 ),
               ),
-              const SizedBox(height: 40),
+              const SizedBox(height: 32),
               const _OnboardingFeature(
                 icon: Symbols.sync,
                 label: 'Two-way sync with any CalDAV server',
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
               const _OnboardingFeature(
                 icon: Symbols.lock,
                 label: 'Your data stays yours, self-host or cloud',
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
               const _OnboardingFeature(
                 icon: Symbols.devices,
                 label: 'Phone, tablet and desktop, one experience',
@@ -459,7 +471,7 @@ class _OnboardingPrimaryPanel extends StatelessWidget {
                 const SizedBox(height: 32),
                 _OnboardingStatus(message: errorMessage!),
               ],
-              const SizedBox(height: 44),
+              const SizedBox(height: 48),
               FilledButton.icon(
                 onPressed: onConnect,
                 icon: const Icon(
@@ -469,9 +481,9 @@ class _OnboardingPrimaryPanel extends StatelessWidget {
                 ),
                 label: const Text('Connect your account'),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               Text(
-                'Works with Fastmail, Nextcloud, iCloud and any CalDAV server.',
+                'Works with Fastmail, Nextcloud, iCloud and more.',
                 style: textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
@@ -3279,7 +3291,7 @@ class _HomeScaffold extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
-      body: SafeArea(
+      body: _StatusBarAwareSafeArea(
         child: isCompact
             ? _CompactHeaderSyncScope(
                 syncAction: KeyedSubtree(
@@ -3314,7 +3326,11 @@ class _HomeScaffold extends StatelessWidget {
               onDestinationSelected: onDestinationSelected,
             )
           : null,
-      floatingActionButton: isCompact
+      // Settings has nothing to add, so the add-task FAB stays on Today and
+      // Lists (DESIGN.md §FAB). The rail keeps its add button: it is part of
+      // the rail, and removing it would move the destinations.
+      floatingActionButton:
+          isCompact && selectedDestination != _HomeDestination.settings
           ? _AddTaskFab(
               onPressed: onAddPressed,
               selectionController: bulkSelectionController,
@@ -8025,102 +8041,153 @@ class _TodayHome extends StatelessWidget {
     );
     final showListFilterInMenu = todayMenuCollections.length > 3;
     final isEmptyFilteredResult = listFilter.isNotEmpty && displayTasks.isEmpty;
+    final todayViewOptionsButton = _TodayViewOptionsButton(
+      preferences: preferences.copyWith(listFilter: listFilter),
+      active:
+          preferences.showCompleted ||
+          preferences.sortMode != TodaySortMode.dueTime ||
+          listFilter.isNotEmpty,
+      canClearListFilter: listFilter.isNotEmpty || isPeekingAllLists,
+      collections: todayMenuCollections,
+      collectionColors: collectionColors,
+      showListFilterSection: showListFilterInMenu,
+      onListFilterToggled: onMenuListFilterToggled,
+      onListFilterCleared: onListFilterCleared,
+      onShowCompletedChanged: onShowCompletedChanged,
+      onSortModeChanged: onSortModeChanged,
+    );
+    final todayTitle = Text(
+      'Today',
+      style: Theme.of(context).textTheme.headlineMedium,
+    );
+    final todaySupporting = _TodayHeaderSummary(
+      dateLabel: '${_weekday(today)}, ${_month(today)} ${today.day}',
+      taskCountLabel: taskCountLabel,
+      isPeekingAllLists: isPeekingAllLists,
+    );
     final todayHeader = _SelectionAwareHeader(
       tasks: displayTasks,
       normalHeader: _PageHeader(
-        title: Text('Today', style: Theme.of(context).textTheme.headlineMedium),
-        supporting: _TodayHeaderSummary(
-          dateLabel: '${_weekday(today)}, ${_month(today)} ${today.day}',
-          taskCountLabel: taskCountLabel,
-          isPeekingAllLists: isPeekingAllLists,
-        ),
-        trailingActions: [
-          _TodayViewOptionsButton(
-            preferences: preferences.copyWith(listFilter: listFilter),
-            active:
-                preferences.showCompleted ||
-                preferences.sortMode != TodaySortMode.dueTime ||
-                listFilter.isNotEmpty,
-            canClearListFilter: listFilter.isNotEmpty || isPeekingAllLists,
-            collections: todayMenuCollections,
-            collectionColors: collectionColors,
-            showListFilterSection: showListFilterInMenu,
-            onListFilterToggled: onMenuListFilterToggled,
-            onListFilterCleared: onListFilterCleared,
-            onShowCompletedChanged: onShowCompletedChanged,
-            onSortModeChanged: onSortModeChanged,
-          ),
-        ],
+        title: todayTitle,
+        supporting: todaySupporting,
+        trailingActions: [todayViewOptionsButton],
       ),
     );
 
-    final listPane = Material(
-      key: const ValueKey('today-list-pane'),
-      color: colorScheme.surface,
-      // No border on the trailing edge: the side sheet is separated by its
-      // tonal fill and rounded leading corners, never a divider.
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: kAppHorizontalContentMargin,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                todayHeader,
-                const SizedBox(height: 16),
-                _TodayCollectionChipRow(
-                  chips: chipData,
-                  onAllSelected: onAllListsSelected,
-                  onCollectionToggled: onChipFilterToggled,
-                ),
-                const SizedBox(height: 24),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              key: const PageStorageKey<String>('today-task-list-scroll'),
-              padding: EdgeInsets.fromLTRB(
-                kAppHorizontalContentMargin,
-                0,
-                kAppHorizontalContentMargin,
-                _pageBottomPadding(context),
-              ),
-              children: [
-                _TodayAnimatedTaskGroups(
-                  overdueTasks: overdueTasks,
-                  morningTasks: morningTasks,
-                  laterTasks: laterTasks,
-                  afternoonTasks: afternoonTasks,
-                  eveningTasks: eveningTasks,
-                  anytimeTasks: anytimeTasks,
-                  completedTasks: completedTasks,
-                  showCompleted: preferences.showCompleted,
-                  isEmptyFilteredResult: isEmptyFilteredResult,
-                  selectedCollections: selectedCollections,
-                  hasIncompleteUndatedTasks: hasIncompleteUndatedTasks,
-                  collectionNames: collectionNames,
-                  collectionColors: collectionColors,
-                  showCollectionIdentity: selectedCollections.length != 1,
-                  selectedTaskId: selectedTask?.localId,
-                  anchorGroup: hasDetailPane ? selectedTaskGroup : null,
-                  pendingTaskCompletionStates: pendingTaskCompletionStates,
-                  departingTaskIds: departingTaskIds,
-                  dateTimeFormatter: dateTimeFormatter,
-                  onTaskSelected: (task) => _selectTask(context, task),
-                  onTaskCompletionToggled: onTaskCompletionToggled,
-                  onClearFilter: onListFilterCleared,
-                  onBrowseLists: onBrowseLists,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+    final taskGroups = _TodayAnimatedTaskGroups(
+      overdueTasks: overdueTasks,
+      morningTasks: morningTasks,
+      laterTasks: laterTasks,
+      afternoonTasks: afternoonTasks,
+      eveningTasks: eveningTasks,
+      anytimeTasks: anytimeTasks,
+      completedTasks: completedTasks,
+      showCompleted: preferences.showCompleted,
+      isEmptyFilteredResult: isEmptyFilteredResult,
+      selectedCollections: selectedCollections,
+      hasIncompleteUndatedTasks: hasIncompleteUndatedTasks,
+      collectionNames: collectionNames,
+      collectionColors: collectionColors,
+      showCollectionIdentity: selectedCollections.length != 1,
+      selectedTaskId: selectedTask?.localId,
+      anchorGroup: hasDetailPane ? selectedTaskGroup : null,
+      pendingTaskCompletionStates: pendingTaskCompletionStates,
+      departingTaskIds: departingTaskIds,
+      dateTimeFormatter: dateTimeFormatter,
+      onTaskSelected: (task) => _selectTask(context, task),
+      onTaskCompletionToggled: onTaskCompletionToggled,
+      onClearFilter: onListFilterCleared,
+      onBrowseLists: onBrowseLists,
     );
+    final chipRow = _TodayCollectionChipRow(
+      chips: chipData,
+      onAllSelected: onAllListsSelected,
+      onCollectionToggled: onChipFilterToggled,
+    );
+    final listBottomPadding = _pageBottomPadding(context);
+
+    final Widget listPane;
+    if (!hasDetailPane) {
+      // Compact and medium windows: the title row (title, sync and view
+      // options, where every tab puts its title) stays pinned; the date line
+      // and chips scroll away with the tasks, so a long day keeps the screen
+      // for tasks.
+      listPane = Material(
+        key: const ValueKey('today-list-pane'),
+        color: colorScheme.surface,
+        child: _CollapsingTopAppBarPage(
+          appBarKey: const ValueKey('today-app-bar'),
+          collapsedTitleKey: const ValueKey('today-collapsed-title'),
+          title: 'Today',
+          inlineTitle: todayTitle,
+          trailingActions: [todayViewOptionsButton],
+          selectionTasks: displayTasks,
+          body: ListView(
+            key: const PageStorageKey<String>('today-task-list-scroll'),
+            padding: EdgeInsets.fromLTRB(
+              kAppHorizontalContentMargin,
+              0,
+              kAppHorizontalContentMargin,
+              listBottomPadding,
+            ),
+            children: [
+              // The title is pinned in the bar; the date line scrolls.
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: _pageHeaderSupportingRowHeight,
+                ),
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: todaySupporting,
+                ),
+              ),
+              const SizedBox(height: 16),
+              chipRow,
+              const SizedBox(height: 24),
+              taskGroups,
+            ],
+          ),
+        ),
+      );
+    } else {
+      listPane = Material(
+        key: const ValueKey('today-list-pane'),
+        color: colorScheme.surface,
+        // No border on the trailing edge: the side sheet is separated by its
+        // tonal fill and rounded leading corners, never a divider.
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: kAppHorizontalContentMargin,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  todayHeader,
+                  const SizedBox(height: 16),
+                  chipRow,
+                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                key: const PageStorageKey<String>('today-task-list-scroll'),
+                padding: EdgeInsets.fromLTRB(
+                  kAppHorizontalContentMargin,
+                  0,
+                  kAppHorizontalContentMargin,
+                  listBottomPadding,
+                ),
+                children: [taskGroups],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     if (!hasDetailPane) {
       return listPane;
@@ -10184,15 +10251,13 @@ class _ListsHome extends StatelessWidget {
             );
 
             return Scaffold(
-              body: SafeArea(
+              body: _StatusBarAwareSafeArea(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    kAppHorizontalContentMargin,
-                    0,
-                    kAppHorizontalContentMargin,
-                    32,
-                  ),
+                  // The pane pins its own top app bar and supplies its own
+                  // side margins, so the bar's colour spans the screen.
+                  padding: const EdgeInsets.only(bottom: 32),
                   child: _ListDetailPane(
+                    pinnedAppBar: true,
                     collection: collection,
                     tasks: listTasks,
                     pendingTaskCompletionStates: pendingTaskCompletionStates,
@@ -10272,15 +10337,13 @@ class _ListsHome extends StatelessWidget {
             );
 
             return Scaffold(
-              body: SafeArea(
+              body: _StatusBarAwareSafeArea(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    kAppHorizontalContentMargin,
-                    0,
-                    kAppHorizontalContentMargin,
-                    32,
-                  ),
+                  // The pane pins its own top app bar and supplies its own
+                  // side margins, so the bar's colour spans the screen.
+                  padding: const EdgeInsets.only(bottom: 32),
                   child: _SmartListDetailPane(
+                    pinnedAppBar: true,
                     smartListType: smartListType,
                     tasks: smartListTasks,
                     pendingTaskCompletionStates: pendingTaskCompletionStates,
@@ -11389,6 +11452,7 @@ class _SettingsHome extends ConsumerWidget {
         accountSyncStatuses: accountSyncStatuses,
         syncState: syncState,
         syncPreferences: syncPreferences,
+        showAddAccountButton: !hasDetailPane,
         muteListColorsToTheme: calendarColorPreferences.muteToTheme,
       ),
       _SettingsSection.notifications => _NotificationsSettingsContent(
@@ -11421,46 +11485,44 @@ class _SettingsHome extends ConsumerWidget {
       _SettingsSection.about => 'About',
     };
     final selectedSupportingText = switch (selectedSection) {
-      _SettingsSection.accounts =>
-        'Connect CalDAV servers to sync your tasks and lists.',
+      _SettingsSection.accounts => 'Connect CalDAV servers to sync your tasks.',
       _SettingsSection.appearance => 'Theme, date and time, and list colours.',
       _SettingsSection.tasks => 'Defaults for how new tasks are created.',
-      _SettingsSection.notifications => 'Reminders are scheduled on this device from your task due dates and reminder times.',
-      _SettingsSection.about =>
-        'App details and local diagnostic logs for bug reports.',
+      _SettingsSection.notifications => 'Task reminders on this device.',
+      _SettingsSection.about => 'App details and diagnostic logs.',
     };
+    // Kept short enough for one line on a phone; a larger text size wraps
+    // to a second line rather than cutting the sentence off.
+    final selectedSupporting = Text(
+      selectedSupportingText,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: colorScheme.onSurfaceVariant),
+    );
+    final selectedTitleText = Text(
+      selectedTitle,
+      style: Theme.of(context).textTheme.headlineMedium,
+    );
+    // A phone's top app bar holds icon actions only, so there Add account is
+    // a button in the page, after the accounts (_AccountsSettingsContent).
+    final selectedTrailingActions =
+        hasDetailPane && selectedSection == _SettingsSection.accounts
+        ? [
+            FilledButton.icon(
+              onPressed: onAddAccount,
+              icon: const Icon(Symbols.add),
+              label: const Text('Add account'),
+            ),
+          ]
+        : const <Widget>[];
     final selectedPage = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _PageHeader(
-          leading: !hasDetailPane && isSectionOpen
-              ? IconButton(
-                  key: const ValueKey('settings-section-back'),
-                  tooltip: 'Back to settings',
-                  onPressed: onSectionBack,
-                  icon: const Icon(Symbols.arrow_back),
-                )
-              : null,
-          title: Text(
-            selectedTitle,
-            style: Theme.of(context).textTheme.headlineMedium,
-          ),
-          supporting: Text(
-            selectedSupportingText,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: colorScheme.onSurfaceVariant),
-          ),
-          trailingActions: selectedSection == _SettingsSection.accounts
-              ? [
-                  FilledButton.icon(
-                    onPressed: onAddAccount,
-                    icon: const Icon(Symbols.add),
-                    label: const Text('Add account'),
-                  ),
-                ]
-              : const [],
+          title: selectedTitleText,
+          supporting: selectedSupporting,
+          trailingActions: selectedTrailingActions,
         ),
         const SizedBox(height: 28),
         selectedContent,
@@ -11529,19 +11591,42 @@ class _SettingsHome extends ConsumerWidget {
         );
       }
 
-      return Align(
-        alignment: Alignment.topLeft,
-        child: SingleChildScrollView(
-          key: const ValueKey('settings-section-page'),
-          padding: EdgeInsets.fromLTRB(
-            kAppHorizontalContentMargin,
-            0,
-            kAppHorizontalContentMargin,
-            _pageBottomPadding(context),
-          ),
-          child: ContentWidthConstraint(
-            contentKey: const ValueKey('settings-detail-content'),
-            child: selectedPage,
+      return _CollapsingTopAppBarPage(
+        appBarKey: const ValueKey('settings-section-app-bar'),
+        collapsedTitleKey: const ValueKey('settings-section-collapsed-title'),
+        title: selectedTitle,
+        leading: IconButton(
+          key: const ValueKey('settings-section-back'),
+          tooltip: 'Back to settings',
+          onPressed: onSectionBack,
+          icon: const Icon(Symbols.arrow_back),
+        ),
+        trailingActions: selectedTrailingActions,
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SingleChildScrollView(
+            key: const ValueKey('settings-section-page'),
+            padding: EdgeInsets.fromLTRB(
+              kAppHorizontalContentMargin,
+              0,
+              kAppHorizontalContentMargin,
+              _pageBottomPadding(context),
+            ),
+            child: ContentWidthConstraint(
+              contentKey: const ValueKey('settings-detail-content'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _PageHeader(
+                    part: _PageHeaderPart.titleBlock,
+                    title: selectedTitleText,
+                    supporting: selectedSupporting,
+                  ),
+                  const SizedBox(height: 28),
+                  selectedContent,
+                ],
+              ),
+            ),
           ),
         ),
       );
@@ -11659,6 +11744,7 @@ class _AccountsSettingsContent extends ConsumerStatefulWidget {
     required this.syncState,
     required this.syncPreferences,
     required this.muteListColorsToTheme,
+    this.showAddAccountButton = false,
   });
 
   final List<CalDavAccount> accounts;
@@ -11685,6 +11771,9 @@ class _AccountsSettingsContent extends ConsumerStatefulWidget {
   final SyncState syncState;
   final SyncPreferences syncPreferences;
   final bool muteListColorsToTheme;
+
+  /// Compact windows: Add account sits in the page rather than the header.
+  final bool showAddAccountButton;
 
   @override
   ConsumerState<_AccountsSettingsContent> createState() =>
@@ -11735,11 +11824,8 @@ class _AccountsSettingsContentState
             ),
           )
         else ...[
-          _SyncRefreshSettingsPanel(
-            refreshInterval: widget.syncPreferences.refreshInterval,
-            onRefreshIntervalChanged: syncController.setRefreshInterval,
-          ),
-          const SizedBox(height: 16),
+          // The page is about accounts, so they come first; how often they
+          // refresh is a setting about them.
           for (final account in accounts) ...[
             _AccountSettingsCard(
               account: account,
@@ -11778,6 +11864,31 @@ class _AccountsSettingsContentState
             const SizedBox(height: 16),
           ],
         ],
+        if (widget.showAddAccountButton) ...[
+          if (accounts.isEmpty) const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: accounts.isEmpty
+                ? FilledButton.icon(
+                    key: const ValueKey('accounts-add-account'),
+                    onPressed: widget.onAddAccount,
+                    icon: const Icon(Symbols.add),
+                    label: const Text('Add account'),
+                  )
+                : FilledButton.tonalIcon(
+                    key: const ValueKey('accounts-add-account'),
+                    onPressed: widget.onAddAccount,
+                    icon: const Icon(Symbols.add),
+                    label: const Text('Add account'),
+                  ),
+          ),
+          if (accounts.isNotEmpty) const SizedBox(height: 24),
+        ],
+        if (accounts.isNotEmpty)
+          _SyncRefreshSettingsPanel(
+            refreshInterval: widget.syncPreferences.refreshInterval,
+            onRefreshIntervalChanged: syncController.setRefreshInterval,
+          ),
       ],
     );
   }
@@ -12322,26 +12433,110 @@ class _SyncRefreshSettingsPanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 20),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: SegmentedButton<AppRefreshInterval>(
-              key: const ValueKey('periodic-refresh-segments'),
-              segments: [
-                for (final interval in AppRefreshInterval.values)
-                  ButtonSegment(
-                    value: interval,
-                    label: _RefreshIntervalSegmentLabel(interval.label),
-                  ),
-              ],
-              selected: {refreshInterval},
-              onSelectionChanged: (selection) {
-                onRefreshIntervalChanged(selection.single);
-              },
-            ),
+          _SegmentsOrMenu<AppRefreshInterval>(
+            segmentsKey: const ValueKey('periodic-refresh-segments'),
+            menuKey: const ValueKey('periodic-refresh-menu'),
+            menuLabel: 'Refresh every',
+            values: AppRefreshInterval.values,
+            labelOf: (interval) => interval.label,
+            selected: refreshInterval,
+            onChanged: onRefreshIntervalChanged,
           ),
         ],
       ),
     );
+  }
+}
+
+/// A single choice drawn as a segmented button where every segment's label
+/// fits on one line, and as a menu field where it doesn't (phones, larger
+/// text sizes). Labels are never shrunk or wrapped: a `FittedBox` shrinks only
+/// the selected label (its check takes the room) and also defeats the system
+/// text size, and a wrapped label turns "At due time" into a three-line
+/// column (DESIGN.md §settings — segmented buttons).
+class _SegmentsOrMenu<T> extends StatelessWidget {
+  const _SegmentsOrMenu({
+    required this.segmentsKey,
+    required this.menuKey,
+    required this.menuLabel,
+    required this.values,
+    required this.labelOf,
+    required this.selected,
+    required this.onChanged,
+  });
+
+  final Key segmentsKey;
+  final Key menuKey;
+  final String menuLabel;
+  final List<T> values;
+  final String Function(T value) labelOf;
+  final T selected;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < _segmentsNaturalWidth(context)) {
+          return DropdownButtonFormField<T>(
+            key: menuKey,
+            initialValue: selected,
+            isExpanded: true,
+            decoration: InputDecoration(filled: true, labelText: menuLabel),
+            items: [
+              for (final value in values)
+                DropdownMenuItem(
+                  value: value,
+                  child: Text(labelOf(value), overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (value) {
+              if (value != null) {
+                onChanged(value);
+              }
+            },
+          );
+        }
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: SegmentedButton<T>(
+            key: segmentsKey,
+            segments: [
+              for (final value in values)
+                ButtonSegment(
+                  value: value,
+                  label: Text(labelOf(value), maxLines: 1, softWrap: false),
+                ),
+            ],
+            selected: {selected},
+            onSelectionChanged: (selection) => onChanged(selection.single),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Segments are equal width, so the natural width is the widest label
+  /// (measured in the real font at the current text scale) plus each
+  /// segment's fixed chrome, times the segment count.
+  double _segmentsNaturalWidth(BuildContext context) {
+    // 12dp padding each side, the 18dp selected check and its 8dp gap, and
+    // the 1dp divider, with a few dp of slack for rounding.
+    const segmentChrome = 56.0;
+    final style = Theme.of(context).textTheme.labelLarge;
+    final textScaler = MediaQuery.textScalerOf(context);
+    var widestLabel = 0.0;
+    for (final value in values) {
+      final painter = TextPainter(
+        text: TextSpan(text: labelOf(value), style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: textScaler,
+        maxLines: 1,
+      )..layout();
+      widestLabel = math.max(widestLabel, painter.width);
+      painter.dispose();
+    }
+    return values.length * (widestLabel + segmentChrome);
   }
 }
 
@@ -12372,20 +12567,6 @@ class _SettingsSymbolBlock extends StatelessWidget {
           opticalSize: 24,
         ),
       ),
-    );
-  }
-}
-
-class _RefreshIntervalSegmentLabel extends StatelessWidget {
-  const _RefreshIntervalSegmentLabel(this.label);
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Text(label, maxLines: 1, softWrap: false),
     );
   }
 }
@@ -12545,7 +12726,6 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
   late TimeOfDay _afternoon;
   late TimeOfDay _evening;
   String? _errorText;
-  var _isSavingQuickSet = false;
   var _isSavingDefault = false;
 
   @override
@@ -12566,6 +12746,9 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
     _morning = widget.preferences.morningTime;
     _afternoon = widget.preferences.afternoonTime;
     _evening = widget.preferences.eveningTime;
+    // Stored times from an older build or another device can be out of
+    // range; show that straight away rather than waiting for an edit.
+    _errorText = _quickSetDraftIsValid ? null : _quickSetValidationMessage();
   }
 
   @override
@@ -12589,22 +12772,29 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
               const _SettingsPanelHeading(
                 icon: Symbols.checklist,
                 title: 'Default list',
-                subtitle: 'Used when the FAB or quick-add has no single list already in view.',
+                subtitle: "Where new tasks go when you're not viewing a single list.",
               ),
               const SizedBox(height: 20),
               DropdownButtonFormField<String?>(
                 key: const ValueKey('tasks-default-list-field'),
                 initialValue: selectedDefault,
+                isExpanded: true,
                 decoration: const InputDecoration(filled: true),
                 items: [
                   const DropdownMenuItem<String?>(
                     value: null,
-                    child: Text('Last used (no default)'),
+                    child: Text(
+                      'Last used (no default)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   for (final collection in widget.collections)
                     DropdownMenuItem<String?>(
                       value: collection.collectionId,
-                      child: Text(collection.displayName),
+                      child: Text(
+                        collection.displayName,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                 ],
                 onChanged: _isSavingDefault ? null : _saveDefaultCollection,
@@ -12630,7 +12820,7 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
                 value: _morning,
                 formattedValue: _formatTime(_morning),
                 hasError: _errorText != null && _morning.hour >= 12,
-                onChanged: (value) => setState(() => _morning = value),
+                onChanged: (value) => _changeQuickSetTime(() => _morning = value),
               ),
               const SizedBox(height: 8),
               _TaskQuickSetRow(
@@ -12642,7 +12832,7 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
                 hasError:
                     _errorText != null &&
                     (_afternoon.hour < 12 || _afternoon.hour >= 18),
-                onChanged: (value) => setState(() => _afternoon = value),
+                onChanged: (value) => _changeQuickSetTime(() => _afternoon = value),
               ),
               const SizedBox(height: 8),
               _TaskQuickSetRow(
@@ -12652,7 +12842,7 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
                 value: _evening,
                 formattedValue: _formatTime(_evening),
                 hasError: _errorText != null && _evening.hour < 18,
-                onChanged: (value) => setState(() => _evening = value),
+                onChanged: (value) => _changeQuickSetTime(() => _evening = value),
               ),
               if (_errorText != null) ...[
                 const SizedBox(height: 10),
@@ -12665,32 +12855,11 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
               ],
               const SizedBox(height: 14),
               _SettingsProse(
-                "Today's Overdue/Morning/Afternoon/Evening grouping thresholds (12:00, 18:00) are fixed and don't change with these.",
+                'Today still splits the day at ${_formatTime(const TimeOfDay(hour: 12, minute: 0))} '
+                'and ${_formatTime(const TimeOfDay(hour: 18, minute: 0))}, '
+                'whatever you choose here.',
                 contentKey: const ValueKey('tasks-grouping-thresholds-copy'),
                 textStyle: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 14),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton(
-                  key: const ValueKey('tasks-quick-set-save'),
-                  onPressed: _isSavingQuickSet ? null : _saveQuickSetTimes,
-                  child: AnimatedSwitcher(
-                    duration: MediaQuery.disableAnimationsOf(context)
-                        ? Duration.zero
-                        : OrlinMotion.state,
-                    child: _isSavingQuickSet
-                        ? const SizedBox.square(
-                            key: ValueKey('tasks-quick-set-saving'),
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text(
-                            'Save',
-                            key: ValueKey('tasks-quick-set-save-label'),
-                          ),
-                  ),
-                ),
               ),
             ],
           ),
@@ -12702,10 +12871,21 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
   String _formatTime(TimeOfDay time) =>
       _quickTimeLabel(widget.dateTimeFormatter, time.hour, time.minute);
 
-  Future<void> _saveQuickSetTimes() async {
-    setState(() {
-      _isSavingQuickSet = true;
-    });
+  bool get _quickSetDraftIsValid =>
+      _morning.hour < 12 &&
+      _afternoon.hour >= 12 &&
+      _afternoon.hour < 18 &&
+      _evening.hour >= 18;
+
+  /// Settings apply as soon as they change, like every other settings page
+  /// (DESIGN.md §settings — one save model). A time outside its part of the
+  /// day stays on screen, marked as an error and unsaved, until it is fixed.
+  Future<void> _changeQuickSetTime(VoidCallback change) async {
+    setState(change);
+    if (!_quickSetDraftIsValid) {
+      setState(() => _errorText = _quickSetValidationMessage());
+      return;
+    }
     final saved = await widget.onQuickSetTimesChanged(
       morning: _morning,
       afternoon: _afternoon,
@@ -12713,12 +12893,8 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
     );
     if (!mounted) return;
     setState(() {
-      _isSavingQuickSet = false;
       _errorText = saved ? null : _quickSetValidationMessage();
     });
-    if (saved) {
-      _showSettingsSavedSnackBar(context);
-    }
   }
 
   String _quickSetValidationMessage() {
@@ -12748,7 +12924,6 @@ class _TasksSettingsContentState extends State<_TasksSettingsContent> {
     setState(() {
       _isSavingDefault = false;
     });
-    _showSettingsSavedSnackBar(context);
   }
 }
 
@@ -12967,7 +13142,7 @@ class _NotificationsSettingsContent extends ConsumerWidget {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 subtitle: _SettingsProse(
-                  'When prompted by your system, allow notifications to receive reminders. You can take your time to choose.',
+                  'Get a notification when a task is due.',
                   textStyle: Theme.of(context).textTheme.bodySmall,
                 ),
                 value: preferences.remindersEnabled,
@@ -12999,17 +13174,19 @@ class _NotificationsSettingsContent extends ConsumerWidget {
           heading: const _SettingsPanelHeading(
             icon: Symbols.alarm,
             title: 'Default reminder time',
-            subtitle: 'Tasks with a due time but no explicit reminder use this timing.',
+            subtitle: 'For tasks with a due time and no reminder of their own.',
           ),
-          child: SegmentedButton<DueDateReminderTiming>(
-            key: const ValueKey('notification-default-reminder-segments'),
-            segments: [
-              for (final timing in DueDateReminderTiming.values)
-                ButtonSegment(value: timing, label: Text(timing.label)),
-            ],
-            selected: {preferences.dueDateReminderTiming},
-            onSelectionChanged: (selection) async {
-              await controller.setDueDateReminderTiming(selection.single);
+          child: _SegmentsOrMenu<DueDateReminderTiming>(
+            segmentsKey: const ValueKey(
+              'notification-default-reminder-segments',
+            ),
+            menuKey: const ValueKey('notification-default-reminder-menu'),
+            menuLabel: 'Remind me',
+            values: DueDateReminderTiming.values,
+            labelOf: (timing) => timing.label,
+            selected: preferences.dueDateReminderTiming,
+            onChanged: (timing) async {
+              await controller.setDueDateReminderTiming(timing);
               await reconcileAfterChange();
             },
           ),
@@ -13020,7 +13197,7 @@ class _NotificationsSettingsContent extends ConsumerWidget {
           enabled: remindersEnabled,
           heading: _SettingsPanelHeading(
             icon: Symbols.info,
-            title: 'Permission and platform behaviour',
+            title: 'About notifications',
             subtitle: _notificationPlatformMessage(),
             subtitleKey: const ValueKey('notification-platform-behaviour-copy'),
           ),
@@ -13445,12 +13622,17 @@ class _ListColourPreviewSwatchHalf extends StatelessWidget {
 class _AboutSettingsContent extends ConsumerWidget {
   const _AboutSettingsContent();
 
-  static const _appVersion = '0.1.0+1';
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colorScheme = Theme.of(context).colorScheme;
     final logStore = ref.watch(appLogStoreProvider);
+    final appVersion = ref.watch(appVersionProvider);
+    // Loading takes a frame; keep the line's height so nothing jumps.
+    final versionLabel = switch (appVersion) {
+      AsyncData(value: final version?) => 'Version $version',
+      AsyncData() || AsyncError() => 'Version unavailable',
+      _ => '',
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -13484,7 +13666,8 @@ class _AboutSettingsContent extends ConsumerWidget {
                               ?.copyWith(color: colorScheme.onSurfaceVariant),
                         ),
                         Text(
-                          'Version $_appVersion',
+                          versionLabel,
+                          key: const ValueKey('about-version'),
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: colorScheme.onSurfaceVariant),
                         ),
@@ -13540,7 +13723,7 @@ class _AboutSettingsContent extends ConsumerWidget {
               const _SettingsPanelHeading(
                 icon: Symbols.gavel,
                 title: 'Legal',
-                subtitle: 'Privacy information and software licenses.',
+                subtitle: 'Privacy information and software licences.',
               ),
               const SizedBox(height: 20),
               _ResponsiveActionRow(
@@ -13580,10 +13763,10 @@ class _AboutSettingsContent extends ConsumerWidget {
               ),
               Divider(height: 1, color: colorScheme.outlineVariant),
               _ResponsiveActionRow(
-                tooltip: 'Open open-source licenses',
+                tooltip: 'Open open-source licences',
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Open-source licenses'),
+                  title: const Text('Open-source licences'),
                   trailing: const Icon(Symbols.chevron_right),
                   onTap: () async {
                     await Future<void>.delayed(Duration.zero);
@@ -13591,7 +13774,7 @@ class _AboutSettingsContent extends ConsumerWidget {
                     showLicensePage(
                       context: context,
                       applicationName: 'orlin tasks',
-                      applicationVersion: _appVersion,
+                      applicationVersion: appVersion.value,
                       applicationIcon: const OrlinMark(size: 48),
                     );
                   },
@@ -13733,9 +13916,11 @@ class _SettingsNavItem extends StatelessWidget {
                 SizedBox.square(
                   dimension: 32,
                   child: Center(
+                    // 24dp, the M3 navigation-drawer icon size and the size
+                    // the Lists rows use (DESIGN.md §navigation list rows).
                     child: Icon(
                       icon,
-                      size: 20,
+                      size: 24,
                       color: contentColor,
                       fill: isSelected ? 1 : 0,
                       weight: 400,
@@ -14057,6 +14242,62 @@ class _ResponsiveActionRow extends StatelessWidget {
   }
 }
 
+/// The height of one line of [style] at the current text size, so a leading
+/// icon can centre on a paragraph's first line.
+double _firstLineHeight(BuildContext context, TextStyle? style) {
+  final fontSize = style?.fontSize ?? 12;
+  final lineHeight = style?.height ?? 1.0;
+  return MediaQuery.textScalerOf(context).scale(fontSize) * lineHeight;
+}
+
+/// The username an account signs in with, read-only. It is part of the
+/// account's identity on the server, so changing it means a new account, like
+/// the server URL.
+class _AccountUsernameField extends ConsumerWidget {
+  const _AccountUsernameField({
+    required this.accountId,
+    required this.labelStyle,
+  });
+
+  final String accountId;
+  final TextStyle? labelStyle;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final username = ref.watch(accountUsernameProvider(accountId));
+    final value = switch (username) {
+      AsyncData(:final value) => value ?? 'Not available',
+      AsyncError() => 'Not available',
+      _ => '',
+    };
+    return TextFormField(
+      // Rebuilt with the loaded value; initialValue is read only once.
+      key: ValueKey('account-username-$accountId-$value'),
+      initialValue: value,
+      readOnly: true,
+      minLines: 1,
+      maxLines: 3,
+      decoration: InputDecoration(
+        labelText: 'Username',
+        labelStyle: labelStyle,
+        floatingLabelStyle: labelStyle,
+        suffixIcon: Icon(
+          Symbols.lock,
+          color: colorScheme.onSurfaceVariant,
+          weight: 400,
+          opticalSize: 24,
+        ),
+        filled: false,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 20,
+          vertical: 12,
+        ),
+      ),
+    );
+  }
+}
+
 class _AccountSyncStatusLine extends StatelessWidget {
   const _AccountSyncStatusLine({
     required this.account,
@@ -14096,14 +14337,20 @@ class _AccountSyncStatusLine extends StatelessWidget {
       children: [
         Tooltip(
           message: _absoluteSyncTooltip(),
+          // The icon centres on the first line, so a status that wraps keeps
+          // it beside "Synced" rather than floating between the lines.
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                isPaused ? Symbols.pause_circle : _syncStateIcon(syncState),
-                size: 16,
-                color: contentColor,
-                weight: 400,
-                opticalSize: 24,
+              SizedBox(
+                height: _firstLineHeight(context, textTheme.bodySmall),
+                child: Icon(
+                  isPaused ? Symbols.pause_circle : _syncStateIcon(syncState),
+                  size: 16,
+                  color: contentColor,
+                  weight: 400,
+                  opticalSize: 24,
+                ),
               ),
               const SizedBox(width: 6),
               Expanded(
@@ -14122,12 +14369,18 @@ class _AccountSyncStatusLine extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                Symbols.error,
-                size: 16,
-                color: colorScheme.error,
-                weight: 400,
-                opticalSize: 24,
+              SizedBox(
+                height: _firstLineHeight(
+                  context,
+                  textTheme.bodySmall?.copyWith(height: 1.35),
+                ),
+                child: Icon(
+                  Symbols.error,
+                  size: 16,
+                  color: colorScheme.error,
+                  weight: 400,
+                  opticalSize: 24,
+                ),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -14333,9 +14586,17 @@ class _ReconnectAccountPanelState extends State<_ReconnectAccountPanel> {
           ],
         ),
         const SizedBox(height: 16),
+        _AccountUsernameField(
+          accountId: widget.account.accountId,
+          labelStyle: fieldLabelStyle,
+        ),
+        const SizedBox(height: 16),
         TextFormField(
           initialValue: widget.account.serverUrl.toString(),
           readOnly: true,
+          // Read-only, so it wraps rather than cutting the address off.
+          minLines: 1,
+          maxLines: 3,
           decoration: InputDecoration(
             labelText: 'Server URL',
             labelStyle: fieldLabelStyle,
@@ -14348,6 +14609,7 @@ class _ReconnectAccountPanelState extends State<_ReconnectAccountPanel> {
             ),
             helperText:
                 "Server can't be changed — remove and re-add to move servers.",
+            helperMaxLines: 3,
             filled: false,
             contentPadding: const EdgeInsets.symmetric(
               horizontal: 20,
@@ -14367,6 +14629,7 @@ class _ReconnectAccountPanelState extends State<_ReconnectAccountPanel> {
             floatingLabelStyle: fieldLabelStyle,
             helperText:
                 'Use an app-specific password if your provider requires one.',
+            helperMaxLines: 3,
             suffixIcon: IconButton(
               tooltip: _obscurePassword ? 'Show password' : 'Hide password',
               icon: Icon(
@@ -15754,6 +16017,248 @@ class _QuickAddRowState extends State<_QuickAddRow> {
   }
 }
 
+/// A Settings section on a phone, where the whole page scrolls. It is the M3
+/// large top app bar: the back / sync row stays pinned, the large title and
+/// supporting line scroll with the content, and once the title has gone
+/// under the pinned row it reappears there in `titleLarge`. The back button
+/// is therefore always reachable (DESIGN.md §page header — collapsing header).
+/// A compact-window page with an M3 large top app bar: the row holding back,
+/// sync and the page's actions stays pinned, while the large title (and
+/// whatever sits under it, such as Today's chips) scrolls away beneath it.
+/// Once the title has gone, the row shows it at titleLarge and takes
+/// surfaceContainer.
+///
+/// [body] is the page's scrolling content and must begin with the large title
+/// block (`_PageHeader(part: _PageHeaderPart.titleBlock, ...)`). Collapse is
+/// read from the body's own vertical scroll notifications, so the body keeps
+/// its own controller and `PageStorageKey`.
+class _CollapsingTopAppBarPage extends StatefulWidget {
+  const _CollapsingTopAppBarPage({
+    required this.appBarKey,
+    required this.title,
+    required this.collapsedTitleKey,
+    required this.body,
+    this.leading,
+    this.trailingActions = const [],
+    this.selectionTasks,
+    this.inlineTitle,
+  });
+
+  final Key appBarKey;
+  final String title;
+  final Key collapsedTitleKey;
+  final Widget body;
+  final Widget? leading;
+  final List<Widget> trailingActions;
+
+  /// When set, an active bulk selection replaces the pinned row with the
+  /// contextual selection bar.
+  final List<Task>? selectionTasks;
+
+  /// For a top-level destination with no back arrow (Today): the title stays
+  /// in the pinned row beside the actions, at the same place as every other
+  /// tab's title, and only what sits under it scrolls away. The body then
+  /// starts below the title rather than with it.
+  final Widget? inlineTitle;
+
+  @override
+  State<_CollapsingTopAppBarPage> createState() =>
+      _CollapsingTopAppBarPageState();
+}
+
+class _CollapsingTopAppBarPageState extends State<_CollapsingTopAppBarPage> {
+  bool _isCollapsed = false;
+
+  void _updateCollapsed(ScrollMetrics metrics) {
+    if (metrics.axis != Axis.vertical) return;
+    // Only real scrolling counts. iOS lets any list be pulled past its ends
+    // (bounce), so a list that fits on screen must not collapse while pulled.
+    final scrolled = metrics.pixels.clamp(
+      metrics.minScrollExtent,
+      metrics.maxScrollExtent,
+    );
+    // Collapsed once the large title's row has scrolled under the pinned row;
+    // with the title inline, as soon as any content passes under the row.
+    final threshold = widget.inlineTitle == null
+        ? _pageHeaderTitleRowHeight / 2
+        : 0.0;
+    final isCollapsed = scrolled > threshold;
+    if (isCollapsed != _isCollapsed) {
+      setState(() => _isCollapsed = isCollapsed);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : OrlinMotion.state;
+
+    final inlineTitle = widget.inlineTitle;
+    Widget row = inlineTitle != null
+        // The tab header's own layout (title and actions on one row, same
+        // top offset), with the 8dp an app bar keeps under its row.
+        ? Padding(
+            padding: const EdgeInsets.only(
+              bottom: _compactAppBarVerticalPadding,
+            ),
+            child: _PageHeader(
+              title: inlineTitle,
+              trailingActions: widget.trailingActions,
+              supportingRowHeight: 0,
+            ),
+          )
+        : _PageHeader(
+            part: _PageHeaderPart.chrome,
+            leading: widget.leading,
+            title: Text(widget.title),
+            trailingActions: widget.trailingActions,
+            collapsedTitle: AnimatedSwitcher(
+              duration: duration,
+              child: _isCollapsed
+                  // The large title is still in the tree (scrolled away), so
+                  // screen readers hear the page name once.
+                  ? ExcludeSemantics(
+                      key: widget.collapsedTitleKey,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          widget.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleLarge,
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          );
+    final selectionTasks = widget.selectionTasks;
+    if (selectionTasks != null) {
+      row = _SelectionAwareHeader(
+        tasks: selectionTasks,
+        pinned: true,
+        normalHeader: row,
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // M3: a top app bar with content scrolled under it takes
+        // surfaceContainer, so the pinned row reads as separate from the
+        // content passing beneath it.
+        TweenAnimationBuilder<Color?>(
+          duration: duration,
+          tween: ColorTween(
+            end: _isCollapsed
+                ? colorScheme.surfaceContainer
+                : colorScheme.surface,
+          ),
+          builder: (context, color, child) => CustomPaint(
+            // The bar's colour continues up behind the status bar, so a
+            // scrolled-under bar is one band to the top of the screen.
+            painter: _StatusBarFillPainter(
+              color: color ?? colorScheme.surface,
+              height: _StatusBarInsetScope.of(context),
+            ),
+            child: ColoredBox(
+              key: widget.appBarKey,
+              color: color ?? colorScheme.surface,
+              child: child,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: kAppHorizontalContentMargin,
+            ),
+            child: ContentWidthConstraint(child: row),
+          ),
+        ),
+        Expanded(
+          child: NotificationListener<ScrollMetricsNotification>(
+            // Also fires after a restored scroll offset is laid out, when no
+            // scroll gesture has happened yet.
+            onNotification: (notification) {
+              if (notification.depth == 0) {
+                _updateCollapsed(notification.metrics);
+              }
+              return false;
+            },
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                if (notification.depth == 0) {
+                  _updateCollapsed(notification.metrics);
+                }
+                return false;
+              },
+              child: widget.body,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The top inset a `SafeArea` removed, so a pinned top app bar can paint its
+/// colour up behind the status bar, as an M3 app bar does.
+class _StatusBarInsetScope extends InheritedWidget {
+  const _StatusBarInsetScope({required this.inset, required super.child});
+
+  final double inset;
+
+  static double of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<_StatusBarInsetScope>()
+          ?.inset ??
+      0;
+
+  @override
+  bool updateShouldNotify(_StatusBarInsetScope oldWidget) =>
+      oldWidget.inset != inset;
+}
+
+/// A `SafeArea` that records the top inset it removes for
+/// [_StatusBarInsetScope].
+class _StatusBarAwareSafeArea extends StatelessWidget {
+  const _StatusBarAwareSafeArea({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return _StatusBarInsetScope(
+      inset: MediaQuery.paddingOf(context).top,
+      child: SafeArea(child: child),
+    );
+  }
+}
+
+/// Paints [color] in the [height] above its own box: the status-bar strip
+/// the home `SafeArea` keeps clear.
+class _StatusBarFillPainter extends CustomPainter {
+  const _StatusBarFillPainter({required this.color, required this.height});
+
+  final Color color;
+  final double height;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (height <= 0) return;
+    canvas.drawRect(
+      Rect.fromLTWH(0, -height, size.width, height),
+      Paint()..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_StatusBarFillPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.height != height;
+}
+
 class _PageHeader extends StatelessWidget {
   const _PageHeader({
     required this.title,
@@ -15764,6 +16269,9 @@ class _PageHeader extends StatelessWidget {
     this.supportingRowHeight = _pageHeaderSupportingRowHeight,
     this.growTitleRow = false,
     this.overlayTrailingActions = false,
+    this.part = _PageHeaderPart.whole,
+    this.collapsedTitle,
+    this.showSyncAction = true,
   });
 
   final Widget title;
@@ -15778,10 +16286,21 @@ class _PageHeader extends StatelessWidget {
   final bool growTitleRow;
   final bool overlayTrailingActions;
 
+  /// [_PageHeaderPart.whole] unless the page pins its chrome row separately.
+  final _PageHeaderPart part;
+
+  /// Shown between the leading and trailing controls of the [chrome] part,
+  /// once the large title has scrolled under it.
+  final Widget? collapsedTitle;
+
+  /// Whether the compact window's sync glance joins the trailing actions.
+  final bool showSyncAction;
+
   @override
   Widget build(BuildContext context) {
-    final compactSyncAction = _CompactHeaderSyncScope.maybeOf(context)
-        ?.syncAction;
+    final compactSyncAction = showSyncAction
+        ? _CompactHeaderSyncScope.maybeOf(context)?.syncAction
+        : null;
     final effectiveTrailingActions = [?compactSyncAction, ...trailingActions];
     // The task-detail header overlays its own fixed 40dp action box.
     final padded = _hasPaddedHeaderTargets(context) && !overlayTrailingActions;
@@ -15792,8 +16311,9 @@ class _PageHeader extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, _) {
         final separatesChrome =
-            MediaQuery.sizeOf(context).width < kExpandedBreakpoint &&
-            leading != null;
+            part != _PageHeaderPart.whole ||
+            (MediaQuery.sizeOf(context).width < kExpandedBreakpoint &&
+                leading != null);
         // Touch targets are 48dp, so the trailing group is 48 tall and 4dp
         // wider on each side than its 40dp layer: nudge it so the glyph stays
         // on the content margin.
@@ -15808,18 +16328,19 @@ class _PageHeader extends StatelessWidget {
           alignment: growTitleRow ? Alignment.topLeft : Alignment.centerLeft,
           child: title,
         );
+        // Both rows reserve a *minimum* height, never a fixed one: at the
+        // default text size they lay out exactly as before, but a larger
+        // system text size grows them instead of clipping the descenders
+        // ("Today" drawing as "Todav").
         final titleBlock = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (growTitleRow)
-              ConstrainedBox(
-                constraints: BoxConstraints(minHeight: titleRowHeight),
-                child: titleRow,
-              )
-            else
-              SizedBox(height: titleRowHeight, child: titleRow),
-            SizedBox(
-              height: supportingRowHeight,
+            ConstrainedBox(
+              constraints: BoxConstraints(minHeight: titleRowHeight),
+              child: titleRow,
+            ),
+            ConstrainedBox(
+              constraints: BoxConstraints(minHeight: supportingRowHeight),
               child: supporting == null
                   ? null
                   : Padding(
@@ -15835,28 +16356,46 @@ class _PageHeader extends StatelessWidget {
           ],
         );
 
+        final chromeRow = SizedBox(
+          height: 48,
+          child: Row(
+            children: [
+              ?effectiveLeading,
+              if (collapsedTitle != null) ...[
+                if (effectiveLeading != null) const SizedBox(width: 4),
+                Expanded(child: collapsedTitle!),
+              ] else
+                const Spacer(),
+              if (effectiveTrailingActions.isNotEmpty) trailingGroup(),
+            ],
+          ),
+        );
+        switch (part) {
+          case _PageHeaderPart.chrome:
+            return Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: _compactAppBarVerticalPadding,
+              ),
+              child: chromeRow,
+            );
+          case _PageHeaderPart.titleBlock:
+            return titleBlock;
+          case _PageHeaderPart.whole:
+            break;
+        }
+
         return Padding(
           padding: EdgeInsets.only(
             top: separatesChrome
-                ? _pageHeaderTopOffset
+                ? _compactAppBarVerticalPadding
                 : _pageHeaderTopOffset - lift,
           ),
           child: separatesChrome
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SizedBox(
-                      height: 48,
-                      child: Row(
-                        children: [
-                          ?effectiveLeading,
-                          const Spacer(),
-                          if (effectiveTrailingActions.isNotEmpty)
-                            trailingGroup(),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
+                    chromeRow,
+                    const SizedBox(height: _compactAppBarVerticalPadding),
                     titleBlock,
                   ],
                 )
@@ -15918,10 +16457,14 @@ class _SelectionAwareHeader extends StatelessWidget {
   const _SelectionAwareHeader({
     required this.tasks,
     required this.normalHeader,
+    this.pinned = false,
   });
 
   final List<Task> tasks;
   final Widget normalHeader;
+
+  /// True inside a pinned top app bar row ([_CollapsingTopAppBarPage]).
+  final bool pinned;
 
   @override
   Widget build(BuildContext context) {
@@ -15930,17 +16473,25 @@ class _SelectionAwareHeader extends StatelessWidget {
     return AnimatedBuilder(
       animation: scope.controller,
       builder: (context, _) => scope.controller.isActive
-          ? _BulkSelectionBar(tasks: tasks, scope: scope)
+          ? _BulkSelectionBar(tasks: tasks, scope: scope, pinned: pinned)
           : normalHeader,
     );
   }
 }
 
 class _BulkSelectionBar extends StatelessWidget {
-  const _BulkSelectionBar({required this.tasks, required this.scope});
+  const _BulkSelectionBar({
+    required this.tasks,
+    required this.scope,
+    this.pinned = false,
+  });
 
   final List<Task> tasks;
   final _BulkSelectionScope scope;
+
+  /// As a pinned top app bar row: the count sits in the row (M3 contextual
+  /// top app bar) and the sync action steps aside for the selection actions.
+  final bool pinned;
 
   List<Task> get _selectedTasks => tasks
       .where((task) => scope.controller.contains(task.localId))
@@ -15949,9 +16500,20 @@ class _BulkSelectionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selected = _selectedTasks;
+    final title = Text(
+      '${scope.controller.selectedTaskIds.length} selected',
+      maxLines: pinned ? 1 : null,
+      overflow: pinned ? TextOverflow.ellipsis : null,
+      style: Theme.of(context).textTheme.titleLarge,
+    );
     return KeyedSubtree(
       key: const ValueKey('bulk-selection-bar'),
       child: _PageHeader(
+        part: pinned ? _PageHeaderPart.chrome : _PageHeaderPart.whole,
+        showSyncAction: !pinned,
+        collapsedTitle: pinned
+            ? Align(alignment: Alignment.centerLeft, child: title)
+            : null,
         leading: IconButton(
           key: const ValueKey('bulk-selection-close'),
           tooltip: 'Close selection',
@@ -15961,10 +16523,7 @@ class _BulkSelectionBar extends StatelessWidget {
             color: Theme.of(context).colorScheme.onSurface,
           ),
         ),
-        title: Text(
-          '${scope.controller.selectedTaskIds.length} selected',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
+        title: title,
         trailingActions: [
           IconButton(
             key: const ValueKey('bulk-selection-schedule'),
@@ -16789,8 +17348,9 @@ class _TaskRow extends StatelessWidget {
                         horizontal: kTaskRowHorizontalPadding,
                         vertical: 12,
                       ),
+                      // M3 list item: leading and trailing elements are
+                      // centred on a one- or two-line row (titles never wrap).
                       child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const SizedBox(
                             width: 48,
@@ -16820,46 +17380,40 @@ class _TaskRow extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 10),
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (!isCompleted &&
-                                    priorityFlagColor != null) ...[
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 1),
-                                    child: Icon(
-                                      Symbols.flag,
-                                      size: 18,
-                                      color: priorityFlagColor,
-                                      fill: 1,
-                                      weight: 400,
-                                      opticalSize: 24,
-                                    ),
-                                  ),
-                                  if (_hasTrailingUrl || showIdentityDot)
-                                    const SizedBox(width: 11),
-                                ],
-                                if (_hasTrailingUrl) ...[
-                                  Icon(
-                                    Symbols.link,
-                                    size: 18,
-                                    color: colorScheme.onSurfaceVariant,
-                                    weight: 400,
-                                    opticalSize: 24,
-                                  ),
-                                  if (showIdentityDot) const SizedBox(width: 8),
-                                ],
-                                if (showIdentityDot)
-                                  _IdentityDot(
-                                    key: ValueKey(
-                                      'task-row-identity-dot-${task.localId}',
-                                    ),
-                                    color: collectionColor,
-                                  ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!isCompleted &&
+                                  priorityFlagColor != null) ...[
+                                Icon(
+                                  Symbols.flag,
+                                  size: 18,
+                                  color: priorityFlagColor,
+                                  fill: 1,
+                                  weight: 400,
+                                  opticalSize: 24,
+                                ),
+                                if (_hasTrailingUrl || showIdentityDot)
+                                  const SizedBox(width: 11),
                               ],
-                            ),
+                              if (_hasTrailingUrl) ...[
+                                Icon(
+                                  Symbols.link,
+                                  size: 18,
+                                  color: colorScheme.onSurfaceVariant,
+                                  weight: 400,
+                                  opticalSize: 24,
+                                ),
+                                if (showIdentityDot) const SizedBox(width: 8),
+                              ],
+                              if (showIdentityDot)
+                                _IdentityDot(
+                                  key: ValueKey(
+                                    'task-row-identity-dot-${task.localId}',
+                                  ),
+                                  color: collectionColor,
+                                ),
+                            ],
                           ),
                         ],
                       ),
@@ -16867,7 +17421,8 @@ class _TaskRow extends StatelessWidget {
                     Positioned(
                       left: kTaskRowHorizontalPadding,
                       top: 0,
-                      child: leadingControl,
+                      bottom: 0,
+                      child: Center(child: leadingControl),
                     ),
                   ],
                 ),
@@ -17450,9 +18005,9 @@ IconData _taskSyncStatusIcon(TaskSyncStatus syncStatus) {
 }
 
 String _notificationPlatformMessage() {
-  return 'orlin schedules reminders with your device. It may only appear in '
-      'your notification settings after the first reminder or test '
-      'notification is delivered.';
+  return "orlin tasks may not appear in your system's notification settings "
+      'until its first notification arrives. Send a test to check that '
+      'reminders reach you.';
 }
 
 class _ListDetailPane extends StatelessWidget {
@@ -17476,6 +18031,7 @@ class _ListDetailPane extends StatelessWidget {
     this.leading,
     this.onQuickAdd,
     this.quickAddInterpreter,
+    this.pinnedAppBar = false,
   });
 
   final TaskCollection collection;
@@ -17498,6 +18054,11 @@ class _ListDetailPane extends StatelessWidget {
   final Future<bool> Function(QuickAddSubmission submission)? onQuickAdd;
   final QuickAddInterpreter? quickAddInterpreter;
 
+  /// Compact windows: the back and actions row stays pinned as an M3 large
+  /// top app bar while the title scrolls away ([_CollapsingTopAppBarPage]).
+  /// The pane then supplies its own horizontal margins.
+  final bool pinnedAppBar;
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -17507,39 +18068,48 @@ class _ListDetailPane extends StatelessWidget {
     final hasNonDefaultView =
         showCompleted || sortMode != _ListSortMode.dueTime;
     final isTrulyEmpty = activeTasks.isEmpty && completedTasks.isEmpty;
-    final header = _SelectionAwareHeader(
-      tasks: [...activeTasks, ...completedTasks],
-      normalHeader: _PageHeader(
-        leading: leading,
-        title: Text(
-          collection.displayName,
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
-        supporting: Text(
-          '${activeTasks.length} active · '
-          '${completedTasks.length} completed',
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: colorScheme.onSurfaceVariant),
-        ),
-        trailingActions: [
-          _ListActionsMenuButton(
-            hasNonDefaultView: hasNonDefaultView,
-            showCompleted: showCompleted,
-            sortMode: sortMode,
-            collectionColor:
-                collectionColors[collection.collectionId] ??
-                colorScheme.primary,
-            onEditList: onListEdited,
-            onHideList: onListHidden,
-            onShowCompletedChanged: onShowCompletedChanged,
-            onSortModeChanged: onSortModeChanged,
-          ),
-        ],
-      ),
+    final titleText = Text(
+      collection.displayName,
+      style: Theme.of(context).textTheme.headlineMedium,
     );
+    final supporting = Text(
+      '${activeTasks.length} active · '
+      '${completedTasks.length} completed',
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: colorScheme.onSurfaceVariant),
+    );
+    final actionsMenu = _ListActionsMenuButton(
+      hasNonDefaultView: hasNonDefaultView,
+      showCompleted: showCompleted,
+      sortMode: sortMode,
+      collectionColor:
+          collectionColors[collection.collectionId] ??
+          colorScheme.primary,
+      onEditList: onListEdited,
+      onHideList: onListHidden,
+      onShowCompletedChanged: onShowCompletedChanged,
+      onSortModeChanged: onSortModeChanged,
+    );
+    final selectionTasks = [...activeTasks, ...completedTasks];
+    final Widget header = pinnedAppBar
+        ? _PageHeader(
+            part: _PageHeaderPart.titleBlock,
+            title: titleText,
+            supporting: supporting,
+          )
+        : _SelectionAwareHeader(
+            tasks: selectionTasks,
+            normalHeader: _PageHeader(
+              leading: leading,
+              title: titleText,
+              supporting: supporting,
+              trailingActions: [actionsMenu],
+            ),
+          );
 
+    final Widget body;
     if (isTrulyEmpty) {
-      return Column(
+      final emptyBody = Column(
         children: [
           header,
           const SizedBox(height: 28),
@@ -17561,89 +18131,113 @@ class _ListDetailPane extends StatelessWidget {
           ),
         ],
       );
-    }
-
-    return ListView(
-      key: PageStorageKey<String>(
-        'list-detail-scroll-${collection.collectionId}',
-      ),
-      children: [
-        header,
-        const SizedBox(height: 28),
-        if (onQuickAdd != null && quickAddInterpreter != null) ...[
-          _QuickAddRow(
-            key: ValueKey('list-quick-add-${collection.collectionId}'),
-            hintText: 'Add to ${collection.displayName}…',
-            onSubmit: onQuickAdd!,
-            interpret: quickAddInterpreter!,
-          ),
-          const SizedBox(height: 10),
-        ],
-        SizedBox(
-          key: const ValueKey('list-detail-content'),
-          width: double.infinity,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (activeTasks.isEmpty && completedTasks.isNotEmpty) ...[
-                const _TaskGroupHeader(title: 'Active · 0', isWarning: false),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: kTaskRowHorizontalPadding,
-                    vertical: 12,
-                  ),
-                  child: Text(
-                    'No active tasks in this list.',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      body = pinnedAppBar
+          ? Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: kAppHorizontalContentMargin,
+              ),
+              child: emptyBody,
+            )
+          : emptyBody;
+    } else {
+      body = ListView(
+        key: PageStorageKey<String>(
+          'list-detail-scroll-${collection.collectionId}',
+        ),
+        padding: pinnedAppBar
+            ? const EdgeInsets.symmetric(
+                horizontal: kAppHorizontalContentMargin,
+              )
+            : null,
+        children: [
+          header,
+          const SizedBox(height: 28),
+          if (onQuickAdd != null && quickAddInterpreter != null) ...[
+            _QuickAddRow(
+              key: ValueKey('list-quick-add-${collection.collectionId}'),
+              hintText: 'Add to ${collection.displayName}…',
+              onSubmit: onQuickAdd!,
+              interpret: quickAddInterpreter!,
+            ),
+            const SizedBox(height: 10),
+          ],
+          SizedBox(
+            key: const ValueKey('list-detail-content'),
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (activeTasks.isEmpty && completedTasks.isNotEmpty) ...[
+                  const _TaskGroupHeader(title: 'Active · 0', isWarning: false),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: kTaskRowHorizontalPadding,
+                      vertical: 12,
+                    ),
+                    child: Text(
+                      'No active tasks in this list.',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
-                ),
+                ],
+                if (activeTasks.isNotEmpty)
+                  _TaskGroup(
+                    title: 'Active · ${activeTasks.length}',
+                    tasks: activeTasks,
+                    collectionNames: collectionNames,
+                    collectionColors: collectionColors,
+                    showCollectionName: false,
+                    showIdentityDot: false,
+                    selectedTaskId: selectedTaskId,
+                    pendingTaskCompletionStates: pendingTaskCompletionStates,
+                    departingTaskIds: departingTaskIds,
+                    completionDepartingTaskIds: departingTaskIds,
+                    dateTimeFormatter: dateTimeFormatter,
+                    dueDateDisplay: _DueDateDisplay.relativeDateAndTime,
+                    onTaskSelected: onTaskSelected,
+                    onTaskCompletionToggled: onTaskCompletionToggled,
+                  ),
+                if (completedTasks.isNotEmpty)
+                  _CompletedDisclosure(
+                    count: completedTasks.length,
+                    isExpanded: showCompleted,
+                    onPressed: () => onShowCompletedChanged(!showCompleted),
+                  ),
+                if (showCompleted && completedTasks.isNotEmpty)
+                  _TaskGroup(
+                    title: '',
+                    tasks: completedTasks,
+                    collectionNames: collectionNames,
+                    collectionColors: collectionColors,
+                    showCollectionName: false,
+                    showIdentityDot: false,
+                    selectedTaskId: selectedTaskId,
+                    pendingTaskCompletionStates: pendingTaskCompletionStates,
+                    departingTaskIds: departingTaskIds,
+                    completionDepartingTaskIds: departingTaskIds,
+                    dateTimeFormatter: dateTimeFormatter,
+                    dueDateDisplay: _DueDateDisplay.relativeDateAndTime,
+                    onTaskSelected: onTaskSelected,
+                    onTaskCompletionToggled: onTaskCompletionToggled,
+                  ),
               ],
-              if (activeTasks.isNotEmpty)
-                _TaskGroup(
-                  title: 'Active · ${activeTasks.length}',
-                  tasks: activeTasks,
-                  collectionNames: collectionNames,
-                  collectionColors: collectionColors,
-                  showCollectionName: false,
-                  showIdentityDot: false,
-                  selectedTaskId: selectedTaskId,
-                  pendingTaskCompletionStates: pendingTaskCompletionStates,
-                  departingTaskIds: departingTaskIds,
-                  completionDepartingTaskIds: departingTaskIds,
-                  dateTimeFormatter: dateTimeFormatter,
-                  dueDateDisplay: _DueDateDisplay.relativeDateAndTime,
-                  onTaskSelected: onTaskSelected,
-                  onTaskCompletionToggled: onTaskCompletionToggled,
-                ),
-              if (completedTasks.isNotEmpty)
-                _CompletedDisclosure(
-                  count: completedTasks.length,
-                  isExpanded: showCompleted,
-                  onPressed: () => onShowCompletedChanged(!showCompleted),
-                ),
-              if (showCompleted && completedTasks.isNotEmpty)
-                _TaskGroup(
-                  title: '',
-                  tasks: completedTasks,
-                  collectionNames: collectionNames,
-                  collectionColors: collectionColors,
-                  showCollectionName: false,
-                  showIdentityDot: false,
-                  selectedTaskId: selectedTaskId,
-                  pendingTaskCompletionStates: pendingTaskCompletionStates,
-                  departingTaskIds: departingTaskIds,
-                  completionDepartingTaskIds: departingTaskIds,
-                  dateTimeFormatter: dateTimeFormatter,
-                  dueDateDisplay: _DueDateDisplay.relativeDateAndTime,
-                  onTaskSelected: onTaskSelected,
-                  onTaskCompletionToggled: onTaskCompletionToggled,
-                ),
-            ],
+            ),
           ),
-        ),
-      ],
+        ],
+      );
+    }
+
+    if (!pinnedAppBar) return body;
+    return _CollapsingTopAppBarPage(
+      appBarKey: const ValueKey('list-detail-app-bar'),
+      collapsedTitleKey: const ValueKey('list-detail-collapsed-title'),
+      title: collection.displayName,
+      leading: leading,
+      trailingActions: [actionsMenu],
+      selectionTasks: selectionTasks,
+      body: body,
     );
   }
 }
@@ -17666,6 +18260,7 @@ class _SmartListDetailPane extends StatelessWidget {
     this.leading,
     this.onQuickAdd,
     this.quickAddInterpreter,
+    this.pinnedAppBar = false,
   });
 
   final _SmartListType smartListType;
@@ -17685,41 +18280,55 @@ class _SmartListDetailPane extends StatelessWidget {
   final Future<bool> Function(QuickAddSubmission submission)? onQuickAdd;
   final QuickAddInterpreter? quickAddInterpreter;
 
+  /// Compact windows: the back and actions row stays pinned as an M3 large
+  /// top app bar while the title scrolls away ([_CollapsingTopAppBarPage]).
+  /// The pane then supplies its own horizontal margins.
+  final bool pinnedAppBar;
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final activeTasks = tasks.where((task) => !task.isCompleted).toList();
     final hasNonDefaultView = sortMode != _ListSortMode.dueTime;
     final isTrulyEmpty = activeTasks.isEmpty;
-    final header = _SelectionAwareHeader(
-      tasks: activeTasks,
-      normalHeader: _PageHeader(
-        leading: leading,
-        title: Text(
-          _smartListTitle(smartListType),
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
-        supporting: Text(
-          '${activeTasks.length} active',
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: colorScheme.onSurfaceVariant),
-        ),
-        trailingActions: [
-          _ListActionsMenuButton(
-            hasNonDefaultView: hasNonDefaultView,
-            showCompleted: false,
-            sortMode: sortMode,
-            showManagementActions: false,
-            showCompletedAction: false,
-            onShowCompletedChanged: onShowCompletedChanged,
-            onSortModeChanged: onSortModeChanged,
-          ),
-        ],
-      ),
+    final titleText = Text(
+      _smartListTitle(smartListType),
+      style: Theme.of(context).textTheme.headlineMedium,
     );
+    final supporting = Text(
+      '${activeTasks.length} active',
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: colorScheme.onSurfaceVariant),
+    );
+    final actionsMenu = _ListActionsMenuButton(
+      hasNonDefaultView: hasNonDefaultView,
+      showCompleted: false,
+      sortMode: sortMode,
+      showManagementActions: false,
+      showCompletedAction: false,
+      onShowCompletedChanged: onShowCompletedChanged,
+      onSortModeChanged: onSortModeChanged,
+    );
+    final selectionTasks = activeTasks;
+    final Widget header = pinnedAppBar
+        ? _PageHeader(
+            part: _PageHeaderPart.titleBlock,
+            title: titleText,
+            supporting: supporting,
+          )
+        : _SelectionAwareHeader(
+            tasks: selectionTasks,
+            normalHeader: _PageHeader(
+              leading: leading,
+              title: titleText,
+              supporting: supporting,
+              trailingActions: [actionsMenu],
+            ),
+          );
 
+    final Widget body;
     if (isTrulyEmpty) {
-      return Column(
+      final emptyBody = Column(
         children: [
           header,
           const SizedBox(height: 28),
@@ -17742,52 +18351,76 @@ class _SmartListDetailPane extends StatelessWidget {
           ),
         ],
       );
+      body = pinnedAppBar
+          ? Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: kAppHorizontalContentMargin,
+              ),
+              child: emptyBody,
+            )
+          : emptyBody;
+    } else {
+      body = ListView(
+        key: PageStorageKey<String>(
+          'smart-list-detail-scroll-${smartListType.name}',
+        ),
+        padding: pinnedAppBar
+            ? const EdgeInsets.symmetric(
+                horizontal: kAppHorizontalContentMargin,
+              )
+            : null,
+        children: [
+          header,
+          const SizedBox(height: 28),
+          if (onQuickAdd != null && quickAddInterpreter != null) ...[
+            _QuickAddRow(
+              key: ValueKey('smart-list-quick-add-${smartListType.name}'),
+              onSubmit: onQuickAdd!,
+              interpret: quickAddInterpreter!,
+            ),
+            const SizedBox(height: 10),
+          ],
+          SizedBox(
+            key: const ValueKey('smart-list-detail-content'),
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (activeTasks.isNotEmpty)
+                  _TaskGroup(
+                    title: 'Active · ${activeTasks.length}',
+                    tasks: activeTasks,
+                    collectionNames: collectionNames,
+                    collectionColors: collectionColors,
+                    showCollectionName: true,
+                    showIdentityDot: true,
+                    selectedTaskId: selectedTaskId,
+                    pendingTaskCompletionStates: pendingTaskCompletionStates,
+                    departingTaskIds: departingTaskIds,
+                    completionDepartingTaskIds: departingTaskIds,
+                    dateTimeFormatter: dateTimeFormatter,
+                    dueDateDisplay: smartListType == _SmartListType.overdue
+                        ? _DueDateDisplay.overdue
+                        : _DueDateDisplay.relativeDateAndTime,
+                    onTaskSelected: onTaskSelected,
+                    onTaskCompletionToggled: onTaskCompletionToggled,
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
     }
 
-    return ListView(
-      key: PageStorageKey<String>(
-        'smart-list-detail-scroll-${smartListType.name}',
-      ),
-      children: [
-        header,
-        const SizedBox(height: 28),
-        if (onQuickAdd != null && quickAddInterpreter != null) ...[
-          _QuickAddRow(
-            key: ValueKey('smart-list-quick-add-${smartListType.name}'),
-            onSubmit: onQuickAdd!,
-            interpret: quickAddInterpreter!,
-          ),
-          const SizedBox(height: 10),
-        ],
-        SizedBox(
-          key: const ValueKey('smart-list-detail-content'),
-          width: double.infinity,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (activeTasks.isNotEmpty)
-                _TaskGroup(
-                  title: 'Active · ${activeTasks.length}',
-                  tasks: activeTasks,
-                  collectionNames: collectionNames,
-                  collectionColors: collectionColors,
-                  showCollectionName: true,
-                  showIdentityDot: true,
-                  selectedTaskId: selectedTaskId,
-                  pendingTaskCompletionStates: pendingTaskCompletionStates,
-                  departingTaskIds: departingTaskIds,
-                  completionDepartingTaskIds: departingTaskIds,
-                  dateTimeFormatter: dateTimeFormatter,
-                  dueDateDisplay: smartListType == _SmartListType.overdue
-                      ? _DueDateDisplay.overdue
-                      : _DueDateDisplay.relativeDateAndTime,
-                  onTaskSelected: onTaskSelected,
-                  onTaskCompletionToggled: onTaskCompletionToggled,
-                ),
-            ],
-          ),
-        ),
-      ],
+    if (!pinnedAppBar) return body;
+    return _CollapsingTopAppBarPage(
+      appBarKey: const ValueKey('smart-list-detail-app-bar'),
+      collapsedTitleKey: const ValueKey('smart-list-detail-collapsed-title'),
+      title: _smartListTitle(smartListType),
+      leading: leading,
+      trailingActions: [actionsMenu],
+      selectionTasks: selectionTasks,
+      body: body,
     );
   }
 }
@@ -19891,67 +20524,73 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
           if (widget.chips.isNotEmpty) ...[
             const SizedBox(width: 8),
             Expanded(
-              child: Listener(
-                onPointerSignal: _handlePointerSignal,
-                child: NotificationListener<ScrollMetricsNotification>(
-                  onNotification: (_) {
-                    WidgetsBinding.instance.addPostFrameCallback(
-                      (_) => _updateFadeState(),
-                    );
-                    return false;
-                  },
-                  child: ScrollConfiguration(
-                    behavior: const _TodayChipScrollBehavior(),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        SingleChildScrollView(
-                          key: const ValueKey('today-collection-chip-scroll'),
-                          controller: _scrollController,
-                          scrollDirection: Axis.horizontal,
-                          clipBehavior: Clip.hardEdge,
-                          child: FocusTraversalGroup(
-                            policy: OrderedTraversalPolicy(),
-                            child: AnimatedSize(
-                              duration: chipAnimationDuration,
-                              curve: OrlinMotion.curve,
-                              alignment: Alignment.centerLeft,
-                              child: Row(
-                                children: [
-                                  for (final chip in widget.chips) ...[
-                                    _animatedChip(
-                                      chip: chip,
-                                      duration: chipAnimationDuration,
-                                    ),
-                                    if (chip != widget.chips.last)
-                                      const SizedBox(width: 8),
+              // Its own page-storage slot: on a phone the row sits inside
+              // Today's scrolling list, which would otherwise restore the
+              // chips' sideways offset as its own scroll position.
+              child: KeyedSubtree(
+                key: const PageStorageKey<String>('today-collection-chips'),
+                child: Listener(
+                  onPointerSignal: _handlePointerSignal,
+                  child: NotificationListener<ScrollMetricsNotification>(
+                    onNotification: (_) {
+                      WidgetsBinding.instance.addPostFrameCallback(
+                        (_) => _updateFadeState(),
+                      );
+                      return false;
+                    },
+                    child: ScrollConfiguration(
+                      behavior: const _TodayChipScrollBehavior(),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          SingleChildScrollView(
+                            key: const ValueKey('today-collection-chip-scroll'),
+                            controller: _scrollController,
+                            scrollDirection: Axis.horizontal,
+                            clipBehavior: Clip.hardEdge,
+                            child: FocusTraversalGroup(
+                              policy: OrderedTraversalPolicy(),
+                              child: AnimatedSize(
+                                duration: chipAnimationDuration,
+                                curve: OrlinMotion.curve,
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  children: [
+                                    for (final chip in widget.chips) ...[
+                                      _animatedChip(
+                                        chip: chip,
+                                        duration: chipAnimationDuration,
+                                      ),
+                                      if (chip != widget.chips.last)
+                                        const SizedBox(width: 8),
+                                    ],
+                                    if (widget.chips.isNotEmpty)
+                                      const SizedBox(width: _fadeWidth),
                                   ],
-                                  if (widget.chips.isNotEmpty)
-                                    const SizedBox(width: _fadeWidth),
-                                ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        if (_showLeadingFade)
-                          _ChipScrollFade(
-                            key: const ValueKey(
-                              'today-collection-chip-leading-fade',
+                          if (_showLeadingFade)
+                            _ChipScrollFade(
+                              key: const ValueKey(
+                                'today-collection-chip-leading-fade',
+                              ),
+                              alignment: Alignment.centerLeft,
+                              colors: [colorScheme.surface, Colors.transparent],
+                              width: _fadeWidth,
                             ),
-                            alignment: Alignment.centerLeft,
-                            colors: [colorScheme.surface, Colors.transparent],
-                            width: _fadeWidth,
-                          ),
-                        if (_showTrailingFade)
-                          _ChipScrollFade(
-                            key: const ValueKey(
-                              'today-collection-chip-trailing-fade',
+                          if (_showTrailingFade)
+                            _ChipScrollFade(
+                              key: const ValueKey(
+                                'today-collection-chip-trailing-fade',
+                              ),
+                              alignment: Alignment.centerRight,
+                              colors: [Colors.transparent, colorScheme.surface],
+                              width: _fadeWidth,
                             ),
-                            alignment: Alignment.centerRight,
-                            colors: [Colors.transparent, colorScheme.surface],
-                            width: _fadeWidth,
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -20017,12 +20656,18 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
       return;
     }
 
-    final position = _scrollController.position;
-    final nextOffset = (position.pixels + event.scrollDelta.dy).clamp(
-      position.minScrollExtent,
-      position.maxScrollExtent,
-    );
-    _scrollController.jumpTo(nextOffset.toDouble());
+    // Claim the wheel event: on a phone-width window the chips sit inside
+    // Today's scrolling page, which would otherwise scroll as well.
+    GestureBinding.instance.pointerSignalResolver.register(event, (event) {
+      if (!_scrollController.hasClients) return;
+      final scrollEvent = event as PointerScrollEvent;
+      final position = _scrollController.position;
+      final nextOffset = (position.pixels + scrollEvent.scrollDelta.dy).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      _scrollController.jumpTo(nextOffset.toDouble());
+    });
   }
 
   void _ensureChipVisible(String chipLabel) {
@@ -20034,13 +20679,21 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
       if (context == null) {
         return;
       }
-      Scrollable.ensureVisible(
-        context,
-        alignment: 0.5,
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : OrlinMotion.complete,
-        curve: OrlinMotion.curve,
+      final chip = context.findRenderObject();
+      if (chip == null) {
+        return;
+      }
+      // Only the chip row's own scroll moves: on a phone the row sits inside
+      // Today's scrolling page, which must not jump to centre the chips.
+      unawaited(
+        _scrollController.position.ensureVisible(
+          chip,
+          alignment: 0.5,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : OrlinMotion.complete,
+          curve: OrlinMotion.curve,
+        ),
       );
     });
   }
@@ -20436,7 +21089,10 @@ class _OnboardingFeature extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
+    // The icon sits on the label's first line (bodyLarge: 24dp line box), so
+    // a label that wraps grows downward beneath it rather than re-centring it.
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Icon(icon, color: colorScheme.primary, weight: 400, opticalSize: 24),
         const SizedBox(width: 16),

@@ -4,7 +4,7 @@
 > details, stable policy URL and effective date, then review this document before
 > any store submission.
 
-Orlin Tasks does not include advertising, analytics, behavioural tracking or a
+orlin tasks does not include advertising, analytics, behavioural tracking or a
 Sindorin-operated task service.
 
 Task data and the local synchronization cache are stored on the user's device.

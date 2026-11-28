@@ -1,6 +1,6 @@
 # Microsoft Store distribution
 
-Orlin Tasks uses an MSIX bundle for Microsoft Store distribution. The Store
+orlin tasks uses an MSIX bundle for Microsoft Store distribution. The Store
 package is built from the same MPL-2.0 source as the direct GitHub and WinGet
 release, but it follows a separate signing path:
 

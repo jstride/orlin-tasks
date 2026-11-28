@@ -136,18 +136,36 @@ class NoopTaskNotificationGateway implements TaskNotificationGateway {
 }
 
 class TaskNotificationService {
-  const TaskNotificationService({
+  TaskNotificationService({
     required this.gateway,
     required this.rules,
     required this.clock,
     this.onFailure,
+    this.maxScheduledReminders = defaultMaxScheduledReminders,
   });
+
+  /// iOS keeps only the soonest 64 pending local notifications per app and
+  /// silently discards the rest, so reminders are scheduled soonest-first up to
+  /// this budget and topped up as tasks change and sync. Four slots stay free
+  /// for the test and overdue-summary notifications. The same budget applies on
+  /// every platform, so behaviour does not branch by OS.
+  static const defaultMaxScheduledReminders = 60;
 
   final TaskNotificationGateway gateway;
   final TaskNotificationRules rules;
   final Clock clock;
   final ValueChanged<String>? onFailure;
+  final int maxScheduledReminders;
   static final _log = appLogger('notifications');
+
+  /// What this service believes is pending: notification id → fire time.
+  /// Null until a budget pass has run (or after a failure), which makes the
+  /// next pass reschedule every task with a future reminder.
+  Map<int, DateTime>? _scheduled;
+
+  /// Budget passes run one at a time, so a sync and an edit cannot interleave
+  /// their bookkeeping.
+  Future<void> _budgetQueue = Future<void>.value();
 
   Future<Result<void>> reconcileTask(Task task) async {
     return reconcileTaskWithFeedback(task, showUserFeedback: true);
@@ -279,14 +297,22 @@ class TaskNotificationService {
     return const Success(null);
   }
 
+  /// Reschedules one task in full. [requests] limits what is scheduled (the
+  /// budget's share for this task); by default every future reminder.
+  /// Outside a budget pass, prefer [reconcileWithinBudget].
   Future<Result<void>> reconcileTaskWithFeedback(
     Task task, {
     required bool showUserFeedback,
     bool verifyPendingSchedules = true,
+    List<TaskNotificationRequest>? requests,
+    List<TaskNotificationRequest>? allRequests,
   }) async {
-    final requests = rules.requestsForTask(task: task, now: clock.now());
+    final futureRequests =
+        allRequests ?? rules.requestsForTask(task: task, now: clock.now());
+    requests ??= futureRequests;
     if (requests.isEmpty) {
-      if (task.reminderAt == null &&
+      if (futureRequests.isEmpty &&
+          task.reminderAt == null &&
           task.dueAt == null &&
           !task.isCompleted &&
           task.syncStatus != TaskSyncStatus.pendingDelete) {
@@ -344,38 +370,171 @@ class TaskNotificationService {
     return const Success(null);
   }
 
+  /// Reschedules every task in [tasks], which must be all of the user's
+  /// tasks, within the reminder budget.
   Future<Result<void>> reconcileTasks(Iterable<Task> tasks) async {
-    return reconcileTasksWithFeedback(tasks, showUserFeedback: true);
+    return reconcileWithinBudget(allTasks: tasks, showUserFeedback: true);
   }
 
-  Future<Result<void>> reconcileTasksWithFeedback(
-    Iterable<Task> tasks, {
-    required bool showUserFeedback,
+  /// Schedules the soonest [maxScheduledReminders] reminders across
+  /// [allTasks] (every task the user has) and nothing beyond them.
+  ///
+  /// Tasks in [changedTaskIds] are rescheduled in full, as an edit requires.
+  /// Any other task is touched only when the budget moves its reminders in or
+  /// out (a slot freed by a completed, deleted or fired reminder is refilled
+  /// by the next soonest one). Null [changedTaskIds] treats every task as
+  /// changed. A reminder that has already fired is never cancelled, so it
+  /// stays in the notification centre.
+  Future<Result<void>> reconcileWithinBudget({
+    required Iterable<Task> allTasks,
+    Set<String>? changedTaskIds,
+    bool showUserFeedback = false,
     bool verifyPendingSchedules = true,
-  }) async {
-    for (final task in tasks) {
-      final result = await reconcileTaskWithFeedback(
-        task,
+  }) {
+    final tasks = allTasks.toList(growable: false);
+    final run = _budgetQueue.then(
+      (_) => _reconcileWithinBudget(
+        tasks: tasks,
+        changedTaskIds: changedTaskIds,
         showUserFeedback: showUserFeedback,
         verifyPendingSchedules: verifyPendingSchedules,
-      );
-      if (result case Failure(:final error)) {
-        return Failure(error);
+      ),
+    );
+    _budgetQueue = run.then((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  Future<Result<void>> _reconcileWithinBudget({
+    required List<Task> tasks,
+    required Set<String>? changedTaskIds,
+    required bool showUserFeedback,
+    required bool verifyPendingSchedules,
+  }) async {
+    final now = clock.now();
+    final requestsByTask = {
+      for (final task in tasks)
+        task.localId: rules.requestsForTask(task: task, now: now),
+    };
+    final ordered = [
+      for (final requests in requestsByTask.values) ...requests,
+    ]..sort(_compareRequests);
+    final allowed = {
+      for (final request in ordered.take(maxScheduledReminders)) request.id,
+    };
+    final previous = _scheduled;
+    final next = <int, DateTime>{};
+    var permissionChecked = false;
+
+    for (final task in tasks) {
+      final requests = requestsByTask[task.localId]!;
+      final wanted = [
+        for (final request in requests)
+          if (allowed.contains(request.id)) request,
+      ];
+      for (final request in wanted) {
+        next[request.id] = request.scheduledAt;
+      }
+      final isChanged =
+          changedTaskIds == null || changedTaskIds.contains(task.localId);
+
+      if (isChanged) {
+        final result = await reconcileTaskWithFeedback(
+          task,
+          showUserFeedback: showUserFeedback,
+          verifyPendingSchedules: verifyPendingSchedules,
+          requests: wanted,
+          allRequests: requests,
+        );
+        if (result case Failure(:final error)) {
+          _scheduled = null;
+          return Failure(error);
+        }
+        continue;
+      }
+
+      // Unchanged task: compare what is pending (still in the future) with
+      // what the budget now wants for it.
+      final wantedTimes = {
+        for (final request in wanted) request.id: request.scheduledAt,
+      };
+      if (previous != null) {
+        final pendingTimes = {
+          for (final id in taskNotificationIds(task))
+            if (previous[id] case final at? when at.isAfter(now)) id: at,
+        };
+        if (mapEquals(pendingTimes, wantedTimes)) continue;
+      } else if (requests.isEmpty) {
+        // Nothing in the future to schedule or withdraw. Past reminders were
+        // delivered (or cancelled when the task changed) and stay as they are.
+        continue;
+      }
+
+      if (wanted.isNotEmpty && !permissionChecked) {
+        final permission = await gateway.requestPermissionIfNeeded();
+        if (permission case Failure(:final error)) {
+          _log.warning(
+            'Notification permission request failed message=${error.message}',
+          );
+          _scheduled = null;
+          return Failure(error);
+        }
+        permissionChecked = true;
+      }
+      // Withdraw only future reminders the budget no longer holds.
+      for (final request in requests) {
+        if (wantedTimes.containsKey(request.id)) continue;
+        final cancelled = await gateway.cancel(request.id);
+        if (cancelled case Failure(:final error)) {
+          _log.warning(
+            'Notification cancellation failed localId=${task.localId} '
+            'notificationId=${request.id} message=${error.message}',
+          );
+          _scheduled = null;
+          return Failure(error);
+        }
+      }
+      for (final request in wanted) {
+        if (previous?[request.id] == request.scheduledAt) continue;
+        final scheduled = await gateway.schedule(
+          request,
+          verifyPending: verifyPendingSchedules,
+        );
+        if (scheduled case Failure(:final error)) {
+          _log.warning(
+            'Notification scheduling failed localId=${task.localId} '
+            'notificationId=${request.id} message=${error.message}',
+          );
+          _scheduled = null;
+          return Failure(error);
+        }
       }
       await Future<void>.delayed(Duration.zero);
     }
+
+    _scheduled = next;
+    if (ordered.length > maxScheduledReminders) {
+      _log.info(
+        'Reminder budget full scheduled=${allowed.length} '
+        'deferred=${ordered.length - allowed.length}',
+      );
+    }
     return const Success(null);
+  }
+
+  static int _compareRequests(
+    TaskNotificationRequest a,
+    TaskNotificationRequest b,
+  ) {
+    final byTime = a.scheduledAt.compareTo(b.scheduledAt);
+    return byTime != 0 ? byTime : a.id.compareTo(b.id);
   }
 
   Future<Result<void>> cancelForTask(
     Task task, {
     bool showUserFeedback = true,
   }) async {
-    final ids = {
-      stableNotificationId(task.localId),
-      for (final kind in TaskNotificationKind.values)
-        stableNotificationId(notificationKey(task.localId, kind)),
-    };
+    final ids = taskNotificationIds(task);
+    _scheduled?.removeWhere((id, _) => ids.contains(id));
     for (final id in ids) {
       final result = await gateway.cancel(id);
       if (result case Failure(:final error)) {
@@ -392,3 +551,11 @@ class TaskNotificationService {
     return const Success(null);
   }
 }
+
+/// Every notification id a task can own (the legacy single id and one per
+/// kind).
+Set<int> taskNotificationIds(Task task) => {
+  stableNotificationId(task.localId),
+  for (final kind in TaskNotificationKind.values)
+    stableNotificationId(notificationKey(task.localId, kind)),
+};

@@ -112,12 +112,12 @@ PackageLocale: en-US
 Publisher: $Publisher
 PublisherUrl: https://github.com/$repositoryOwner
 PublisherSupportUrl: $repositoryUrl/issues
-PackageName: Orlin Tasks
+PackageName: orlin tasks
 PackageUrl: $repositoryUrl
 License: MPL-2.0
 LicenseUrl: $repositoryUrl/blob/$Tag/LICENSE
 ShortDescription: Privacy-first CalDAV task management.
-Description: Orlin Tasks is a privacy-first task application that synchronizes directly with user-selected CalDAV servers.
+Description: orlin tasks is a privacy-first task application that synchronizes directly with user-selected CalDAV servers.
 Moniker: orlin-tasks
 Tags:
   - caldav

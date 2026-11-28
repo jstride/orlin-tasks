@@ -23,6 +23,7 @@ import 'package:orlin_tasks/app/startup/startup_content.dart';
 import 'package:orlin_tasks/app/startup/startup_screen.dart';
 import 'package:orlin_tasks/app/theme/app_theme.dart';
 import 'package:orlin_tasks/app/theme/theme_mode_controller.dart';
+import 'package:orlin_tasks/core/app_info/app_version.dart';
 import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/logging/app_logger.dart';
 import 'package:orlin_tasks/core/result/result.dart';
@@ -147,7 +148,11 @@ void main() {
             ),
           )
           .painter,
-      isA<OrlinWordmarkPainter>(),
+      isA<OrlinWordmarkPainter>().having(
+        (painter) => painter.alignContentStart,
+        'ring starts on the text column edge',
+        isTrue,
+      ),
     );
     final wordmarkBounds = tester.getSize(wordmarkFinder);
     expect(wordmarkBounds.width, 230);
@@ -163,9 +168,7 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text(
-        'Works with Fastmail, Nextcloud, iCloud and any CalDAV server.',
-      ),
+      find.text('Works with Fastmail, Nextcloud, iCloud and more.'),
       findsOneWidget,
     );
 
@@ -970,6 +973,14 @@ void main() {
     );
     expect(todayTitle, findsOneWidget);
     expect(todayOptions, findsOneWidget);
+    // Medium width has no detail pane: the title and options share the
+    // pinned row.
+    final todayBar = find.byKey(const ValueKey('today-app-bar'));
+    expect(find.descendant(of: todayBar, matching: todayTitle), findsOneWidget);
+    expect(
+      find.descendant(of: todayBar, matching: todayOptions),
+      findsOneWidget,
+    );
     expect(
       (tester.getCenter(todayTitle).dy - tester.getCenter(todayOptions).dy)
           .abs(),
@@ -1678,13 +1689,13 @@ void main() {
             return const CachedHomeData(collections: [], tasks: []);
           }),
           taskNotificationServiceProvider.overrideWithValue(
-            const TaskNotificationService(
-              gateway: NoopTaskNotificationGateway(),
-              rules: TaskNotificationRules(
+            TaskNotificationService(
+              gateway: const NoopTaskNotificationGateway(),
+              rules: const TaskNotificationRules(
                 remindersEnabled: true,
                 dueDateFallbackOffset: Duration(hours: 1),
               ),
-              clock: SystemClock(),
+              clock: const SystemClock(),
             ),
           ),
         ],
@@ -1752,7 +1763,9 @@ void main() {
   testWidgets('notification settings expose preferences and guidance', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1280, 800);
+    // Wide enough for the reminder segments in the test font (every glyph a
+    // full em square); narrower windows get the menu, covered separately.
+    tester.view.physicalSize = const Size(1800, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -1810,8 +1823,11 @@ void main() {
     expect(find.text('Task reminders'), findsOneWidget);
     expect(find.text('Default reminder time'), findsOneWidget);
     expect(find.text('Send test notification'), findsOneWidget);
-    expect(find.textContaining('allow notifications'), findsWidgets);
-    expect(find.textContaining('your notification settings'), findsOneWidget);
+    expect(find.textContaining('Get a notification when a task is due'), findsWidgets);
+    expect(
+      find.textContaining("your system's notification settings"),
+      findsOneWidget,
+    );
     expect(notificationGateway.testNotifications, 0);
     expect(
       tester
@@ -1841,7 +1857,7 @@ void main() {
     for (final title in [
       'Task reminders',
       'Default reminder time',
-      'Permission and platform behaviour',
+      'About notifications',
     ]) {
       expect(
         tester.widget<Text>(find.text(title)).style,
@@ -1858,7 +1874,7 @@ void main() {
       for (final title in [
         'Task reminders',
         'Default reminder time',
-        'Permission and platform behaviour',
+        'About notifications',
       ])
         tester.getTopLeft(find.text(title)).dx,
     ];
@@ -1867,15 +1883,15 @@ void main() {
     }
     final supportingLines = [
       find.text(
-        'When prompted by your system, allow notifications to receive reminders. You can take your time to choose.',
+        'Get a notification when a task is due.',
       ),
       find.text(
-        'Tasks with a due time but no explicit reminder use this timing.',
+        'For tasks with a due time and no reminder of their own.',
       ),
       find.text(
-        'orlin schedules reminders with your device. It may only appear in '
-        'your notification settings after the first reminder or test '
-        'notification is delivered.',
+        "orlin tasks may not appear in your system's notification settings "
+        'until its first notification arrives. Send a test to check that '
+        'reminders reach you.',
       ),
     ];
     final supportingStyles = [
@@ -1928,7 +1944,7 @@ void main() {
     // The card header is never dimmed — only the controls below it.
     for (final title in [
       'Default reminder time',
-      'Permission and platform behaviour',
+      'About notifications',
     ]) {
       expect(
         find.ancestor(
@@ -2146,6 +2162,10 @@ void main() {
       ProviderScope(
         overrides: [
           appLogStoreProvider.overrideWithValue(logStore),
+          // About shows the installed build's version, not a hard-coded one.
+          appVersionSourceProvider.overrideWithValue(
+            const _FixedAppVersionSource('0.3.0+42'),
+          ),
           appLoggingInitializerProvider.overrideWith((ref) async {}),
           appDatabaseProvider.overrideWith((ref) async {
             final database = AppDatabase.inMemory();
@@ -2195,7 +2215,7 @@ void main() {
     final colorScheme = Theme.of(tester.element(find.byType(HomeScreen)))
         .colorScheme;
     expect(find.text('orlin tasks'), findsOneWidget);
-    expect(find.text('Version 0.1.0+1'), findsOneWidget);
+    expect(find.text('Version 0.3.0+42'), findsOneWidget);
     expect(
       find.text('Logs stay on this device unless you copy them.'),
       findsOneWidget,
@@ -2204,7 +2224,7 @@ void main() {
     expect(find.text('Privacy policy'), findsOneWidget);
     expect(find.text('Source code'), findsOneWidget);
     expect(find.text('github.com/jstride/orlin-tasks'), findsOneWidget);
-    expect(find.text('Open-source licenses'), findsOneWidget);
+    expect(find.text('Open-source licences'), findsOneWidget);
     expect(find.bySemanticsLabel('orlin mark'), findsOneWidget);
     // The selected Settings cog trims its weight with GRAD -25 (same size).
     final settingsCog = tester.widget<Icon>(
@@ -3204,7 +3224,8 @@ void main() {
           )
           .first,
     );
-    expect(appearanceIcon.size, 20);
+    // M3 navigation-drawer icon size, the same as the Lists rows.
+    expect(appearanceIcon.size, 24);
     expect(appearanceIcon.weight, 400);
     expect(appearanceIcon.opticalSize, 24);
     expect(appearanceIcon.color, colorScheme.onSurfaceVariant);
@@ -6298,9 +6319,10 @@ void main() {
     final todayTaskCheckboxVisual = find.byKey(
       const ValueKey('task-row-checkbox-visual-task-today'),
     );
+    expect(todayTaskTitle, findsOneWidget);
     expect(
       tester.getCenter(todayTaskCheckboxVisual).dy,
-      closeTo(tester.getCenter(todayTaskTitle).dy, 0.1),
+      closeTo(tester.getCenter(todayTaskRow).dy, 0.1),
     );
     final todayTaskDivider = find.byKey(
       const ValueKey('task-row-divider-task-today'),
@@ -6697,10 +6719,11 @@ void main() {
       expect(flagIcon.opticalSize, 24);
       expect(flagIcon.color, OrlinTheme.dark.colorScheme.error);
 
-      final flagPadding = tester.widget<Padding>(
-        find.ancestor(of: flagFinder, matching: find.byType(Padding)).first,
+      // Trailing marks are centred on the row, like the checkbox.
+      expect(
+        tester.getCenter(flagFinder).dy,
+        closeTo(tester.getCenter(taskCard).dy, 0.1),
       );
-      expect(flagPadding.padding, const EdgeInsets.only(top: 1));
 
       final trailingRow = find.ancestor(
         of: flagFinder,
@@ -8270,9 +8293,12 @@ void main() {
     final homeTaskCheckboxVisual = find.byKey(
       const ValueKey('task-row-checkbox-visual-task-home'),
     );
+    // M3 two-line list item: the checkbox is centred on the row, not on
+    // the title's line.
+    expect(homeTaskTitle, findsOneWidget);
     expect(
       tester.getCenter(homeTaskCheckboxVisual).dy,
-      closeTo(tester.getCenter(homeTaskTitle).dy, 0.1),
+      closeTo(tester.getCenter(homeTaskRow).dy, 0.1),
     );
     final homeTaskDivider = find.byKey(
       const ValueKey('task-row-divider-task-home'),
@@ -10438,11 +10464,14 @@ void main() {
 
     // Header controls sit on the title's optical centre — 2dp below its line
     // box, onto the lowercase x-height band — and the supporting line has
-    // clear air under the title (DESIGN.md §page header).
+    // clear air under the title (DESIGN.md §page header). On compact the
+    // title row is Today's pinned bar.
     final todayTitle = find.text('Today').first;
     final todayOptions = find.byKey(
       const ValueKey('today-view-options-button'),
     );
+    final todayBar = find.byKey(const ValueKey('today-app-bar'));
+    expect(find.descendant(of: todayBar, matching: todayTitle), findsOneWidget);
     expect(
       tester.getCenter(todayOptions).dy - tester.getCenter(todayTitle).dy,
       closeTo(2, 0.1),
@@ -12709,9 +12738,7 @@ void main() {
         closeTo(tester.getRect(morningRow).right - 16, 0.1),
       );
 
-      await tester.tap(find.byKey(const ValueKey('tasks-quick-set-save')));
-      await tester.pumpAndSettle();
-
+      // An out-of-range stored time is flagged as soon as the page opens.
       expect(
         find.byKey(const ValueKey('tasks-quick-set-error')),
         findsOneWidget,
@@ -12798,8 +12825,6 @@ void main() {
     await tester.tap(find.text('Settings').first);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings-nav-tasks')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('tasks-quick-set-save')));
     await tester.pumpAndSettle();
 
     expect(
@@ -13551,9 +13576,11 @@ void main() {
         find.byKey(const ValueKey('tasks-quick-set-morning')),
         findsOneWidget,
       );
+      // Settings apply as soon as they change: there is no Save button and
+      // no "Saved." toast (DESIGN.md §settings — one save model).
       expect(
         find.byKey(const ValueKey('tasks-quick-set-save')),
-        findsOneWidget,
+        findsNothing,
       );
       for (final label in ['Morning', 'Afternoon', 'Evening']) {
         expect(find.byTooltip('Edit $label time'), findsOneWidget);
@@ -13581,57 +13608,28 @@ void main() {
         tester.widget<InkWell>(morningInkWells).splashFactory,
         NoSplash.splashFactory,
       );
+      await tester.tap(morningQuickSetRow);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.keyboard_outlined));
+      await tester.pumpAndSettle();
+      final timeFields = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(timeFields.at(0), '8');
+      await tester.enterText(timeFields.at(1), '30');
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      final storedPreferences = await taskCreationPreferencesRepository
+          .loadPreferences();
       expect(
-        tester
-            .getRect(
-              find.byKey(const ValueKey('tasks-grouping-thresholds-copy')),
-            )
-            .bottom,
-        lessThan(
-          tester
-              .getRect(find.byKey(const ValueKey('tasks-quick-set-save')))
-              .top,
-        ),
+        storedPreferences.morningTime,
+        const TimeOfDay(hour: 8, minute: 30),
       );
-      taskCreationPreferencesRepository.pauseNextSave();
-      await tester.tap(find.byKey(const ValueKey('tasks-quick-set-save')));
-      await tester.pump();
-      expect(
-        find.byKey(const ValueKey('tasks-quick-set-saving')),
-        findsOneWidget,
-      );
-      final pendingSaveButton = tester.widget<FilledButton>(
-        find.byKey(const ValueKey('tasks-quick-set-save')),
-      );
-      expect(pendingSaveButton.onPressed, isNull);
       expect(
         find.byKey(const ValueKey('settings-saved-snackbar')),
         findsNothing,
       );
-
-      taskCreationPreferencesRepository.completePausedSave();
-      await tester.pumpAndSettle();
-      final savedSnackBar = tester.widget<SnackBar>(
-        find.byKey(const ValueKey('settings-saved-snackbar')),
-      );
-      final theme = Theme.of(
-        tester.element(find.byKey(const ValueKey('settings-saved-snackbar'))),
-      );
-      expect(find.text('Saved.'), findsOneWidget);
-      expect(savedSnackBar.duration, const Duration(seconds: 4));
-      expect(savedSnackBar.persist, isFalse);
-      expect(savedSnackBar.behavior, SnackBarBehavior.floating);
-      expect(savedSnackBar.backgroundColor, theme.colorScheme.inverseSurface);
-      expect(
-        (savedSnackBar.shape! as RoundedRectangleBorder).borderRadius,
-        BorderRadius.circular(OrlinRadii.xs),
-      );
-      final savedText = savedSnackBar.content as Text;
-      expect(savedText.style?.color, theme.colorScheme.onInverseSurface);
-      expect(savedText.style?.fontSize, theme.textTheme.bodyMedium?.fontSize);
-      final savedSnackBarMargin = savedSnackBar.margin! as EdgeInsets;
-      expect(savedSnackBarMargin.left, 96);
-      expect(savedSnackBarMargin.bottom, 16);
       expect(
         tester
             .getSize(
@@ -13649,6 +13647,566 @@ void main() {
       expect(selectedTasksIcon.fill, 1);
     },
   );
+
+  group('design review regressions', () {
+    Future<void> pumpHome(
+      WidgetTester tester, {
+      required double width,
+      double textScale = 1,
+      int taskCount = 0,
+      SecureCredentialStore? credentials,
+    }) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final now = DateTime.now().toUtc();
+      final account = CalDavAccount(
+        accountId: 'account-review',
+        displayName: 'Fastmail',
+        serverUrl: Uri.parse('https://caldav.example.com'),
+        createdAt: now,
+        updatedAt: now,
+      );
+      await SqliteAccountRepository(database: database).saveAccount(account);
+      if (taskCount > 0) {
+        // Due an hour ago, so every task is on Today (as due or overdue).
+        final dueAt = DateTime.now().subtract(const Duration(hours: 1));
+        await SqliteTaskRepository(database: database).saveRemoteSnapshot(
+          collections: [
+            TaskCollection(
+              collectionId: 'collection-review',
+              accountId: account.accountId,
+              displayName: 'Gifts',
+              collectionUrl: Uri.parse('https://caldav.example.com/gifts/'),
+            ),
+          ],
+          tasks: [
+            for (var index = 0; index < taskCount; index++)
+              Task(
+                localId: 'review-task-$index',
+                accountId: account.accountId,
+                collectionId: 'collection-review',
+                uid: 'review-task-$index@example.com',
+                title: 'Review task ${index + 1}',
+                status: TaskStatus.needsAction,
+                dueAt: dueAt,
+                createdAt: now,
+                updatedAt: now,
+                syncStatus: TaskSyncStatus.synced,
+              ),
+          ],
+        );
+      }
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskSyncServiceProvider.overrideWith(
+              (ref) async => _SuccessfulTaskSyncService(),
+            ),
+            if (credentials != null)
+              secureCredentialStoreProvider.overrideWithValue(credentials),
+          ],
+          child: MaterialApp(
+            theme: OrlinTheme.light,
+            darkTheme: OrlinTheme.dark,
+            themeMode: ThemeMode.dark,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child!,
+            ),
+            home: HomeScreen(account: account),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    void expectNotClippedVertically(WidgetTester tester, Finder text) {
+      final paragraph = tester.renderObject<RenderParagraph>(text);
+      expect(
+        paragraph.size.height,
+        greaterThanOrEqualTo(
+          paragraph.getMinIntrinsicHeight(paragraph.size.width) - 0.01,
+        ),
+        reason: 'descenders are clipped when the box is shorter than the text',
+      );
+    }
+
+    for (final textScale in [1.0, 1.3, 2.0]) {
+      testWidgets('page header grows with ${textScale}x text instead of '
+          'clipping descenders', (tester) async {
+        await pumpHome(tester, width: 393, textScale: textScale);
+
+        final title = find.byWidgetPredicate(
+          (widget) =>
+              widget is Text &&
+              widget.data == 'Today' &&
+              widget.style?.fontSize == 28,
+        );
+        expect(title, findsOneWidget);
+        expectNotClippedVertically(tester, title);
+
+        final supporting = find.byWidgetPredicate(
+          (widget) =>
+              widget is Text && (widget.data?.endsWith(' tasks') ?? false),
+        );
+        expect(supporting, findsOneWidget);
+        expectNotClippedVertically(tester, supporting);
+      });
+    }
+
+    testWidgets('periodic refresh is a menu where five segments do not fit', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393);
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-nav-accounts')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('periodic-refresh-menu')), findsOne);
+      expect(
+        find.byKey(const ValueKey('periodic-refresh-segments')),
+        findsNothing,
+      );
+      // Labels are never scaled down to fit.
+      expect(find.byType(FittedBox), findsNothing);
+    });
+
+    testWidgets('periodic refresh segments are offered only where they fit', (
+      tester,
+    ) async {
+        await pumpHome(tester, width: 1280);
+        await tester.tap(find.text('Settings').first);
+        await tester.pumpAndSettle();
+
+        final segments = find.byKey(
+          const ValueKey('periodic-refresh-segments'),
+        );
+        expect(segments, findsOneWidget);
+        // Segments are only offered where they fit: never wider than the
+        // card that holds them, and never laid out with an overflow.
+        expect(tester.takeException(), isNull);
+        final refreshCard = find
+            .ancestor(
+              of: find.text('Periodic refresh'),
+              matching: find.byType(Card),
+            )
+            .first;
+        expect(
+          tester.getSize(segments).width,
+          lessThan(tester.getSize(refreshCard).width),
+        );
+        final selectedLabel = tester.widget<Text>(find.text('30 min'));
+        expect(selectedLabel.style?.fontSize, anyOf(isNull, 14));
+        expect(
+          tester.getSize(find.text('30 min')).height,
+          tester.getSize(find.text('60 min')).height,
+        );
+    });
+
+    testWidgets('default reminder time is a menu where segments do not fit', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393);
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-nav-notifications')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('notification-default-reminder-menu')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('notification-default-reminder-segments')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('settings subtitles are never cut off on a phone', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393);
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      for (final section in [
+        'accounts',
+        'appearance',
+        'tasks',
+        'notifications',
+        'about',
+      ]) {
+        await tester.tap(find.byKey(ValueKey('settings-nav-$section')));
+        await tester.pumpAndSettle();
+        // Nothing overflows at phone width (long menu values ellipsize).
+        expect(tester.takeException(), isNull, reason: section);
+        // The header's supporting line is the first two-line text on the
+        // page (the header sits above the cards).
+        final supporting = find
+            .descendant(
+              of: find.byKey(const ValueKey('settings-detail-content')),
+              matching: find.byWidgetPredicate(
+                (widget) => widget is Text && widget.maxLines == 2,
+              ),
+            )
+            .first;
+        expect(
+          tester.renderObject<RenderParagraph>(supporting).didExceedMaxLines,
+          isFalse,
+          reason: '$section subtitle is truncated',
+        );
+        await tester.tap(find.byKey(const ValueKey('settings-section-back')));
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('a phone settings page keeps back reachable while scrolling', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393);
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-nav-notifications')));
+      await tester.pumpAndSettle();
+
+      final back = find.byKey(const ValueKey('settings-section-back'));
+      final collapsedTitle = find.byKey(
+        const ValueKey('settings-section-collapsed-title'),
+      );
+      final appBar = find.byKey(const ValueKey('settings-section-app-bar'));
+      final colorScheme = Theme.of(tester.element(back)).colorScheme;
+      final backTop = tester.getTopLeft(back).dy;
+      expect(collapsedTitle, findsNothing);
+
+      await tester.drag(
+        find.byKey(const ValueKey('settings-section-page')),
+        const Offset(0, -300),
+      );
+      await tester.pumpAndSettle();
+
+      // The back row is pinned: same place, still tappable, and the page
+      // name has moved into it (M3 large top app bar, collapsed).
+      expect(tester.getTopLeft(back).dy, backTop);
+      expect(back.hitTestable(), findsOneWidget);
+      expect(collapsedTitle, findsOneWidget);
+      expect(
+        find.descendant(of: collapsedTitle, matching: find.text('Notifications')),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<ColoredBox>(appBar).color,
+        colorScheme.surfaceContainer,
+      );
+      // M3 64dp bar: the collapsed title is centred, not sat on the bottom.
+      final barRect = tester.getRect(appBar);
+      expect(barRect.height, 64);
+      expect(
+        tester.getCenter(find.text('Notifications').first).dy,
+        closeTo(barRect.center.dy, 1),
+      );
+
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-section-index')),
+        findsOneWidget,
+      );
+    });
+
+    Future<void> expectPinnedRowCollapses(
+      WidgetTester tester, {
+      required Finder appBar,
+      required Finder pinnedControl,
+      required Finder collapsedTitle,
+      required String title,
+      required Finder scrollable,
+    }) async {
+      final colorScheme = Theme.of(tester.element(appBar)).colorScheme;
+      final controlTop = tester.getTopLeft(pinnedControl).dy;
+      expect(tester.getSize(appBar).height, 64);
+      expect(collapsedTitle, findsNothing);
+      expect(
+        tester.widget<ColoredBox>(appBar).color,
+        colorScheme.surface,
+      );
+
+      await tester.drag(scrollable, const Offset(0, -300));
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(pinnedControl).dy, controlTop);
+      expect(pinnedControl.hitTestable(), findsOneWidget);
+      expect(collapsedTitle, findsOneWidget);
+      expect(
+        find.descendant(of: collapsedTitle, matching: find.text(title)),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<ColoredBox>(appBar).color,
+        colorScheme.surfaceContainer,
+      );
+      expect(
+        tester.getCenter(collapsedTitle).dy,
+        closeTo(tester.getCenter(appBar).dy, 1),
+      );
+
+      // Back at the top the large title returns and the row clears.
+      await tester.drag(scrollable, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      expect(collapsedTitle, findsNothing);
+    }
+
+    testWidgets('phone Today pins its title row and scrolls the rest', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393, taskCount: 30);
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      final settingsTitleTop = tester.getTopLeft(find.text('Settings').first).dy;
+      await tester.tap(find.text('Today').last);
+      await tester.pumpAndSettle();
+
+      final appBar = find.byKey(const ValueKey('today-app-bar'));
+      final title = find.descendant(of: appBar, matching: find.text('Today'));
+      final options = find.byKey(const ValueKey('today-view-options-button'));
+      final list = find.byKey(
+        const PageStorageKey<String>('today-task-list-scroll'),
+      );
+      final colorScheme = Theme.of(tester.element(appBar)).colorScheme;
+      // Title, sync and options share one row, and the title sits where
+      // every other tab's title does.
+      expect(title, findsOneWidget);
+      expect(tester.getTopLeft(title).dy, settingsTitleTop);
+      expect(find.descendant(of: appBar, matching: options), findsOneWidget);
+      expect(
+        find.descendant(
+          of: appBar,
+          matching: find.byKey(const ValueKey('compact-header-sync-glance')),
+        ),
+        findsOneWidget,
+      );
+      // The date line and chips scroll with the tasks.
+      expect(
+        find.descendant(
+          of: list,
+          matching: find.byKey(const ValueKey('today-collection-chip-row')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: list, matching: find.textContaining(' tasks')),
+        findsOneWidget,
+      );
+      expect(tester.widget<ColoredBox>(appBar).color, colorScheme.surface);
+      // Nothing under the title touches the bar's bottom edge.
+      expect(
+        tester.getRect(appBar).bottom - tester.getRect(title).bottom,
+        greaterThanOrEqualTo(8),
+      );
+
+      final titleTop = tester.getTopLeft(title).dy;
+      await tester.drag(list, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(title).dy, titleTop);
+      expect(options.hitTestable(), findsOneWidget);
+      expect(
+        tester.widget<ColoredBox>(appBar).color,
+        colorScheme.surfaceContainer,
+      );
+
+      await tester.drag(list, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ColoredBox>(appBar).color, colorScheme.surface);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'a short list never collapses, even pulled past its end',
+      (tester) async {
+        await pumpHome(tester, width: 393, taskCount: 3);
+        await tester.tap(find.text('Lists').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Gifts').first);
+        await tester.pumpAndSettle();
+
+        final appBar = find.byKey(const ValueKey('list-detail-app-bar'));
+        final collapsedTitle = find.byKey(
+          const ValueKey('list-detail-collapsed-title'),
+        );
+        final colorScheme = Theme.of(tester.element(appBar)).colorScheme;
+        // Hold the pull: iOS bounces the list past its end while dragged.
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.text('Review task 1')),
+        );
+        await gesture.moveBy(const Offset(0, -200));
+        await tester.pump();
+        await gesture.moveBy(const Offset(0, -100));
+        await tester.pump();
+        expect(collapsedTitle, findsNothing);
+        expect(tester.widget<ColoredBox>(appBar).color, colorScheme.surface);
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(collapsedTitle, findsNothing);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+
+    testWidgets('phone Today selection takes over the pinned row', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393, taskCount: 30);
+
+      await tester.longPress(find.text('Review task 1'));
+      await tester.pumpAndSettle();
+
+      final appBar = find.byKey(const ValueKey('today-app-bar'));
+      final selectionBar = find.byKey(const ValueKey('bulk-selection-bar'));
+      expect(find.descendant(of: appBar, matching: selectionBar), findsOneWidget);
+      expect(
+        find.descendant(of: appBar, matching: find.text('1 selected')),
+        findsOneWidget,
+      );
+      // The selection actions replace sync in the row.
+      expect(
+        find.descendant(
+          of: appBar,
+          matching: find.byKey(const ValueKey('compact-header-sync-glance')),
+        ),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const ValueKey('bulk-selection-close')));
+      await tester.pumpAndSettle();
+      expect(selectionBar, findsNothing);
+    });
+
+    testWidgets('phone Accounts puts Add account in the page, not the bar', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393);
+      expect(find.byType(FloatingActionButton), findsOneWidget);
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      // Settings has nothing to add: no add-task FAB over its pages.
+      expect(find.byType(FloatingActionButton), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('settings-nav-accounts')));
+      await tester.pumpAndSettle();
+      expect(find.byType(FloatingActionButton), findsNothing);
+
+      // The account comes first; Periodic refresh follows Add account.
+      expect(
+        tester.getTopLeft(find.text('Fastmail').first).dy,
+        lessThan(tester.getTopLeft(find.text('Periodic refresh')).dy),
+      );
+      expect(
+        tester
+            .getTopLeft(find.byKey(const ValueKey('accounts-add-account')))
+            .dy,
+        lessThan(tester.getTopLeft(find.text('Periodic refresh')).dy),
+      );
+
+      final appBar = find.byKey(const ValueKey('settings-section-app-bar'));
+      expect(
+        find.descendant(of: appBar, matching: find.text('Add account')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('settings-detail-content')),
+          matching: find.byKey(const ValueKey('accounts-add-account')),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an account shows its username and a first-line sync icon', (
+      tester,
+    ) async {
+      final credentials = _MemoryCredentialStore();
+      await credentials.write(
+        accountId: 'account-review',
+        kind: CredentialKind.username,
+        value: 'me@example.com',
+      );
+      await pumpHome(
+        tester,
+        width: 393,
+        textScale: 1.5,
+        taskCount: 3,
+        credentials: credentials,
+      );
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-nav-accounts')));
+      await tester.pumpAndSettle();
+
+      final usernameField = find.ancestor(
+        of: find.text('me@example.com'),
+        matching: find.byType(TextField),
+      );
+      expect(usernameField, findsOneWidget);
+      final field = tester.widget<TextField>(usernameField);
+      expect(field.readOnly, isTrue);
+      expect(field.decoration?.labelText, 'Username');
+
+      // The status wraps at this size; the icon sits on its first line.
+      final status = find.textContaining(' task list');
+      final style = tester.widget<Text>(status).style!;
+      final lineHeight = 1.5 * style.fontSize! * (style.height ?? 1);
+      expect(tester.getSize(status).height, greaterThan(lineHeight * 1.5));
+      final icon = find.descendant(
+        of: find.ancestor(of: status, matching: find.byType(Row)).first,
+        matching: find.byType(Icon),
+      );
+      final firstLineCentre = tester.getTopLeft(status).dy + lineHeight / 2;
+      expect(tester.getCenter(icon).dy, closeTo(firstLineCentre, 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a phone list page keeps back pinned while scrolling', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393, taskCount: 30);
+      await tester.tap(find.text('Lists').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gifts').first);
+      await tester.pumpAndSettle();
+
+      final appBar = find.byKey(const ValueKey('list-detail-app-bar'));
+      final back = find.descendant(
+        of: appBar,
+        matching: find.byTooltip('Back'),
+      );
+      expect(back, findsOneWidget);
+      // The bar spans the screen; the pane supplies its own margins.
+      expect(tester.getSize(appBar).width, 393);
+
+      await expectPinnedRowCollapses(
+        tester,
+        appBar: appBar,
+        pinnedControl: back,
+        collapsedTitle: find.byKey(
+          const ValueKey('list-detail-collapsed-title'),
+        ),
+        title: 'Gifts',
+        scrollable: find.byKey(
+          const PageStorageKey<String>('list-detail-scroll-collection-review'),
+        ),
+      );
+
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(appBar, findsNothing);
+    });
+  });
 }
 
 class _ControllableTaskCreationPreferencesRepository
@@ -14207,4 +14765,13 @@ Future<void> _chooseReminderOption(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text(label).last);
   await tester.pumpAndSettle();
+}
+
+class _FixedAppVersionSource implements AppVersionSource {
+  const _FixedAppVersionSource(this.version);
+
+  final String? version;
+
+  @override
+  Future<String?> loadVersion() async => version;
 }

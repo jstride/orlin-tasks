@@ -1,6 +1,6 @@
 # Third-party notices
 
-Orlin Tasks includes the following redistributed font software:
+orlin tasks includes the following redistributed font software:
 
 | Font files | Upstream project | Licence |
 | --- | --- | --- |

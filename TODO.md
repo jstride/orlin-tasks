@@ -20,6 +20,23 @@ console. Detail in `TODO/TODO.md` §16.
 - [ ] Review the Play feature graphic (the one asset with real design freedom).
 - [ ] Microsoft Store logos — only if that store becomes a channel.
 - [ ] Check/ask if you want to delete an occurrance or the whole series of tasks
+- [ ] First run on an iPhone with a larger text size: header no longer clips
+      ("Todav"), Periodic refresh shows as a menu, the permission prompt reads
+      "orlin tasks" (DESIGN.md §first run, v9.44).
+- [ ] Settings on an iPhone: scrolling a section collapses the title beside
+      the back arrow, Default reminder time is a menu, About shows the real
+      build version (check a CI build shows its run number) (DESIGN.md v9.45).
+- [ ] Today and a list (e.g. Gifts) on an iPhone: Today's title, sync and ⋮
+      stay pinned while the date and chips scroll away; a list's back and ⋮
+      stay pinned while its title collapses; a short list never collapses
+      when pulled; long-press selection shows "N selected" in the pinned row
+      (DESIGN.md v9.47).
+- [ ] iPhone: task-row checkbox and list dot sit centred on two-line rows; no
+      + button on Settings; Accounts shows the account, Add account, then
+      Periodic refresh (DESIGN.md v9.48).
+- [ ] iPhone reminders with the app closed: a reminder set in the app fires
+      while it is closed; with many dated tasks, later reminders still fire
+      after the app has been opened since (reminder budget, ARCHITECTURE.md).
 
 ## Fixes from the v8.6 update (task-detail completion)
 

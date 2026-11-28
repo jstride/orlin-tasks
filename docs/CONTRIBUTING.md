@@ -1,6 +1,6 @@
 # Contributing
 
-Orlin Tasks is a privacy-focused Flutter task manager built around CalDAV and
+orlin tasks is a privacy-focused Flutter task manager built around CalDAV and
 iCalendar vTODO. Contributions should keep version 1 small, reliable and aligned
 with the repository rules in `AGENTS.md`.
 

@@ -145,7 +145,11 @@ class OrlinWordmarkPainter extends CustomPainter {
     required this.innerRingColor,
     required this.textColor,
     this.centerContent = false,
-  });
+    this.alignContentStart = false,
+  }) : assert(
+         !(centerContent && alignContentStart),
+         'Centre or start-align the drawing, not both.',
+       );
 
   static final Path _glyphs = parseOrlinPathData(orlinWordmarkPathData);
 
@@ -167,6 +171,11 @@ class OrlinWordmarkPainter extends CustomPainter {
   /// in the given size (splash screens). Left-aligned layouts leave this off.
   final bool centerContent;
 
+  /// Shift the drawing left so the ring's outer edge, not the box's empty
+  /// left margin, sits on the layout's leading edge. Use it where the wordmark
+  /// shares a left edge with text (onboarding).
+  final bool alignContentStart;
+
   @override
   void paint(Canvas canvas, Size size) {
     final scale = size.width / OrlinBrand.wordmarkWidth;
@@ -178,6 +187,8 @@ class OrlinWordmarkPainter extends CustomPainter {
         (OrlinBrand.wordmarkWidth - (contentLeft + contentRight)) / 2,
         0,
       );
+    } else if (alignContentStart) {
+      canvas.translate(-contentLeft, 0);
     }
 
     final centre =
@@ -219,7 +230,8 @@ class OrlinWordmarkPainter extends CustomPainter {
     return outerRingColor != oldDelegate.outerRingColor ||
         innerRingColor != oldDelegate.innerRingColor ||
         textColor != oldDelegate.textColor ||
-        centerContent != oldDelegate.centerContent;
+        centerContent != oldDelegate.centerContent ||
+        alignContentStart != oldDelegate.alignContentStart;
   }
 }
 
@@ -250,9 +262,16 @@ class OrlinMark extends StatelessWidget {
 /// The wordmark, coloured from the theme roles. Left-aligned in a box of the
 /// given width; height follows the 600 : 160 aspect.
 class OrlinWordmark extends StatelessWidget {
-  const OrlinWordmark({required this.width, super.key});
+  const OrlinWordmark({
+    required this.width,
+    this.alignContentStart = false,
+    super.key,
+  });
 
   final double width;
+
+  /// See [OrlinWordmarkPainter.alignContentStart].
+  final bool alignContentStart;
 
   @override
   Widget build(BuildContext context) {
@@ -270,6 +289,7 @@ class OrlinWordmark extends StatelessWidget {
             outerRingColor: colorScheme.secondaryContainer,
             innerRingColor: colorScheme.primary,
             textColor: colorScheme.onSurface,
+            alignContentStart: alignContentStart,
           ),
         ),
       ),

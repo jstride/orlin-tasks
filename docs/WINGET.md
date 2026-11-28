@@ -1,6 +1,6 @@
 # winget Distribution
 
-This document tracks what Orlin Tasks needs before publishing Windows releases
+This document tracks what orlin tasks needs before publishing Windows releases
 through winget.
 
 ## Chosen first-release format
@@ -35,7 +35,7 @@ Before submitting to winget:
 Choose stable package metadata before first submission:
 
 - Package identifier, currently planned as `Sindorin.OrlinTasks`.
-- Package name, for example `Orlin Tasks`.
+- Package name: `orlin tasks` (matches the name reserved in Partner Center).
 - Publisher name, `Sindorin Pty Ltd`.
 - Description focused on privacy-first CalDAV tasks.
 - Project URL and license URL.
