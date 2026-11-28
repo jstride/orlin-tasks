@@ -973,16 +973,18 @@ void main() {
     );
     expect(todayTitle, findsOneWidget);
     expect(todayOptions, findsOneWidget);
-    // Medium width has no detail pane, so Today uses the large top app bar:
-    // the options sit in the pinned row and the title starts under it.
+    // Medium width has no detail pane: the title and options share the
+    // pinned row.
     final todayBar = find.byKey(const ValueKey('today-app-bar'));
+    expect(find.descendant(of: todayBar, matching: todayTitle), findsOneWidget);
     expect(
       find.descendant(of: todayBar, matching: todayOptions),
       findsOneWidget,
     );
     expect(
-      tester.getTopLeft(todayTitle).dy,
-      greaterThanOrEqualTo(tester.getBottomLeft(todayBar).dy),
+      (tester.getCenter(todayTitle).dy - tester.getCenter(todayOptions).dy)
+          .abs(),
+      lessThan(32),
     );
 
     await tester.tap(find.text('Settings').first);
@@ -10455,22 +10457,19 @@ void main() {
       closeTo(16, 0.1),
     );
 
-    // Compact Today is an M3 large top app bar: the options sit centred in
-    // the pinned 64dp row, the large title starts under it, and the
-    // supporting line has clear air under the title (DESIGN.md §page header).
+    // Header controls sit on the title's optical centre — 2dp below its line
+    // box, onto the lowercase x-height band — and the supporting line has
+    // clear air under the title (DESIGN.md §page header). On compact the
+    // title row is Today's pinned bar.
     final todayTitle = find.text('Today').first;
     final todayOptions = find.byKey(
       const ValueKey('today-view-options-button'),
     );
     final todayBar = find.byKey(const ValueKey('today-app-bar'));
-    expect(tester.getSize(todayBar).height, 64);
+    expect(find.descendant(of: todayBar, matching: todayTitle), findsOneWidget);
     expect(
-      tester.getCenter(todayOptions).dy,
-      closeTo(tester.getCenter(todayBar).dy, 0.5),
-    );
-    expect(
-      tester.getTopLeft(todayTitle).dy,
-      greaterThanOrEqualTo(tester.getBottomLeft(todayBar).dy),
+      tester.getCenter(todayOptions).dy - tester.getCenter(todayTitle).dy,
+      closeTo(2, 0.1),
     );
     final todaySummary = find.textContaining(' · ').first;
     expect(
@@ -13956,13 +13955,27 @@ void main() {
       expect(collapsedTitle, findsNothing);
     }
 
-    testWidgets('phone Today pins its actions row and scrolls the title', (
+    testWidgets('phone Today pins its title row and scrolls the rest', (
       tester,
     ) async {
       await pumpHome(tester, width: 393, taskCount: 30);
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      final settingsTitleTop = tester.getTopLeft(find.text('Settings').first).dy;
+      await tester.tap(find.text('Today').last);
+      await tester.pumpAndSettle();
 
       final appBar = find.byKey(const ValueKey('today-app-bar'));
+      final title = find.descendant(of: appBar, matching: find.text('Today'));
       final options = find.byKey(const ValueKey('today-view-options-button'));
+      final list = find.byKey(
+        const PageStorageKey<String>('today-task-list-scroll'),
+      );
+      final colorScheme = Theme.of(tester.element(appBar)).colorScheme;
+      // Title, sync and options share one row, and the title sits where
+      // every other tab's title does.
+      expect(title, findsOneWidget);
+      expect(tester.getTopLeft(title).dy, settingsTitleTop);
       expect(find.descendant(of: appBar, matching: options), findsOneWidget);
       expect(
         find.descendant(
@@ -13971,29 +13984,71 @@ void main() {
         ),
         findsOneWidget,
       );
-      // The chips scroll with the page rather than staying pinned.
+      // The date line and chips scroll with the tasks.
       expect(
         find.descendant(
-          of: find.byKey(
-            const PageStorageKey<String>('today-task-list-scroll'),
-          ),
+          of: list,
           matching: find.byKey(const ValueKey('today-collection-chip-row')),
         ),
         findsOneWidget,
       );
-
-      await expectPinnedRowCollapses(
-        tester,
-        appBar: appBar,
-        pinnedControl: options,
-        collapsedTitle: find.byKey(const ValueKey('today-collapsed-title')),
-        title: 'Today',
-        scrollable: find.byKey(
-          const PageStorageKey<String>('today-task-list-scroll'),
-        ),
+      expect(
+        find.descendant(of: list, matching: find.textContaining(' tasks')),
+        findsOneWidget,
       );
+      expect(tester.widget<ColoredBox>(appBar).color, colorScheme.surface);
+      // Nothing under the title touches the bar's bottom edge.
+      expect(
+        tester.getRect(appBar).bottom - tester.getRect(title).bottom,
+        greaterThanOrEqualTo(8),
+      );
+
+      final titleTop = tester.getTopLeft(title).dy;
+      await tester.drag(list, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(title).dy, titleTop);
+      expect(options.hitTestable(), findsOneWidget);
+      expect(
+        tester.widget<ColoredBox>(appBar).color,
+        colorScheme.surfaceContainer,
+      );
+
+      await tester.drag(list, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ColoredBox>(appBar).color, colorScheme.surface);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'a short list never collapses, even pulled past its end',
+      (tester) async {
+        await pumpHome(tester, width: 393, taskCount: 3);
+        await tester.tap(find.text('Lists').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Gifts').first);
+        await tester.pumpAndSettle();
+
+        final appBar = find.byKey(const ValueKey('list-detail-app-bar'));
+        final collapsedTitle = find.byKey(
+          const ValueKey('list-detail-collapsed-title'),
+        );
+        final colorScheme = Theme.of(tester.element(appBar)).colorScheme;
+        // Hold the pull: iOS bounces the list past its end while dragged.
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.text('Review task 1')),
+        );
+        await gesture.moveBy(const Offset(0, -200));
+        await tester.pump();
+        await gesture.moveBy(const Offset(0, -100));
+        await tester.pump();
+        expect(collapsedTitle, findsNothing);
+        expect(tester.widget<ColoredBox>(appBar).color, colorScheme.surface);
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(collapsedTitle, findsNothing);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
 
     testWidgets('phone Today selection takes over the pinned row', (
       tester,
