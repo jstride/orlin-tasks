@@ -232,8 +232,20 @@ Platform constraints that affect v1:
   support for rehydration after reboot and careful handling of exact-alarm
   permissions on recent Android versions. Some OEM background restrictions can
   still prevent scheduled notifications from firing reliably.
-- iOS keeps a limited number of pending local notifications, so v1 should avoid
-  scheduling unbounded future reminders.
+- iOS keeps only the soonest 64 pending local notifications per app and silently
+  discards the rest. `TaskNotificationService` therefore schedules a **reminder
+  budget**: the soonest 60 reminders across all tasks (four slots stay free for
+  the test and overdue-summary notifications), on every platform so behaviour
+  does not branch by OS. Each task change, deletion and sync snapshot runs a
+  budget pass over all tasks (pure Dart, cheap); it reschedules the changed
+  tasks in full and touches any other task only when the budget moves its
+  reminders in or out, so a freed slot is refilled by the next soonest
+  reminder. The service remembers what it scheduled for the life of the
+  process; on launch that memory is empty, so the first sync reschedules every
+  task with a future reminder. A reminder whose time has passed is never
+  cancelled by a budget pass, so a delivered notification stays in the
+  notification centre. Reminders beyond the budget fire only if the app is
+  opened (or syncs) before their turn: there is no background refresh in v1.
 - Windows uses native toast notifications. Reliable cancellation and active
   notification inspection require package identity, so production Windows
   releases should use MSIX or equivalent packaging. Repeating notifications are

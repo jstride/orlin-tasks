@@ -31,6 +31,12 @@ console. Detail in `TODO/TODO.md` §16.
       stay pinned while its title collapses; a short list never collapses
       when pulled; long-press selection shows "N selected" in the pinned row
       (DESIGN.md v9.47).
+- [ ] iPhone: task-row checkbox and list dot sit centred on two-line rows; no
+      + button on Settings; Accounts shows the account, Add account, then
+      Periodic refresh (DESIGN.md v9.48).
+- [ ] iPhone reminders with the app closed: a reminder set in the app fires
+      while it is closed; with many dated tasks, later reminders still fire
+      after the app has been opened since (reminder budget, ARCHITECTURE.md).
 
 ## Fixes from the v8.6 update (task-detail completion)
 

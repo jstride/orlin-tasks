@@ -72,12 +72,16 @@ class NotificationReconcilingTaskRepository
         );
       }
     }
-    final tasksToReconcile = afterTasks.where((task) {
-      return _notificationStateChanged(beforeTasksById[task.localId], task);
-    });
-    await notificationService.reconcileTasksWithFeedback(
-      tasksToReconcile,
-      showUserFeedback: false,
+    final changedTaskIds = {
+      for (final task in afterTasks)
+        if (_notificationStateChanged(beforeTasksById[task.localId], task))
+          task.localId,
+    };
+    // Every sync is also a chance to refill the reminder budget as earlier
+    // reminders fire.
+    await notificationService.reconcileWithinBudget(
+      allTasks: afterTasks,
+      changedTaskIds: changedTaskIds,
     );
     return result;
   }
@@ -91,10 +95,7 @@ class NotificationReconcilingTaskRepository
   Future<Result<Task>> createTask(Task task) async {
     final result = await delegate.createTask(task);
     if (result case Success(value: final savedTask)) {
-      await notificationService.reconcileTaskWithFeedback(
-        savedTask,
-        showUserFeedback: false,
-      );
+      await _reconcileBudget(changedTaskIds: {savedTask.localId});
     }
     return result;
   }
@@ -103,10 +104,7 @@ class NotificationReconcilingTaskRepository
   Future<Result<Task>> updateTask(Task task) async {
     final result = await delegate.updateTask(task);
     if (result case Success(value: final savedTask)) {
-      await notificationService.reconcileTaskWithFeedback(
-        savedTask,
-        showUserFeedback: false,
-      );
+      await _reconcileBudget(changedTaskIds: {savedTask.localId});
     }
     return result;
   }
@@ -123,6 +121,8 @@ class NotificationReconcilingTaskRepository
         existingTask,
         showUserFeedback: false,
       );
+      // The freed slot goes to the next soonest reminder.
+      await _reconcileBudget(changedTaskIds: const {});
     }
     return result;
   }
@@ -139,6 +139,8 @@ class NotificationReconcilingTaskRepository
         existingTask,
         showUserFeedback: false,
       );
+      // The freed slot goes to the next soonest reminder.
+      await _reconcileBudget(changedTaskIds: const {});
     }
     return result;
   }
@@ -157,10 +159,26 @@ class NotificationReconcilingTaskRepository
     if (result case Failure()) {
       return result;
     }
-    for (final task in removedTasks.toList(growable: false)) {
+    final removed = removedTasks.toList(growable: false);
+    for (final task in removed) {
       await notificationService.cancelForTask(task, showUserFeedback: false);
     }
+    if (removed.isNotEmpty) {
+      await _reconcileBudget(changedTaskIds: const {});
+    }
     return result;
+  }
+
+  /// Runs a reminder-budget pass over every task, rescheduling
+  /// [changedTaskIds] in full.
+  Future<void> _reconcileBudget({required Set<String> changedTaskIds}) async {
+    final tasksResult = await delegate.loadTasks();
+    if (tasksResult case Success(value: final tasks)) {
+      await notificationService.reconcileWithinBudget(
+        allTasks: tasks,
+        changedTaskIds: changedTaskIds,
+      );
+    }
   }
 
   Future<Task?> _loadTask(String localId) async {
