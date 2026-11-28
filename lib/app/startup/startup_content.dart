@@ -8104,9 +8104,10 @@ class _TodayHome extends StatelessWidget {
 
     final Widget listPane;
     if (!hasDetailPane) {
-      // Compact and medium windows: an M3 large top app bar. The row with
-      // sync and view options stays pinned; the title, date line and chips
-      // scroll away with the tasks, so a long day keeps the screen for tasks.
+      // Compact and medium windows: the title row (title, sync and view
+      // options, where every tab puts its title) stays pinned; the date line
+      // and chips scroll away with the tasks, so a long day keeps the screen
+      // for tasks.
       listPane = Material(
         key: const ValueKey('today-list-pane'),
         color: colorScheme.surface,
@@ -8114,6 +8115,7 @@ class _TodayHome extends StatelessWidget {
           appBarKey: const ValueKey('today-app-bar'),
           collapsedTitleKey: const ValueKey('today-collapsed-title'),
           title: 'Today',
+          inlineTitle: todayTitle,
           trailingActions: [todayViewOptionsButton],
           selectionTasks: displayTasks,
           body: ListView(
@@ -8125,10 +8127,15 @@ class _TodayHome extends StatelessWidget {
               listBottomPadding,
             ),
             children: [
-              _PageHeader(
-                part: _PageHeaderPart.titleBlock,
-                title: todayTitle,
-                supporting: todaySupporting,
+              // The title is pinned in the bar; the date line scrolls.
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minHeight: _pageHeaderSupportingRowHeight,
+                ),
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: todaySupporting,
+                ),
               ),
               const SizedBox(height: 16),
               chipRow,
@@ -15922,6 +15929,7 @@ class _CollapsingTopAppBarPage extends StatefulWidget {
     this.leading,
     this.trailingActions = const [],
     this.selectionTasks,
+    this.inlineTitle,
   });
 
   final Key appBarKey;
@@ -15935,6 +15943,12 @@ class _CollapsingTopAppBarPage extends StatefulWidget {
   /// contextual selection bar.
   final List<Task>? selectionTasks;
 
+  /// For a top-level destination with no back arrow (Today): the title stays
+  /// in the pinned row beside the actions, at the same place as every other
+  /// tab's title, and only what sits under it scrolls away. The body then
+  /// starts below the title rather than with it.
+  final Widget? inlineTitle;
+
   @override
   State<_CollapsingTopAppBarPage> createState() =>
       _CollapsingTopAppBarPageState();
@@ -15945,8 +15959,18 @@ class _CollapsingTopAppBarPageState extends State<_CollapsingTopAppBarPage> {
 
   void _updateCollapsed(ScrollMetrics metrics) {
     if (metrics.axis != Axis.vertical) return;
-    // Collapsed once the large title's row has scrolled under the pinned row.
-    final isCollapsed = metrics.pixels > _pageHeaderTitleRowHeight / 2;
+    // Only real scrolling counts. iOS lets any list be pulled past its ends
+    // (bounce), so a list that fits on screen must not collapse while pulled.
+    final scrolled = metrics.pixels.clamp(
+      metrics.minScrollExtent,
+      metrics.maxScrollExtent,
+    );
+    // Collapsed once the large title's row has scrolled under the pinned row;
+    // with the title inline, as soon as any content passes under the row.
+    final threshold = widget.inlineTitle == null
+        ? _pageHeaderTitleRowHeight / 2
+        : 0.0;
+    final isCollapsed = scrolled > threshold;
     if (isCollapsed != _isCollapsed) {
       setState(() => _isCollapsed = isCollapsed);
     }
@@ -15960,31 +15984,45 @@ class _CollapsingTopAppBarPageState extends State<_CollapsingTopAppBarPage> {
         ? Duration.zero
         : OrlinMotion.state;
 
-    Widget row = _PageHeader(
-      part: _PageHeaderPart.chrome,
-      leading: widget.leading,
-      title: Text(widget.title),
-      trailingActions: widget.trailingActions,
-      collapsedTitle: AnimatedSwitcher(
-        duration: duration,
-        child: _isCollapsed
-            // The large title is still in the tree (scrolled away), so
-            // screen readers hear the page name once.
-            ? ExcludeSemantics(
-                key: widget.collapsedTitleKey,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleLarge,
-                  ),
-                ),
-              )
-            : const SizedBox.shrink(),
-      ),
-    );
+    final inlineTitle = widget.inlineTitle;
+    Widget row = inlineTitle != null
+        // The tab header's own layout (title and actions on one row, same
+        // top offset), with the 8dp an app bar keeps under its row.
+        ? Padding(
+            padding: const EdgeInsets.only(
+              bottom: _compactAppBarVerticalPadding,
+            ),
+            child: _PageHeader(
+              title: inlineTitle,
+              trailingActions: widget.trailingActions,
+              supportingRowHeight: 0,
+            ),
+          )
+        : _PageHeader(
+            part: _PageHeaderPart.chrome,
+            leading: widget.leading,
+            title: Text(widget.title),
+            trailingActions: widget.trailingActions,
+            collapsedTitle: AnimatedSwitcher(
+              duration: duration,
+              child: _isCollapsed
+                  // The large title is still in the tree (scrolled away), so
+                  // screen readers hear the page name once.
+                  ? ExcludeSemantics(
+                      key: widget.collapsedTitleKey,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          widget.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleLarge,
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          );
     final selectionTasks = widget.selectionTasks;
     if (selectionTasks != null) {
       row = _SelectionAwareHeader(
@@ -20378,67 +20416,73 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
           if (widget.chips.isNotEmpty) ...[
             const SizedBox(width: 8),
             Expanded(
-              child: Listener(
-                onPointerSignal: _handlePointerSignal,
-                child: NotificationListener<ScrollMetricsNotification>(
-                  onNotification: (_) {
-                    WidgetsBinding.instance.addPostFrameCallback(
-                      (_) => _updateFadeState(),
-                    );
-                    return false;
-                  },
-                  child: ScrollConfiguration(
-                    behavior: const _TodayChipScrollBehavior(),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        SingleChildScrollView(
-                          key: const ValueKey('today-collection-chip-scroll'),
-                          controller: _scrollController,
-                          scrollDirection: Axis.horizontal,
-                          clipBehavior: Clip.hardEdge,
-                          child: FocusTraversalGroup(
-                            policy: OrderedTraversalPolicy(),
-                            child: AnimatedSize(
-                              duration: chipAnimationDuration,
-                              curve: OrlinMotion.curve,
-                              alignment: Alignment.centerLeft,
-                              child: Row(
-                                children: [
-                                  for (final chip in widget.chips) ...[
-                                    _animatedChip(
-                                      chip: chip,
-                                      duration: chipAnimationDuration,
-                                    ),
-                                    if (chip != widget.chips.last)
-                                      const SizedBox(width: 8),
+              // Its own page-storage slot: on a phone the row sits inside
+              // Today's scrolling list, which would otherwise restore the
+              // chips' sideways offset as its own scroll position.
+              child: KeyedSubtree(
+                key: const PageStorageKey<String>('today-collection-chips'),
+                child: Listener(
+                  onPointerSignal: _handlePointerSignal,
+                  child: NotificationListener<ScrollMetricsNotification>(
+                    onNotification: (_) {
+                      WidgetsBinding.instance.addPostFrameCallback(
+                        (_) => _updateFadeState(),
+                      );
+                      return false;
+                    },
+                    child: ScrollConfiguration(
+                      behavior: const _TodayChipScrollBehavior(),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          SingleChildScrollView(
+                            key: const ValueKey('today-collection-chip-scroll'),
+                            controller: _scrollController,
+                            scrollDirection: Axis.horizontal,
+                            clipBehavior: Clip.hardEdge,
+                            child: FocusTraversalGroup(
+                              policy: OrderedTraversalPolicy(),
+                              child: AnimatedSize(
+                                duration: chipAnimationDuration,
+                                curve: OrlinMotion.curve,
+                                alignment: Alignment.centerLeft,
+                                child: Row(
+                                  children: [
+                                    for (final chip in widget.chips) ...[
+                                      _animatedChip(
+                                        chip: chip,
+                                        duration: chipAnimationDuration,
+                                      ),
+                                      if (chip != widget.chips.last)
+                                        const SizedBox(width: 8),
+                                    ],
+                                    if (widget.chips.isNotEmpty)
+                                      const SizedBox(width: _fadeWidth),
                                   ],
-                                  if (widget.chips.isNotEmpty)
-                                    const SizedBox(width: _fadeWidth),
-                                ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        if (_showLeadingFade)
-                          _ChipScrollFade(
-                            key: const ValueKey(
-                              'today-collection-chip-leading-fade',
+                          if (_showLeadingFade)
+                            _ChipScrollFade(
+                              key: const ValueKey(
+                                'today-collection-chip-leading-fade',
+                              ),
+                              alignment: Alignment.centerLeft,
+                              colors: [colorScheme.surface, Colors.transparent],
+                              width: _fadeWidth,
                             ),
-                            alignment: Alignment.centerLeft,
-                            colors: [colorScheme.surface, Colors.transparent],
-                            width: _fadeWidth,
-                          ),
-                        if (_showTrailingFade)
-                          _ChipScrollFade(
-                            key: const ValueKey(
-                              'today-collection-chip-trailing-fade',
+                          if (_showTrailingFade)
+                            _ChipScrollFade(
+                              key: const ValueKey(
+                                'today-collection-chip-trailing-fade',
+                              ),
+                              alignment: Alignment.centerRight,
+                              colors: [Colors.transparent, colorScheme.surface],
+                              width: _fadeWidth,
                             ),
-                            alignment: Alignment.centerRight,
-                            colors: [Colors.transparent, colorScheme.surface],
-                            width: _fadeWidth,
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -20504,12 +20548,18 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
       return;
     }
 
-    final position = _scrollController.position;
-    final nextOffset = (position.pixels + event.scrollDelta.dy).clamp(
-      position.minScrollExtent,
-      position.maxScrollExtent,
-    );
-    _scrollController.jumpTo(nextOffset.toDouble());
+    // Claim the wheel event: on a phone-width window the chips sit inside
+    // Today's scrolling page, which would otherwise scroll as well.
+    GestureBinding.instance.pointerSignalResolver.register(event, (event) {
+      if (!_scrollController.hasClients) return;
+      final scrollEvent = event as PointerScrollEvent;
+      final position = _scrollController.position;
+      final nextOffset = (position.pixels + scrollEvent.scrollDelta.dy).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      _scrollController.jumpTo(nextOffset.toDouble());
+    });
   }
 
   void _ensureChipVisible(String chipLabel) {
