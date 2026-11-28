@@ -11448,6 +11448,7 @@ class _SettingsHome extends ConsumerWidget {
         accountSyncStatuses: accountSyncStatuses,
         syncState: syncState,
         syncPreferences: syncPreferences,
+        showAddAccountButton: !hasDetailPane,
         muteListColorsToTheme: calendarColorPreferences.muteToTheme,
       ),
       _SettingsSection.notifications => _NotificationsSettingsContent(
@@ -11499,7 +11500,10 @@ class _SettingsHome extends ConsumerWidget {
       selectedTitle,
       style: Theme.of(context).textTheme.headlineMedium,
     );
-    final selectedTrailingActions = selectedSection == _SettingsSection.accounts
+    // A phone's top app bar holds icon actions only, so there Add account is
+    // a button in the page, after the accounts (_AccountsSettingsContent).
+    final selectedTrailingActions =
+        hasDetailPane && selectedSection == _SettingsSection.accounts
         ? [
             FilledButton.icon(
               onPressed: onAddAccount,
@@ -11736,6 +11740,7 @@ class _AccountsSettingsContent extends ConsumerStatefulWidget {
     required this.syncState,
     required this.syncPreferences,
     required this.muteListColorsToTheme,
+    this.showAddAccountButton = false,
   });
 
   final List<CalDavAccount> accounts;
@@ -11762,6 +11767,9 @@ class _AccountsSettingsContent extends ConsumerStatefulWidget {
   final SyncState syncState;
   final SyncPreferences syncPreferences;
   final bool muteListColorsToTheme;
+
+  /// Compact windows: Add account sits in the page rather than the header.
+  final bool showAddAccountButton;
 
   @override
   ConsumerState<_AccountsSettingsContent> createState() =>
@@ -11854,6 +11862,25 @@ class _AccountsSettingsContentState
             ),
             const SizedBox(height: 16),
           ],
+        ],
+        if (widget.showAddAccountButton) ...[
+          if (accounts.isEmpty) const SizedBox(height: 16),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: accounts.isEmpty
+                ? FilledButton.icon(
+                    key: const ValueKey('accounts-add-account'),
+                    onPressed: widget.onAddAccount,
+                    icon: const Icon(Symbols.add),
+                    label: const Text('Add account'),
+                  )
+                : FilledButton.tonalIcon(
+                    key: const ValueKey('accounts-add-account'),
+                    onPressed: widget.onAddAccount,
+                    icon: const Icon(Symbols.add),
+                    label: const Text('Add account'),
+                  ),
+          ),
         ],
       ],
     );
@@ -17236,8 +17263,9 @@ class _TaskRow extends StatelessWidget {
                         horizontal: kTaskRowHorizontalPadding,
                         vertical: 12,
                       ),
+                      // M3 list item: leading and trailing elements are
+                      // centred on a one- or two-line row (titles never wrap).
                       child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           const SizedBox(
                             width: 48,
@@ -17267,46 +17295,40 @@ class _TaskRow extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 10),
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (!isCompleted &&
-                                    priorityFlagColor != null) ...[
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 1),
-                                    child: Icon(
-                                      Symbols.flag,
-                                      size: 18,
-                                      color: priorityFlagColor,
-                                      fill: 1,
-                                      weight: 400,
-                                      opticalSize: 24,
-                                    ),
-                                  ),
-                                  if (_hasTrailingUrl || showIdentityDot)
-                                    const SizedBox(width: 11),
-                                ],
-                                if (_hasTrailingUrl) ...[
-                                  Icon(
-                                    Symbols.link,
-                                    size: 18,
-                                    color: colorScheme.onSurfaceVariant,
-                                    weight: 400,
-                                    opticalSize: 24,
-                                  ),
-                                  if (showIdentityDot) const SizedBox(width: 8),
-                                ],
-                                if (showIdentityDot)
-                                  _IdentityDot(
-                                    key: ValueKey(
-                                      'task-row-identity-dot-${task.localId}',
-                                    ),
-                                    color: collectionColor,
-                                  ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (!isCompleted &&
+                                  priorityFlagColor != null) ...[
+                                Icon(
+                                  Symbols.flag,
+                                  size: 18,
+                                  color: priorityFlagColor,
+                                  fill: 1,
+                                  weight: 400,
+                                  opticalSize: 24,
+                                ),
+                                if (_hasTrailingUrl || showIdentityDot)
+                                  const SizedBox(width: 11),
                               ],
-                            ),
+                              if (_hasTrailingUrl) ...[
+                                Icon(
+                                  Symbols.link,
+                                  size: 18,
+                                  color: colorScheme.onSurfaceVariant,
+                                  weight: 400,
+                                  opticalSize: 24,
+                                ),
+                                if (showIdentityDot) const SizedBox(width: 8),
+                              ],
+                              if (showIdentityDot)
+                                _IdentityDot(
+                                  key: ValueKey(
+                                    'task-row-identity-dot-${task.localId}',
+                                  ),
+                                  color: collectionColor,
+                                ),
+                            ],
                           ),
                         ],
                       ),
@@ -17314,7 +17336,8 @@ class _TaskRow extends StatelessWidget {
                     Positioned(
                       left: kTaskRowHorizontalPadding,
                       top: 0,
-                      child: leadingControl,
+                      bottom: 0,
+                      child: Center(child: leadingControl),
                     ),
                   ],
                 ),
