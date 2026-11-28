@@ -9,6 +9,10 @@ version: 0.1.0+1
 The part before `+` is the user-visible version name. The part after `+` is the
 build number.
 
+Settings → About reads the version from the installed build at runtime
+(`AppVersionSource`), so it always matches what was built, including a release
+workflow's `--build-number`. Never copy the version into Dart code.
+
 ## Version Names
 
 Use semantic versioning for production releases:

@@ -23,6 +23,9 @@ console. Detail in `TODO/TODO.md` §16.
 - [ ] First run on an iPhone with a larger text size: header no longer clips
       ("Todav"), Periodic refresh shows as a menu, the permission prompt reads
       "orlin tasks" (DESIGN.md §first run, v9.44).
+- [ ] Settings on an iPhone: scrolling a section collapses the title beside
+      the back arrow, Default reminder time is a menu, About shows the real
+      build version (check a CI build shows its run number) (DESIGN.md v9.45).
 
 ## Fixes from the v8.6 update (task-detail completion)
 
