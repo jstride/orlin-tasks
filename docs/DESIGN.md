@@ -1869,18 +1869,28 @@ symptoms of forking it.
   it occupies reserved space below it. The title *block* may grow downward when a
   task-detail title wraps (§task detail presentation) — the baseline of its first
   line does not move.
-- **The header is persistent — it is never scrolled out of view.** Only the content
-  below it scrolls. Programmatic scrolling (scroll-anchoring to a selection,
+- **The header is persistent — it is never scrolled out of view.** On windows
+  with a detail pane (expanded and wider) only the content below it scrolls; on
+  compact and medium windows the large title scrolls away under a pinned top app
+  bar row (next rule), which keeps back, the actions and the page name on
+  screen. Programmatic scrolling (scroll-anchoring to a selection,
   jumping to a group) moves the **list's** scroll position, never the page's: a
   screen that arrives with its title, supporting line, chip row and `more_vert`
   scrolled off the top has lost its identity and its overflow menu, and the first
   section label ends up jammed against the window edge with none of the header's
   top offset above it.
-- **Collapsing header — where the whole page scrolls on a phone.** A compact
-  Settings section scrolls as one page, so a fixed header would cost ~130dp of
-  the screen. It is the **M3 large top app bar** instead: the row holding the
-  back arrow and trailing actions is **pinned**; the large title and supporting
-  line scroll with the content; once the title has passed under the pinned row
+- **Collapsing header — every page on compact and medium windows.** On a
+  phone a fixed header costs a large share of the screen (Today's title, date
+  line and chips take ~170dp before the first task). Today, a list or smart
+  list, and a Settings section are the **M3 large top app bar** instead: the
+  row holding the back arrow (where there is one), sync and the page's
+  trailing actions is **pinned**; the large title, supporting line and
+  anything under them — Today's list chips included — scroll with the content.
+  Changing the list filter after scrolling means returning to the top, as in
+  any large-top-app-bar page; pinning the chips as well would save little
+  space. On a page with no back arrow (Today) the pinned row sits above the
+  title, so at rest the first task starts ~36dp lower than with an inline
+  header — the price of the actions never scrolling away; once the title has passed under the pinned row
   it reappears there in `titleLarge`, beside the back arrow, and the row takes
   `surfaceContainer` (M3's scrolled-under colour). The pinned row is M3's
   **64dp small top app bar** — 8dp above and below the 48dp row — so the
@@ -1891,8 +1901,12 @@ symptoms of forking it.
   so the back arrow sits in one place app-wide. Back is therefore always
   reachable and the page always named — the intent of *the header is
   persistent*. The collapsed title is hidden from screen readers (the large one
-  is still in the tree). Pages whose header sits above their own scrolling list
-  (Today, Lists) keep the whole header fixed.
+  is still in the tree). A **bulk selection** replaces the pinned row with the
+  contextual bar — close, “N selected”, then the selection actions; sync steps
+  aside so the count has room. Expanded and wider windows keep the whole header
+  fixed above their own scrolling list, which is what scroll-anchoring to a
+  selection relies on. Scrolling inside the page (a chip row bringing its
+  selected chip into view) moves only that inner scroll, never the page.
 - **The supporting line is one short sentence.** It fits on one line at phone
   width at the default text size (“Task reminders on this device.”, not a
   sentence that ellipsizes mid-word); a larger text size wraps it to a second
@@ -2743,6 +2757,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.47 | 2026-11 | **§page header — collapsing header everywhere on a phone.** 9.45 collapsed only Settings sections; Today and the list pages kept a fixed or fully scrolling header, so on Gifts the back arrow scrolled away and on Today the title, date and chips held ~170dp. Compact and medium windows now use the M3 large top app bar on Today, lists, smart lists and Settings: pinned 64dp row (back, sync, actions), title, supporting line and Today's chips scroll away, title collapses into the row. Bulk selection takes over the pinned row. Today's chip row scrolls only itself when bringing a chip into view |
 | 9.46 | 2026-11 | **§page header / §navigation list rows — collapsed-bar follow-up.** The pinned row kept the 28dp page top offset above it and nothing below, so the collapsed title sat on the bar's bottom edge; phone-width back rows are now M3's 64dp small top app bar (8 · 48 · 8) on every page that has one, and the scrolled-under colour runs up behind the status bar. Settings sub-nav glyphs were 20dp beside Lists' 24dp for the same control; both are 24dp (M3 drawer icon) |
 | 9.45 | 2026-11 | **§page header / §settings / §About — Settings screenshot review.** On a phone a Settings section scrolled its whole header away, back arrow included; it is now the M3 large top app bar (pinned back row, title collapses into it on scroll, `surfaceContainer` when scrolled under). Settings subtitles ellipsized mid-sentence ("…scheduled on this device fro…"); they are one short sentence and wrap rather than truncate. Default reminder time wrapped "At due time" to three lines; it uses the same segments-or-menu rule as Periodic refresh. **One save model:** Tasks mixed an auto-saving Default list (with a "Saved." toast) and quick-set times behind a Save button; settings now apply immediately with no toast, invalid times stay flagged and unsaved. Copy: “About notifications” card in plain words with the full product name; Default list and the Today-grouping note drop “FAB” and “grouping thresholds”; “licences”. About's version is read from the installed build (`package_info_plus`) instead of a hard-coded `0.1.0+1` that ignored the CI build number. Menu fields ellipsize instead of overflowing at large text sizes |
 | 9.44 | 2026-11 | **§first run (new) / §page header / §settings — device screenshot review.** Page-header rows were fixed-height, so any system text size above default clipped descenders ("Todav", "Fridav"); they are now minimum heights. Periodic refresh's segment labels sat in a `FittedBox`, so the selected "30 min" shrank to make room for its check; labels are never scaled, and where five segments don't fit (phones) the choice is a menu field. First run: Periodic refresh removed from the connect step (default 30 min, set in Settings); the connected account is drawn as its Settings row (no button-shaped "Connected" pill, no green slab failing AA); the reminders card matches Settings; Continue is a page action; the back arrow goes once the account is saved; the setup copy no longer says data is "stored locally" ("Your data stays on your server."); the password helper wraps; credentials are an `AutofillGroup`. Welcome: tagline line-height override removed, spacing on the 4dp scale, feature icons on the first line, wordmark start-aligned to the text column, footnote no longer repeats "any CalDAV server". iOS, Android and Windows app names are now **orlin tasks** (were "Orlin Tasks" / "orlin_tasks"); the Windows Store `DisplayName` now matches the lowercase Partner Center reservation |

@@ -3249,23 +3249,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 class _CompactHeaderSyncScope extends InheritedWidget {
   const _CompactHeaderSyncScope({
     required this.syncAction,
-    required this.statusBarInset,
     required super.child,
   });
 
   final Widget syncAction;
-
-  /// The top inset the home `SafeArea` removes. A pinned top app bar paints
-  /// its colour up behind the status bar, as an M3 app bar does.
-  final double statusBarInset;
 
   static _CompactHeaderSyncScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_CompactHeaderSyncScope>();
 
   @override
   bool updateShouldNotify(_CompactHeaderSyncScope oldWidget) =>
-      oldWidget.syncAction != syncAction ||
-      oldWidget.statusBarInset != statusBarInset;
+      oldWidget.syncAction != syncAction;
 }
 
 class _HomeScaffold extends StatelessWidget {
@@ -3297,10 +3291,9 @@ class _HomeScaffold extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: colorScheme.surface,
-      body: SafeArea(
+      body: _StatusBarAwareSafeArea(
         child: isCompact
             ? _CompactHeaderSyncScope(
-                statusBarInset: MediaQuery.paddingOf(context).top,
                 syncAction: KeyedSubtree(
                   key: const ValueKey('compact-header-sync-glance'),
                   child: _SyncGlance(
@@ -8044,102 +8037,146 @@ class _TodayHome extends StatelessWidget {
     );
     final showListFilterInMenu = todayMenuCollections.length > 3;
     final isEmptyFilteredResult = listFilter.isNotEmpty && displayTasks.isEmpty;
+    final todayViewOptionsButton = _TodayViewOptionsButton(
+      preferences: preferences.copyWith(listFilter: listFilter),
+      active:
+          preferences.showCompleted ||
+          preferences.sortMode != TodaySortMode.dueTime ||
+          listFilter.isNotEmpty,
+      canClearListFilter: listFilter.isNotEmpty || isPeekingAllLists,
+      collections: todayMenuCollections,
+      collectionColors: collectionColors,
+      showListFilterSection: showListFilterInMenu,
+      onListFilterToggled: onMenuListFilterToggled,
+      onListFilterCleared: onListFilterCleared,
+      onShowCompletedChanged: onShowCompletedChanged,
+      onSortModeChanged: onSortModeChanged,
+    );
+    final todayTitle = Text(
+      'Today',
+      style: Theme.of(context).textTheme.headlineMedium,
+    );
+    final todaySupporting = _TodayHeaderSummary(
+      dateLabel: '${_weekday(today)}, ${_month(today)} ${today.day}',
+      taskCountLabel: taskCountLabel,
+      isPeekingAllLists: isPeekingAllLists,
+    );
     final todayHeader = _SelectionAwareHeader(
       tasks: displayTasks,
       normalHeader: _PageHeader(
-        title: Text('Today', style: Theme.of(context).textTheme.headlineMedium),
-        supporting: _TodayHeaderSummary(
-          dateLabel: '${_weekday(today)}, ${_month(today)} ${today.day}',
-          taskCountLabel: taskCountLabel,
-          isPeekingAllLists: isPeekingAllLists,
-        ),
-        trailingActions: [
-          _TodayViewOptionsButton(
-            preferences: preferences.copyWith(listFilter: listFilter),
-            active:
-                preferences.showCompleted ||
-                preferences.sortMode != TodaySortMode.dueTime ||
-                listFilter.isNotEmpty,
-            canClearListFilter: listFilter.isNotEmpty || isPeekingAllLists,
-            collections: todayMenuCollections,
-            collectionColors: collectionColors,
-            showListFilterSection: showListFilterInMenu,
-            onListFilterToggled: onMenuListFilterToggled,
-            onListFilterCleared: onListFilterCleared,
-            onShowCompletedChanged: onShowCompletedChanged,
-            onSortModeChanged: onSortModeChanged,
-          ),
-        ],
+        title: todayTitle,
+        supporting: todaySupporting,
+        trailingActions: [todayViewOptionsButton],
       ),
     );
 
-    final listPane = Material(
-      key: const ValueKey('today-list-pane'),
-      color: colorScheme.surface,
-      // No border on the trailing edge: the side sheet is separated by its
-      // tonal fill and rounded leading corners, never a divider.
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: kAppHorizontalContentMargin,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                todayHeader,
-                const SizedBox(height: 16),
-                _TodayCollectionChipRow(
-                  chips: chipData,
-                  onAllSelected: onAllListsSelected,
-                  onCollectionToggled: onChipFilterToggled,
-                ),
-                const SizedBox(height: 24),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              key: const PageStorageKey<String>('today-task-list-scroll'),
-              padding: EdgeInsets.fromLTRB(
-                kAppHorizontalContentMargin,
-                0,
-                kAppHorizontalContentMargin,
-                _pageBottomPadding(context),
-              ),
-              children: [
-                _TodayAnimatedTaskGroups(
-                  overdueTasks: overdueTasks,
-                  morningTasks: morningTasks,
-                  laterTasks: laterTasks,
-                  afternoonTasks: afternoonTasks,
-                  eveningTasks: eveningTasks,
-                  anytimeTasks: anytimeTasks,
-                  completedTasks: completedTasks,
-                  showCompleted: preferences.showCompleted,
-                  isEmptyFilteredResult: isEmptyFilteredResult,
-                  selectedCollections: selectedCollections,
-                  hasIncompleteUndatedTasks: hasIncompleteUndatedTasks,
-                  collectionNames: collectionNames,
-                  collectionColors: collectionColors,
-                  showCollectionIdentity: selectedCollections.length != 1,
-                  selectedTaskId: selectedTask?.localId,
-                  anchorGroup: hasDetailPane ? selectedTaskGroup : null,
-                  pendingTaskCompletionStates: pendingTaskCompletionStates,
-                  departingTaskIds: departingTaskIds,
-                  dateTimeFormatter: dateTimeFormatter,
-                  onTaskSelected: (task) => _selectTask(context, task),
-                  onTaskCompletionToggled: onTaskCompletionToggled,
-                  onClearFilter: onListFilterCleared,
-                  onBrowseLists: onBrowseLists,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+    final taskGroups = _TodayAnimatedTaskGroups(
+      overdueTasks: overdueTasks,
+      morningTasks: morningTasks,
+      laterTasks: laterTasks,
+      afternoonTasks: afternoonTasks,
+      eveningTasks: eveningTasks,
+      anytimeTasks: anytimeTasks,
+      completedTasks: completedTasks,
+      showCompleted: preferences.showCompleted,
+      isEmptyFilteredResult: isEmptyFilteredResult,
+      selectedCollections: selectedCollections,
+      hasIncompleteUndatedTasks: hasIncompleteUndatedTasks,
+      collectionNames: collectionNames,
+      collectionColors: collectionColors,
+      showCollectionIdentity: selectedCollections.length != 1,
+      selectedTaskId: selectedTask?.localId,
+      anchorGroup: hasDetailPane ? selectedTaskGroup : null,
+      pendingTaskCompletionStates: pendingTaskCompletionStates,
+      departingTaskIds: departingTaskIds,
+      dateTimeFormatter: dateTimeFormatter,
+      onTaskSelected: (task) => _selectTask(context, task),
+      onTaskCompletionToggled: onTaskCompletionToggled,
+      onClearFilter: onListFilterCleared,
+      onBrowseLists: onBrowseLists,
     );
+    final chipRow = _TodayCollectionChipRow(
+      chips: chipData,
+      onAllSelected: onAllListsSelected,
+      onCollectionToggled: onChipFilterToggled,
+    );
+    final listBottomPadding = _pageBottomPadding(context);
+
+    final Widget listPane;
+    if (!hasDetailPane) {
+      // Compact and medium windows: an M3 large top app bar. The row with
+      // sync and view options stays pinned; the title, date line and chips
+      // scroll away with the tasks, so a long day keeps the screen for tasks.
+      listPane = Material(
+        key: const ValueKey('today-list-pane'),
+        color: colorScheme.surface,
+        child: _CollapsingTopAppBarPage(
+          appBarKey: const ValueKey('today-app-bar'),
+          collapsedTitleKey: const ValueKey('today-collapsed-title'),
+          title: 'Today',
+          trailingActions: [todayViewOptionsButton],
+          selectionTasks: displayTasks,
+          body: ListView(
+            key: const PageStorageKey<String>('today-task-list-scroll'),
+            padding: EdgeInsets.fromLTRB(
+              kAppHorizontalContentMargin,
+              0,
+              kAppHorizontalContentMargin,
+              listBottomPadding,
+            ),
+            children: [
+              _PageHeader(
+                part: _PageHeaderPart.titleBlock,
+                title: todayTitle,
+                supporting: todaySupporting,
+              ),
+              const SizedBox(height: 16),
+              chipRow,
+              const SizedBox(height: 24),
+              taskGroups,
+            ],
+          ),
+        ),
+      );
+    } else {
+      listPane = Material(
+        key: const ValueKey('today-list-pane'),
+        color: colorScheme.surface,
+        // No border on the trailing edge: the side sheet is separated by its
+        // tonal fill and rounded leading corners, never a divider.
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: kAppHorizontalContentMargin,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  todayHeader,
+                  const SizedBox(height: 16),
+                  chipRow,
+                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                key: const PageStorageKey<String>('today-task-list-scroll'),
+                padding: EdgeInsets.fromLTRB(
+                  kAppHorizontalContentMargin,
+                  0,
+                  kAppHorizontalContentMargin,
+                  listBottomPadding,
+                ),
+                children: [taskGroups],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     if (!hasDetailPane) {
       return listPane;
@@ -10203,15 +10240,13 @@ class _ListsHome extends StatelessWidget {
             );
 
             return Scaffold(
-              body: SafeArea(
+              body: _StatusBarAwareSafeArea(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    kAppHorizontalContentMargin,
-                    0,
-                    kAppHorizontalContentMargin,
-                    32,
-                  ),
+                  // The pane pins its own top app bar and supplies its own
+                  // side margins, so the bar's colour spans the screen.
+                  padding: const EdgeInsets.only(bottom: 32),
                   child: _ListDetailPane(
+                    pinnedAppBar: true,
                     collection: collection,
                     tasks: listTasks,
                     pendingTaskCompletionStates: pendingTaskCompletionStates,
@@ -10291,15 +10326,13 @@ class _ListsHome extends StatelessWidget {
             );
 
             return Scaffold(
-              body: SafeArea(
+              body: _StatusBarAwareSafeArea(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    kAppHorizontalContentMargin,
-                    0,
-                    kAppHorizontalContentMargin,
-                    32,
-                  ),
+                  // The pane pins its own top app bar and supplies its own
+                  // side margins, so the bar's colour spans the screen.
+                  padding: const EdgeInsets.only(bottom: 32),
                   child: _SmartListDetailPane(
+                    pinnedAppBar: true,
                     smartListType: smartListType,
                     tasks: smartListTasks,
                     pendingTaskCompletionStates: pendingTaskCompletionStates,
@@ -11543,13 +11576,44 @@ class _SettingsHome extends ConsumerWidget {
         );
       }
 
-      return _CollapsingSettingsSectionPage(
+      return _CollapsingTopAppBarPage(
+        appBarKey: const ValueKey('settings-section-app-bar'),
+        collapsedTitleKey: const ValueKey('settings-section-collapsed-title'),
         title: selectedTitle,
-        titleText: selectedTitleText,
-        supporting: selectedSupporting,
+        leading: IconButton(
+          key: const ValueKey('settings-section-back'),
+          tooltip: 'Back to settings',
+          onPressed: onSectionBack,
+          icon: const Icon(Symbols.arrow_back),
+        ),
         trailingActions: selectedTrailingActions,
-        onBack: onSectionBack,
-        content: selectedContent,
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SingleChildScrollView(
+            key: const ValueKey('settings-section-page'),
+            padding: EdgeInsets.fromLTRB(
+              kAppHorizontalContentMargin,
+              0,
+              kAppHorizontalContentMargin,
+              _pageBottomPadding(context),
+            ),
+            child: ContentWidthConstraint(
+              contentKey: const ValueKey('settings-detail-content'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _PageHeader(
+                    part: _PageHeaderPart.titleBlock,
+                    title: selectedTitleText,
+                    supporting: selectedSupporting,
+                  ),
+                  const SizedBox(height: 28),
+                  selectedContent,
+                ],
+              ),
+            ),
+          ),
+        ),
       );
     }
 
@@ -15839,51 +15903,50 @@ class _QuickAddRowState extends State<_QuickAddRow> {
 /// supporting line scroll with the content, and once the title has gone
 /// under the pinned row it reappears there in `titleLarge`. The back button
 /// is therefore always reachable (DESIGN.md §page header — collapsing header).
-class _CollapsingSettingsSectionPage extends StatefulWidget {
-  const _CollapsingSettingsSectionPage({
+/// A compact-window page with an M3 large top app bar: the row holding back,
+/// sync and the page's actions stays pinned, while the large title (and
+/// whatever sits under it, such as Today's chips) scrolls away beneath it.
+/// Once the title has gone, the row shows it at titleLarge and takes
+/// surfaceContainer.
+///
+/// [body] is the page's scrolling content and must begin with the large title
+/// block (`_PageHeader(part: _PageHeaderPart.titleBlock, ...)`). Collapse is
+/// read from the body's own vertical scroll notifications, so the body keeps
+/// its own controller and `PageStorageKey`.
+class _CollapsingTopAppBarPage extends StatefulWidget {
+  const _CollapsingTopAppBarPage({
+    required this.appBarKey,
     required this.title,
-    required this.titleText,
-    required this.supporting,
-    required this.trailingActions,
-    required this.onBack,
-    required this.content,
+    required this.collapsedTitleKey,
+    required this.body,
+    this.leading,
+    this.trailingActions = const [],
+    this.selectionTasks,
   });
 
+  final Key appBarKey;
   final String title;
-  final Widget titleText;
-  final Widget supporting;
+  final Key collapsedTitleKey;
+  final Widget body;
+  final Widget? leading;
   final List<Widget> trailingActions;
-  final VoidCallback onBack;
-  final Widget content;
+
+  /// When set, an active bulk selection replaces the pinned row with the
+  /// contextual selection bar.
+  final List<Task>? selectionTasks;
 
   @override
-  State<_CollapsingSettingsSectionPage> createState() =>
-      _CollapsingSettingsSectionPageState();
+  State<_CollapsingTopAppBarPage> createState() =>
+      _CollapsingTopAppBarPageState();
 }
 
-class _CollapsingSettingsSectionPageState
-    extends State<_CollapsingSettingsSectionPage> {
-  final _scrollController = ScrollController();
+class _CollapsingTopAppBarPageState extends State<_CollapsingTopAppBarPage> {
   bool _isCollapsed = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _scrollController.addListener(_onScroll);
-  }
-
-  @override
-  void dispose() {
-    _scrollController
-      ..removeListener(_onScroll)
-      ..dispose();
-    super.dispose();
-  }
-
-  void _onScroll() {
+  void _updateCollapsed(ScrollMetrics metrics) {
+    if (metrics.axis != Axis.vertical) return;
     // Collapsed once the large title's row has scrolled under the pinned row.
-    final isCollapsed =
-        _scrollController.offset > _pageHeaderTitleRowHeight / 2;
+    final isCollapsed = metrics.pixels > _pageHeaderTitleRowHeight / 2;
     if (isCollapsed != _isCollapsed) {
       setState(() => _isCollapsed = isCollapsed);
     }
@@ -15896,9 +15959,40 @@ class _CollapsingSettingsSectionPageState
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : OrlinMotion.state;
-    const horizontalPadding = EdgeInsets.symmetric(
-      horizontal: kAppHorizontalContentMargin,
+
+    Widget row = _PageHeader(
+      part: _PageHeaderPart.chrome,
+      leading: widget.leading,
+      title: Text(widget.title),
+      trailingActions: widget.trailingActions,
+      collapsedTitle: AnimatedSwitcher(
+        duration: duration,
+        child: _isCollapsed
+            // The large title is still in the tree (scrolled away), so
+            // screen readers hear the page name once.
+            ? ExcludeSemantics(
+                key: widget.collapsedTitleKey,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleLarge,
+                  ),
+                ),
+              )
+            : const SizedBox.shrink(),
+      ),
     );
+    final selectionTasks = widget.selectionTasks;
+    if (selectionTasks != null) {
+      row = _SelectionAwareHeader(
+        tasks: selectionTasks,
+        pinned: true,
+        normalHeader: row,
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -15918,83 +16012,77 @@ class _CollapsingSettingsSectionPageState
             // scrolled-under bar is one band to the top of the screen.
             painter: _StatusBarFillPainter(
               color: color ?? colorScheme.surface,
-              height: _CompactHeaderSyncScope.maybeOf(context)
-                      ?.statusBarInset ??
-                  0,
+              height: _StatusBarInsetScope.of(context),
             ),
             child: ColoredBox(
-              key: const ValueKey('settings-section-app-bar'),
+              key: widget.appBarKey,
               color: color ?? colorScheme.surface,
               child: child,
             ),
           ),
           child: Padding(
-            padding: horizontalPadding,
-            child: ContentWidthConstraint(
-            child: _PageHeader(
-              part: _PageHeaderPart.chrome,
-              leading: IconButton(
-                key: const ValueKey('settings-section-back'),
-                tooltip: 'Back to settings',
-                onPressed: widget.onBack,
-                icon: const Icon(Symbols.arrow_back),
-              ),
-              title: widget.titleText,
-              trailingActions: widget.trailingActions,
-              collapsedTitle: AnimatedSwitcher(
-                duration: duration,
-                child: _isCollapsed
-                    // The large title is still in the tree (scrolled away),
-                    // so screen readers hear the page name once.
-                    ? ExcludeSemantics(
-                        key: const ValueKey('settings-section-collapsed-title'),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            widget.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleLarge,
-                          ),
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: kAppHorizontalContentMargin,
             ),
-            ),
+            child: ContentWidthConstraint(child: row),
           ),
         ),
         Expanded(
-          child: Align(
-            alignment: Alignment.topLeft,
-            child: SingleChildScrollView(
-              key: const ValueKey('settings-section-page'),
-              controller: _scrollController,
-              padding: EdgeInsets.fromLTRB(
-                kAppHorizontalContentMargin,
-                0,
-                kAppHorizontalContentMargin,
-                _pageBottomPadding(context),
-              ),
-              child: ContentWidthConstraint(
-                contentKey: const ValueKey('settings-detail-content'),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _PageHeader(
-                      part: _PageHeaderPart.titleBlock,
-                      title: widget.titleText,
-                      supporting: widget.supporting,
-                    ),
-                    const SizedBox(height: 28),
-                    widget.content,
-                  ],
-                ),
-              ),
+          child: NotificationListener<ScrollMetricsNotification>(
+            // Also fires after a restored scroll offset is laid out, when no
+            // scroll gesture has happened yet.
+            onNotification: (notification) {
+              if (notification.depth == 0) {
+                _updateCollapsed(notification.metrics);
+              }
+              return false;
+            },
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                if (notification.depth == 0) {
+                  _updateCollapsed(notification.metrics);
+                }
+                return false;
+              },
+              child: widget.body,
             ),
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The top inset a `SafeArea` removed, so a pinned top app bar can paint its
+/// colour up behind the status bar, as an M3 app bar does.
+class _StatusBarInsetScope extends InheritedWidget {
+  const _StatusBarInsetScope({required this.inset, required super.child});
+
+  final double inset;
+
+  static double of(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<_StatusBarInsetScope>()
+          ?.inset ??
+      0;
+
+  @override
+  bool updateShouldNotify(_StatusBarInsetScope oldWidget) =>
+      oldWidget.inset != inset;
+}
+
+/// A `SafeArea` that records the top inset it removes for
+/// [_StatusBarInsetScope].
+class _StatusBarAwareSafeArea extends StatelessWidget {
+  const _StatusBarAwareSafeArea({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return _StatusBarInsetScope(
+      inset: MediaQuery.paddingOf(context).top,
+      child: SafeArea(child: child),
     );
   }
 }
@@ -16033,6 +16121,7 @@ class _PageHeader extends StatelessWidget {
     this.overlayTrailingActions = false,
     this.part = _PageHeaderPart.whole,
     this.collapsedTitle,
+    this.showSyncAction = true,
   });
 
   final Widget title;
@@ -16054,10 +16143,14 @@ class _PageHeader extends StatelessWidget {
   /// once the large title has scrolled under it.
   final Widget? collapsedTitle;
 
+  /// Whether the compact window's sync glance joins the trailing actions.
+  final bool showSyncAction;
+
   @override
   Widget build(BuildContext context) {
-    final compactSyncAction = _CompactHeaderSyncScope.maybeOf(context)
-        ?.syncAction;
+    final compactSyncAction = showSyncAction
+        ? _CompactHeaderSyncScope.maybeOf(context)?.syncAction
+        : null;
     final effectiveTrailingActions = [?compactSyncAction, ...trailingActions];
     // The task-detail header overlays its own fixed 40dp action box.
     final padded = _hasPaddedHeaderTargets(context) && !overlayTrailingActions;
@@ -16214,10 +16307,14 @@ class _SelectionAwareHeader extends StatelessWidget {
   const _SelectionAwareHeader({
     required this.tasks,
     required this.normalHeader,
+    this.pinned = false,
   });
 
   final List<Task> tasks;
   final Widget normalHeader;
+
+  /// True inside a pinned top app bar row ([_CollapsingTopAppBarPage]).
+  final bool pinned;
 
   @override
   Widget build(BuildContext context) {
@@ -16226,17 +16323,25 @@ class _SelectionAwareHeader extends StatelessWidget {
     return AnimatedBuilder(
       animation: scope.controller,
       builder: (context, _) => scope.controller.isActive
-          ? _BulkSelectionBar(tasks: tasks, scope: scope)
+          ? _BulkSelectionBar(tasks: tasks, scope: scope, pinned: pinned)
           : normalHeader,
     );
   }
 }
 
 class _BulkSelectionBar extends StatelessWidget {
-  const _BulkSelectionBar({required this.tasks, required this.scope});
+  const _BulkSelectionBar({
+    required this.tasks,
+    required this.scope,
+    this.pinned = false,
+  });
 
   final List<Task> tasks;
   final _BulkSelectionScope scope;
+
+  /// As a pinned top app bar row: the count sits in the row (M3 contextual
+  /// top app bar) and the sync action steps aside for the selection actions.
+  final bool pinned;
 
   List<Task> get _selectedTasks => tasks
       .where((task) => scope.controller.contains(task.localId))
@@ -16245,9 +16350,20 @@ class _BulkSelectionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selected = _selectedTasks;
+    final title = Text(
+      '${scope.controller.selectedTaskIds.length} selected',
+      maxLines: pinned ? 1 : null,
+      overflow: pinned ? TextOverflow.ellipsis : null,
+      style: Theme.of(context).textTheme.titleLarge,
+    );
     return KeyedSubtree(
       key: const ValueKey('bulk-selection-bar'),
       child: _PageHeader(
+        part: pinned ? _PageHeaderPart.chrome : _PageHeaderPart.whole,
+        showSyncAction: !pinned,
+        collapsedTitle: pinned
+            ? Align(alignment: Alignment.centerLeft, child: title)
+            : null,
         leading: IconButton(
           key: const ValueKey('bulk-selection-close'),
           tooltip: 'Close selection',
@@ -16257,10 +16373,7 @@ class _BulkSelectionBar extends StatelessWidget {
             color: Theme.of(context).colorScheme.onSurface,
           ),
         ),
-        title: Text(
-          '${scope.controller.selectedTaskIds.length} selected',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
+        title: title,
         trailingActions: [
           IconButton(
             key: const ValueKey('bulk-selection-schedule'),
@@ -17772,6 +17885,7 @@ class _ListDetailPane extends StatelessWidget {
     this.leading,
     this.onQuickAdd,
     this.quickAddInterpreter,
+    this.pinnedAppBar = false,
   });
 
   final TaskCollection collection;
@@ -17794,6 +17908,11 @@ class _ListDetailPane extends StatelessWidget {
   final Future<bool> Function(QuickAddSubmission submission)? onQuickAdd;
   final QuickAddInterpreter? quickAddInterpreter;
 
+  /// Compact windows: the back and actions row stays pinned as an M3 large
+  /// top app bar while the title scrolls away ([_CollapsingTopAppBarPage]).
+  /// The pane then supplies its own horizontal margins.
+  final bool pinnedAppBar;
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -17803,39 +17922,48 @@ class _ListDetailPane extends StatelessWidget {
     final hasNonDefaultView =
         showCompleted || sortMode != _ListSortMode.dueTime;
     final isTrulyEmpty = activeTasks.isEmpty && completedTasks.isEmpty;
-    final header = _SelectionAwareHeader(
-      tasks: [...activeTasks, ...completedTasks],
-      normalHeader: _PageHeader(
-        leading: leading,
-        title: Text(
-          collection.displayName,
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
-        supporting: Text(
-          '${activeTasks.length} active · '
-          '${completedTasks.length} completed',
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: colorScheme.onSurfaceVariant),
-        ),
-        trailingActions: [
-          _ListActionsMenuButton(
-            hasNonDefaultView: hasNonDefaultView,
-            showCompleted: showCompleted,
-            sortMode: sortMode,
-            collectionColor:
-                collectionColors[collection.collectionId] ??
-                colorScheme.primary,
-            onEditList: onListEdited,
-            onHideList: onListHidden,
-            onShowCompletedChanged: onShowCompletedChanged,
-            onSortModeChanged: onSortModeChanged,
-          ),
-        ],
-      ),
+    final titleText = Text(
+      collection.displayName,
+      style: Theme.of(context).textTheme.headlineMedium,
     );
+    final supporting = Text(
+      '${activeTasks.length} active · '
+      '${completedTasks.length} completed',
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: colorScheme.onSurfaceVariant),
+    );
+    final actionsMenu = _ListActionsMenuButton(
+      hasNonDefaultView: hasNonDefaultView,
+      showCompleted: showCompleted,
+      sortMode: sortMode,
+      collectionColor:
+          collectionColors[collection.collectionId] ??
+          colorScheme.primary,
+      onEditList: onListEdited,
+      onHideList: onListHidden,
+      onShowCompletedChanged: onShowCompletedChanged,
+      onSortModeChanged: onSortModeChanged,
+    );
+    final selectionTasks = [...activeTasks, ...completedTasks];
+    final Widget header = pinnedAppBar
+        ? _PageHeader(
+            part: _PageHeaderPart.titleBlock,
+            title: titleText,
+            supporting: supporting,
+          )
+        : _SelectionAwareHeader(
+            tasks: selectionTasks,
+            normalHeader: _PageHeader(
+              leading: leading,
+              title: titleText,
+              supporting: supporting,
+              trailingActions: [actionsMenu],
+            ),
+          );
 
+    final Widget body;
     if (isTrulyEmpty) {
-      return Column(
+      final emptyBody = Column(
         children: [
           header,
           const SizedBox(height: 28),
@@ -17857,89 +17985,113 @@ class _ListDetailPane extends StatelessWidget {
           ),
         ],
       );
-    }
-
-    return ListView(
-      key: PageStorageKey<String>(
-        'list-detail-scroll-${collection.collectionId}',
-      ),
-      children: [
-        header,
-        const SizedBox(height: 28),
-        if (onQuickAdd != null && quickAddInterpreter != null) ...[
-          _QuickAddRow(
-            key: ValueKey('list-quick-add-${collection.collectionId}'),
-            hintText: 'Add to ${collection.displayName}…',
-            onSubmit: onQuickAdd!,
-            interpret: quickAddInterpreter!,
-          ),
-          const SizedBox(height: 10),
-        ],
-        SizedBox(
-          key: const ValueKey('list-detail-content'),
-          width: double.infinity,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (activeTasks.isEmpty && completedTasks.isNotEmpty) ...[
-                const _TaskGroupHeader(title: 'Active · 0', isWarning: false),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: kTaskRowHorizontalPadding,
-                    vertical: 12,
-                  ),
-                  child: Text(
-                    'No active tasks in this list.',
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      body = pinnedAppBar
+          ? Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: kAppHorizontalContentMargin,
+              ),
+              child: emptyBody,
+            )
+          : emptyBody;
+    } else {
+      body = ListView(
+        key: PageStorageKey<String>(
+          'list-detail-scroll-${collection.collectionId}',
+        ),
+        padding: pinnedAppBar
+            ? const EdgeInsets.symmetric(
+                horizontal: kAppHorizontalContentMargin,
+              )
+            : null,
+        children: [
+          header,
+          const SizedBox(height: 28),
+          if (onQuickAdd != null && quickAddInterpreter != null) ...[
+            _QuickAddRow(
+              key: ValueKey('list-quick-add-${collection.collectionId}'),
+              hintText: 'Add to ${collection.displayName}…',
+              onSubmit: onQuickAdd!,
+              interpret: quickAddInterpreter!,
+            ),
+            const SizedBox(height: 10),
+          ],
+          SizedBox(
+            key: const ValueKey('list-detail-content'),
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (activeTasks.isEmpty && completedTasks.isNotEmpty) ...[
+                  const _TaskGroupHeader(title: 'Active · 0', isWarning: false),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: kTaskRowHorizontalPadding,
+                      vertical: 12,
+                    ),
+                    child: Text(
+                      'No active tasks in this list.',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
-                ),
+                ],
+                if (activeTasks.isNotEmpty)
+                  _TaskGroup(
+                    title: 'Active · ${activeTasks.length}',
+                    tasks: activeTasks,
+                    collectionNames: collectionNames,
+                    collectionColors: collectionColors,
+                    showCollectionName: false,
+                    showIdentityDot: false,
+                    selectedTaskId: selectedTaskId,
+                    pendingTaskCompletionStates: pendingTaskCompletionStates,
+                    departingTaskIds: departingTaskIds,
+                    completionDepartingTaskIds: departingTaskIds,
+                    dateTimeFormatter: dateTimeFormatter,
+                    dueDateDisplay: _DueDateDisplay.relativeDateAndTime,
+                    onTaskSelected: onTaskSelected,
+                    onTaskCompletionToggled: onTaskCompletionToggled,
+                  ),
+                if (completedTasks.isNotEmpty)
+                  _CompletedDisclosure(
+                    count: completedTasks.length,
+                    isExpanded: showCompleted,
+                    onPressed: () => onShowCompletedChanged(!showCompleted),
+                  ),
+                if (showCompleted && completedTasks.isNotEmpty)
+                  _TaskGroup(
+                    title: '',
+                    tasks: completedTasks,
+                    collectionNames: collectionNames,
+                    collectionColors: collectionColors,
+                    showCollectionName: false,
+                    showIdentityDot: false,
+                    selectedTaskId: selectedTaskId,
+                    pendingTaskCompletionStates: pendingTaskCompletionStates,
+                    departingTaskIds: departingTaskIds,
+                    completionDepartingTaskIds: departingTaskIds,
+                    dateTimeFormatter: dateTimeFormatter,
+                    dueDateDisplay: _DueDateDisplay.relativeDateAndTime,
+                    onTaskSelected: onTaskSelected,
+                    onTaskCompletionToggled: onTaskCompletionToggled,
+                  ),
               ],
-              if (activeTasks.isNotEmpty)
-                _TaskGroup(
-                  title: 'Active · ${activeTasks.length}',
-                  tasks: activeTasks,
-                  collectionNames: collectionNames,
-                  collectionColors: collectionColors,
-                  showCollectionName: false,
-                  showIdentityDot: false,
-                  selectedTaskId: selectedTaskId,
-                  pendingTaskCompletionStates: pendingTaskCompletionStates,
-                  departingTaskIds: departingTaskIds,
-                  completionDepartingTaskIds: departingTaskIds,
-                  dateTimeFormatter: dateTimeFormatter,
-                  dueDateDisplay: _DueDateDisplay.relativeDateAndTime,
-                  onTaskSelected: onTaskSelected,
-                  onTaskCompletionToggled: onTaskCompletionToggled,
-                ),
-              if (completedTasks.isNotEmpty)
-                _CompletedDisclosure(
-                  count: completedTasks.length,
-                  isExpanded: showCompleted,
-                  onPressed: () => onShowCompletedChanged(!showCompleted),
-                ),
-              if (showCompleted && completedTasks.isNotEmpty)
-                _TaskGroup(
-                  title: '',
-                  tasks: completedTasks,
-                  collectionNames: collectionNames,
-                  collectionColors: collectionColors,
-                  showCollectionName: false,
-                  showIdentityDot: false,
-                  selectedTaskId: selectedTaskId,
-                  pendingTaskCompletionStates: pendingTaskCompletionStates,
-                  departingTaskIds: departingTaskIds,
-                  completionDepartingTaskIds: departingTaskIds,
-                  dateTimeFormatter: dateTimeFormatter,
-                  dueDateDisplay: _DueDateDisplay.relativeDateAndTime,
-                  onTaskSelected: onTaskSelected,
-                  onTaskCompletionToggled: onTaskCompletionToggled,
-                ),
-            ],
+            ),
           ),
-        ),
-      ],
+        ],
+      );
+    }
+
+    if (!pinnedAppBar) return body;
+    return _CollapsingTopAppBarPage(
+      appBarKey: const ValueKey('list-detail-app-bar'),
+      collapsedTitleKey: const ValueKey('list-detail-collapsed-title'),
+      title: collection.displayName,
+      leading: leading,
+      trailingActions: [actionsMenu],
+      selectionTasks: selectionTasks,
+      body: body,
     );
   }
 }
@@ -17962,6 +18114,7 @@ class _SmartListDetailPane extends StatelessWidget {
     this.leading,
     this.onQuickAdd,
     this.quickAddInterpreter,
+    this.pinnedAppBar = false,
   });
 
   final _SmartListType smartListType;
@@ -17981,41 +18134,55 @@ class _SmartListDetailPane extends StatelessWidget {
   final Future<bool> Function(QuickAddSubmission submission)? onQuickAdd;
   final QuickAddInterpreter? quickAddInterpreter;
 
+  /// Compact windows: the back and actions row stays pinned as an M3 large
+  /// top app bar while the title scrolls away ([_CollapsingTopAppBarPage]).
+  /// The pane then supplies its own horizontal margins.
+  final bool pinnedAppBar;
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final activeTasks = tasks.where((task) => !task.isCompleted).toList();
     final hasNonDefaultView = sortMode != _ListSortMode.dueTime;
     final isTrulyEmpty = activeTasks.isEmpty;
-    final header = _SelectionAwareHeader(
-      tasks: activeTasks,
-      normalHeader: _PageHeader(
-        leading: leading,
-        title: Text(
-          _smartListTitle(smartListType),
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
-        supporting: Text(
-          '${activeTasks.length} active',
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: colorScheme.onSurfaceVariant),
-        ),
-        trailingActions: [
-          _ListActionsMenuButton(
-            hasNonDefaultView: hasNonDefaultView,
-            showCompleted: false,
-            sortMode: sortMode,
-            showManagementActions: false,
-            showCompletedAction: false,
-            onShowCompletedChanged: onShowCompletedChanged,
-            onSortModeChanged: onSortModeChanged,
-          ),
-        ],
-      ),
+    final titleText = Text(
+      _smartListTitle(smartListType),
+      style: Theme.of(context).textTheme.headlineMedium,
     );
+    final supporting = Text(
+      '${activeTasks.length} active',
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: colorScheme.onSurfaceVariant),
+    );
+    final actionsMenu = _ListActionsMenuButton(
+      hasNonDefaultView: hasNonDefaultView,
+      showCompleted: false,
+      sortMode: sortMode,
+      showManagementActions: false,
+      showCompletedAction: false,
+      onShowCompletedChanged: onShowCompletedChanged,
+      onSortModeChanged: onSortModeChanged,
+    );
+    final selectionTasks = activeTasks;
+    final Widget header = pinnedAppBar
+        ? _PageHeader(
+            part: _PageHeaderPart.titleBlock,
+            title: titleText,
+            supporting: supporting,
+          )
+        : _SelectionAwareHeader(
+            tasks: selectionTasks,
+            normalHeader: _PageHeader(
+              leading: leading,
+              title: titleText,
+              supporting: supporting,
+              trailingActions: [actionsMenu],
+            ),
+          );
 
+    final Widget body;
     if (isTrulyEmpty) {
-      return Column(
+      final emptyBody = Column(
         children: [
           header,
           const SizedBox(height: 28),
@@ -18038,52 +18205,76 @@ class _SmartListDetailPane extends StatelessWidget {
           ),
         ],
       );
+      body = pinnedAppBar
+          ? Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: kAppHorizontalContentMargin,
+              ),
+              child: emptyBody,
+            )
+          : emptyBody;
+    } else {
+      body = ListView(
+        key: PageStorageKey<String>(
+          'smart-list-detail-scroll-${smartListType.name}',
+        ),
+        padding: pinnedAppBar
+            ? const EdgeInsets.symmetric(
+                horizontal: kAppHorizontalContentMargin,
+              )
+            : null,
+        children: [
+          header,
+          const SizedBox(height: 28),
+          if (onQuickAdd != null && quickAddInterpreter != null) ...[
+            _QuickAddRow(
+              key: ValueKey('smart-list-quick-add-${smartListType.name}'),
+              onSubmit: onQuickAdd!,
+              interpret: quickAddInterpreter!,
+            ),
+            const SizedBox(height: 10),
+          ],
+          SizedBox(
+            key: const ValueKey('smart-list-detail-content'),
+            width: double.infinity,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (activeTasks.isNotEmpty)
+                  _TaskGroup(
+                    title: 'Active · ${activeTasks.length}',
+                    tasks: activeTasks,
+                    collectionNames: collectionNames,
+                    collectionColors: collectionColors,
+                    showCollectionName: true,
+                    showIdentityDot: true,
+                    selectedTaskId: selectedTaskId,
+                    pendingTaskCompletionStates: pendingTaskCompletionStates,
+                    departingTaskIds: departingTaskIds,
+                    completionDepartingTaskIds: departingTaskIds,
+                    dateTimeFormatter: dateTimeFormatter,
+                    dueDateDisplay: smartListType == _SmartListType.overdue
+                        ? _DueDateDisplay.overdue
+                        : _DueDateDisplay.relativeDateAndTime,
+                    onTaskSelected: onTaskSelected,
+                    onTaskCompletionToggled: onTaskCompletionToggled,
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
     }
 
-    return ListView(
-      key: PageStorageKey<String>(
-        'smart-list-detail-scroll-${smartListType.name}',
-      ),
-      children: [
-        header,
-        const SizedBox(height: 28),
-        if (onQuickAdd != null && quickAddInterpreter != null) ...[
-          _QuickAddRow(
-            key: ValueKey('smart-list-quick-add-${smartListType.name}'),
-            onSubmit: onQuickAdd!,
-            interpret: quickAddInterpreter!,
-          ),
-          const SizedBox(height: 10),
-        ],
-        SizedBox(
-          key: const ValueKey('smart-list-detail-content'),
-          width: double.infinity,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (activeTasks.isNotEmpty)
-                _TaskGroup(
-                  title: 'Active · ${activeTasks.length}',
-                  tasks: activeTasks,
-                  collectionNames: collectionNames,
-                  collectionColors: collectionColors,
-                  showCollectionName: true,
-                  showIdentityDot: true,
-                  selectedTaskId: selectedTaskId,
-                  pendingTaskCompletionStates: pendingTaskCompletionStates,
-                  departingTaskIds: departingTaskIds,
-                  completionDepartingTaskIds: departingTaskIds,
-                  dateTimeFormatter: dateTimeFormatter,
-                  dueDateDisplay: smartListType == _SmartListType.overdue
-                      ? _DueDateDisplay.overdue
-                      : _DueDateDisplay.relativeDateAndTime,
-                  onTaskSelected: onTaskSelected,
-                  onTaskCompletionToggled: onTaskCompletionToggled,
-                ),
-            ],
-          ),
-        ),
-      ],
+    if (!pinnedAppBar) return body;
+    return _CollapsingTopAppBarPage(
+      appBarKey: const ValueKey('smart-list-detail-app-bar'),
+      collapsedTitleKey: const ValueKey('smart-list-detail-collapsed-title'),
+      title: _smartListTitle(smartListType),
+      leading: leading,
+      trailingActions: [actionsMenu],
+      selectionTasks: selectionTasks,
+      body: body,
     );
   }
 }
@@ -20330,13 +20521,21 @@ class _TodayCollectionChipRowState extends State<_TodayCollectionChipRow> {
       if (context == null) {
         return;
       }
-      Scrollable.ensureVisible(
-        context,
-        alignment: 0.5,
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : OrlinMotion.complete,
-        curve: OrlinMotion.curve,
+      final chip = context.findRenderObject();
+      if (chip == null) {
+        return;
+      }
+      // Only the chip row's own scroll moves: on a phone the row sits inside
+      // Today's scrolling page, which must not jump to centre the chips.
+      unawaited(
+        _scrollController.position.ensureVisible(
+          chip,
+          alignment: 0.5,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : OrlinMotion.complete,
+          curve: OrlinMotion.curve,
+        ),
       );
     });
   }
