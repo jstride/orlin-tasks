@@ -383,10 +383,10 @@ The primary UI unit. Everything else supports it.
   passed if you want to signal "already fired". A list view that reds every dated row (including tasks due later today)
   contradicts Today's own rendering of the same task and devalues `error`: inside a
   user list, `Today · 20:00` stays `onSurfaceVariant` until it is genuinely late.
-- **The leading checkbox aligns to the title's first line, not the row's vertical
-  centre.** Centring the box on the midpoint of title + metadata is the common
-  implementation slip; it breaks the straight checkbox column in a mixed
-  dated/undated list. See the alignment rule below.
+- **The leading checkbox and the trailing marks are centred on the row** (M3 list
+  item: leading and trailing elements are vertically centred on one- and
+  two-line items). Task titles never wrap in a row, so a row is at most two
+  lines. See the alignment rule below.
 - shape (for the selected row / hover state layer): medium (12)
 - padding: 12 vertical, 14 horizontal
 - **Row height is content-driven, never fixed at the two-line height.** A row
@@ -395,13 +395,13 @@ The primary UI unit. Everything else supports it.
   single-line row leaves the content floating in a tall band (the Shopping-vs-
   Personal bug); mixed lists (some items dated, some not) must let each row size
   to its own content.
-- **The leading checkbox aligns to the title's *first line*, per row** — not to a
-  shared row height, and independent of whether a meta subline exists. Row is
-  `align-items: flex-start`; the checkbox optically centers on line 1 (top offset
-  ≈ `(titleLineHeight − 18) / 2`). So a single-line row centers the box on its one
-  line, a two-line row top-aligns it to the title, and in a **mixed** list every
-  box stays in one straight left column, each correct against its own title. No
-  branching on "has metadata."
+- **The leading checkbox, flag, link and list dot centre on their own row** —
+  not on a shared row height. A single-line row centres them on its one line; a
+  dated two-line row centres them between title and metadata. In a mixed list
+  every box still shares one left column (one x position); only its height
+  follows its own row. No branching on "has metadata." (Supersedes v4.9's
+  first-line alignment, which on a phone left the box and dot visibly high
+  against the two-line rows that make up most of Today.)
 - checkbox: 48dp tap target (M3 minimum touch target), **18dp** drawn box,
   radius 2 (M3 default); border is
   **always `onSurfaceVariant` at rest — including overdue rows** (the red cue
@@ -1441,7 +1441,9 @@ grouped cards.
   rest of the app — padding **24**, header =
   role-tinted **leading icon + `titleLarge` + supporting `bodySmall`**. A
   page-level primary action (e.g. **Add account**) is a filled button top-right of
-  the title row. **Cards span the full content-pane width** (title, cards and
+  the title row on windows with a detail pane. On compact and medium windows the
+  pinned top app bar holds icon actions only, so it is a button in the page
+  after the account cards (tonal; filled when there is no account yet). **Cards span the full content-pane width** (title, cards and
   page-action all share the pane's left/right margins) up to **Large**; at
   **Extra-large (≥ 1600)** the content's trailing edge **freezes** and the surplus
   becomes right margin (see *layout — breakpoints & content width*). **No narrow
@@ -2762,6 +2764,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.48 | 2026-11 | **§task item / §settings — iPhone screenshot review.** Task-row checkbox and trailing flag / dot are **centred on the row** (M3 list item), replacing v4.9's first-line alignment. On a phone **Add account** leaves the pinned top app bar (icon actions only) for a button after the account cards |
 | 9.47 | 2026-11 | **§page header — collapsing header everywhere on a phone.** 9.45 collapsed only Settings sections; Today and the list pages kept a fixed or fully scrolling header, so on Gifts the back arrow scrolled away and on Today the title, date and chips held ~170dp. Compact and medium windows now use the M3 large top app bar on Today, lists, smart lists and Settings: pinned 64dp row (back, sync, actions), title, supporting line and Today's chips scroll away, title collapses into the row. Bulk selection takes over the pinned row. Today's chip row scrolls only itself when bringing a chip into view. Follow-up from device screenshots: a short list collapsed while bounced past its end on iOS (only real scroll extent counts now); Today pins its title inline with sync and ⋮ at the shared tab-title position instead of a separate row above it |
 | 9.46 | 2026-11 | **§page header / §navigation list rows — collapsed-bar follow-up.** The pinned row kept the 28dp page top offset above it and nothing below, so the collapsed title sat on the bar's bottom edge; phone-width back rows are now M3's 64dp small top app bar (8 · 48 · 8) on every page that has one, and the scrolled-under colour runs up behind the status bar. Settings sub-nav glyphs were 20dp beside Lists' 24dp for the same control; both are 24dp (M3 drawer icon) |
 | 9.45 | 2026-11 | **§page header / §settings / §About — Settings screenshot review.** On a phone a Settings section scrolled its whole header away, back arrow included; it is now the M3 large top app bar (pinned back row, title collapses into it on scroll, `surfaceContainer` when scrolled under). Settings subtitles ellipsized mid-sentence ("…scheduled on this device fro…"); they are one short sentence and wrap rather than truncate. Default reminder time wrapped "At due time" to three lines; it uses the same segments-or-menu rule as Periodic refresh. **One save model:** Tasks mixed an auto-saving Default list (with a "Saved." toast) and quick-set times behind a Save button; settings now apply immediately with no toast, invalid times stay flagged and unsaved. Copy: “About notifications” card in plain words with the full product name; Default list and the Today-grouping note drop “FAB” and “grouping thresholds”; “licences”. About's version is read from the installed build (`package_info_plus`) instead of a hard-coded `0.1.0+1` that ignored the CI build number. Menu fields ellipsize instead of overflowing at large text sizes |

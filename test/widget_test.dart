@@ -6319,9 +6319,10 @@ void main() {
     final todayTaskCheckboxVisual = find.byKey(
       const ValueKey('task-row-checkbox-visual-task-today'),
     );
+    expect(todayTaskTitle, findsOneWidget);
     expect(
       tester.getCenter(todayTaskCheckboxVisual).dy,
-      closeTo(tester.getCenter(todayTaskTitle).dy, 0.1),
+      closeTo(tester.getCenter(todayTaskRow).dy, 0.1),
     );
     final todayTaskDivider = find.byKey(
       const ValueKey('task-row-divider-task-today'),
@@ -6718,10 +6719,11 @@ void main() {
       expect(flagIcon.opticalSize, 24);
       expect(flagIcon.color, OrlinTheme.dark.colorScheme.error);
 
-      final flagPadding = tester.widget<Padding>(
-        find.ancestor(of: flagFinder, matching: find.byType(Padding)).first,
+      // Trailing marks are centred on the row, like the checkbox.
+      expect(
+        tester.getCenter(flagFinder).dy,
+        closeTo(tester.getCenter(taskCard).dy, 0.1),
       );
-      expect(flagPadding.padding, const EdgeInsets.only(top: 1));
 
       final trailingRow = find.ancestor(
         of: flagFinder,
@@ -8291,9 +8293,12 @@ void main() {
     final homeTaskCheckboxVisual = find.byKey(
       const ValueKey('task-row-checkbox-visual-task-home'),
     );
+    // M3 two-line list item: the checkbox is centred on the row, not on
+    // the title's line.
+    expect(homeTaskTitle, findsOneWidget);
     expect(
       tester.getCenter(homeTaskCheckboxVisual).dy,
-      closeTo(tester.getCenter(homeTaskTitle).dy, 0.1),
+      closeTo(tester.getCenter(homeTaskRow).dy, 0.1),
     );
     final homeTaskDivider = find.byKey(
       const ValueKey('task-row-divider-task-home'),
@@ -14078,6 +14083,29 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('bulk-selection-close')));
       await tester.pumpAndSettle();
       expect(selectionBar, findsNothing);
+    });
+
+    testWidgets('phone Accounts puts Add account in the page, not the bar', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393);
+      await tester.tap(find.text('Settings').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-nav-accounts')));
+      await tester.pumpAndSettle();
+
+      final appBar = find.byKey(const ValueKey('settings-section-app-bar'));
+      expect(
+        find.descendant(of: appBar, matching: find.text('Add account')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('settings-detail-content')),
+          matching: find.byKey(const ValueKey('accounts-add-account')),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a phone list page keeps back pinned while scrolling', (
