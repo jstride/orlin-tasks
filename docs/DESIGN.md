@@ -642,8 +642,10 @@ dismiss left, confirm right.
 - background `primary`, icon `onPrimary` (the brand's vivid accent — a deliberate
   expressive choice over the calmer `primaryContainer` default)
 - icon `add` (Material Symbols Outlined)
-- compact: bottom-right, 16 from edge. Medium/expanded: promoted to the top of
-  the `NavigationRail`.
+- compact: bottom-right, 16 from edge, on **Today and Lists only** — Settings
+  has nothing to add, and a FAB there only covered its last row. Medium/expanded:
+  promoted to the top of the `NavigationRail`, where it stays on every
+  destination (it is part of the rail; removing it would move the destinations).
 - **compact scroll bodies clear it.** The FAB floats over the content, so every
   scrolling page body under it (Today, Lists, Settings) ends with **88dp** of
   bottom padding — the 56dp FAB, its 16dp offset and a 16dp gap — so the last
@@ -1616,6 +1618,9 @@ future Delete). Anatomy:
   left of its neighbours' reads as a rendering fault rather than a deliberate
   treatment, and it is the flat field — the one already carrying less structure —
   that can least afford to look misplaced.
+- **Order: accounts first.** The account cards lead the page, then Add account
+  (on a phone), then **Periodic refresh** — a setting about the accounts, not
+  the page's subject.
 - **Periodic refresh:** a segmented interval (Off · 5 · 15 · 30 · 60 min).
 - **Reconnect card:** editable **Name** (filled field + Save), a **read-only Server
   URL** (no fill, trailing `lock`, caption "remove and re-add to move servers" —
@@ -2764,7 +2769,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
-| 9.48 | 2026-11 | **§task item / §settings — iPhone screenshot review.** Task-row checkbox and trailing flag / dot are **centred on the row** (M3 list item), replacing v4.9's first-line alignment. On a phone **Add account** leaves the pinned top app bar (icon actions only) for a button after the account cards |
+| 9.48 | 2026-11 | **§task item / §settings / §FAB — iPhone screenshot review.** Task-row checkbox and trailing flag / dot are **centred on the row** (M3 list item), replacing v4.9's first-line alignment. On a phone **Add account** leaves the pinned top app bar (icon actions only) for a button after the account cards. Accounts lists the **accounts before Periodic refresh**. The compact add-task **FAB is hidden on Settings** |
 | 9.47 | 2026-11 | **§page header — collapsing header everywhere on a phone.** 9.45 collapsed only Settings sections; Today and the list pages kept a fixed or fully scrolling header, so on Gifts the back arrow scrolled away and on Today the title, date and chips held ~170dp. Compact and medium windows now use the M3 large top app bar on Today, lists, smart lists and Settings: pinned 64dp row (back, sync, actions), title, supporting line and Today's chips scroll away, title collapses into the row. Bulk selection takes over the pinned row. Today's chip row scrolls only itself when bringing a chip into view. Follow-up from device screenshots: a short list collapsed while bounced past its end on iOS (only real scroll extent counts now); Today pins its title inline with sync and ⋮ at the shared tab-title position instead of a separate row above it |
 | 9.46 | 2026-11 | **§page header / §navigation list rows — collapsed-bar follow-up.** The pinned row kept the 28dp page top offset above it and nothing below, so the collapsed title sat on the bar's bottom edge; phone-width back rows are now M3's 64dp small top app bar (8 · 48 · 8) on every page that has one, and the scrolled-under colour runs up behind the status bar. Settings sub-nav glyphs were 20dp beside Lists' 24dp for the same control; both are 24dp (M3 drawer icon) |
 | 9.45 | 2026-11 | **§page header / §settings / §About — Settings screenshot review.** On a phone a Settings section scrolled its whole header away, back arrow included; it is now the M3 large top app bar (pinned back row, title collapses into it on scroll, `surfaceContainer` when scrolled under). Settings subtitles ellipsized mid-sentence ("…scheduled on this device fro…"); they are one short sentence and wrap rather than truncate. Default reminder time wrapped "At due time" to three lines; it uses the same segments-or-menu rule as Periodic refresh. **One save model:** Tasks mixed an auto-saving Default list (with a "Saved." toast) and quick-set times behind a Save button; settings now apply immediately with no toast, invalid times stay flagged and unsaved. Copy: “About notifications” card in plain words with the full product name; Default list and the Today-grouping note drop “FAB” and “grouping thresholds”; “licences”. About's version is read from the installed build (`package_info_plus`) instead of a hard-coded `0.1.0+1` that ignored the CI build number. Menu fields ellipsize instead of overflowing at large text sizes |

@@ -10,6 +10,140 @@ import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 
 void main() {
+  group('reminder budget', () {
+    final start = DateTime.utc(2026, 6, 25, 8);
+
+    List<Task> hourlyTasks(int count) => [
+      for (var index = 0; index < count; index++)
+        _task(
+          localId: 'budget-$index',
+          reminderAt: start.add(Duration(hours: index + 1)),
+        ),
+    ];
+
+    test('schedules only the soonest reminders up to the budget', () async {
+      final gateway = _RecordingNotificationGateway();
+      final repository = NotificationReconcilingTaskRepository(
+        delegate: _MemoryTaskRepository(),
+        notificationService: TaskNotificationService(
+          gateway: gateway,
+          rules: const TaskNotificationRules(),
+          clock: _FixedClock(start),
+        ),
+      );
+
+      // Out of order, so the budget sorts by time rather than list order.
+      await repository.saveRemoteSnapshot(
+        collections: const [],
+        tasks: hourlyTasks(70).reversed.toList(),
+      );
+
+      expect(
+        gateway.scheduled.length,
+        TaskNotificationService.defaultMaxScheduledReminders,
+      );
+      expect(
+        gateway.scheduled.map((request) => request.taskLocalId).toSet(),
+        {for (var index = 0; index < 60; index++) 'budget-$index'},
+      );
+    });
+
+    test('completing a task frees its slot for the next reminder', () async {
+      final gateway = _RecordingNotificationGateway();
+      final repository = NotificationReconcilingTaskRepository(
+        delegate: _MemoryTaskRepository(),
+        notificationService: TaskNotificationService(
+          gateway: gateway,
+          rules: const TaskNotificationRules(),
+          clock: _FixedClock(start),
+          maxScheduledReminders: 3,
+        ),
+      );
+      final tasks = hourlyTasks(5);
+      await repository.saveRemoteSnapshot(collections: const [], tasks: tasks);
+      expect(gateway.scheduled.map((request) => request.taskLocalId), [
+        'budget-0',
+        'budget-1',
+        'budget-2',
+      ]);
+      gateway.scheduled.clear();
+      gateway.cancelled.clear();
+
+      await repository.updateTask(
+        tasks.first.copyWith(status: TaskStatus.completed),
+      );
+
+      // The completed task is withdrawn and only the next one is added; the
+      // others are left alone.
+      expect(gateway.scheduled.map((request) => request.taskLocalId), [
+        'budget-3',
+      ]);
+      expect(
+        gateway.cancelled.toSet(),
+        notificationIdsForTask('budget-0').toSet(),
+      );
+    });
+
+    test('an unrelated edit touches only the edited task', () async {
+      final gateway = _RecordingNotificationGateway();
+      final repository = NotificationReconcilingTaskRepository(
+        delegate: _MemoryTaskRepository(),
+        notificationService: TaskNotificationService(
+          gateway: gateway,
+          rules: const TaskNotificationRules(),
+          clock: _FixedClock(start),
+        ),
+      );
+      final tasks = hourlyTasks(5);
+      await repository.saveRemoteSnapshot(collections: const [], tasks: tasks);
+      gateway.scheduled.clear();
+      gateway.cancelled.clear();
+
+      await repository.updateTask(tasks[2].copyWith(title: 'Renamed'));
+
+      expect(gateway.scheduled.map((request) => request.taskLocalId), [
+        'budget-2',
+      ]);
+      expect(
+        gateway.cancelled.toSet(),
+        notificationIdsForTask('budget-2').toSet(),
+      );
+    });
+
+    test('a fired reminder is never withdrawn by a later pass', () async {
+      final gateway = _RecordingNotificationGateway();
+      final clock = _MutableClock(start);
+      final repository = NotificationReconcilingTaskRepository(
+        delegate: _MemoryTaskRepository(),
+        notificationService: TaskNotificationService(
+          gateway: gateway,
+          rules: const TaskNotificationRules(),
+          clock: clock,
+          maxScheduledReminders: 2,
+        ),
+      );
+      final tasks = hourlyTasks(3);
+      await repository.saveRemoteSnapshot(collections: const [], tasks: tasks);
+      gateway.scheduled.clear();
+      gateway.cancelled.clear();
+
+      // The first reminder fires; the next pass refills its slot without
+      // cancelling it (which would clear it from the notification centre).
+      clock.value = start.add(const Duration(hours: 1, minutes: 30));
+      await repository.createTask(_task(localId: 'later'));
+
+      expect(gateway.scheduled.map((request) => request.taskLocalId), [
+        'budget-2',
+      ]);
+      expect(
+        gateway.cancelled.toSet().intersection(
+          notificationIdsForTask('budget-0').toSet(),
+        ),
+        isEmpty,
+      );
+    });
+  });
+
   test(
     'schedules, reschedules and cancels notifications after task CRUD',
     () async {
@@ -279,6 +413,15 @@ class _FailingNotificationGateway implements TaskNotificationGateway {
       ),
     );
   }
+}
+
+class _MutableClock implements Clock {
+  _MutableClock(this.value);
+
+  DateTime value;
+
+  @override
+  DateTime now() => value;
 }
 
 class _FixedClock implements Clock {

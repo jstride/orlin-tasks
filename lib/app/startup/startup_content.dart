@@ -3326,7 +3326,11 @@ class _HomeScaffold extends StatelessWidget {
               onDestinationSelected: onDestinationSelected,
             )
           : null,
-      floatingActionButton: isCompact
+      // Settings has nothing to add, so the add-task FAB stays on Today and
+      // Lists (DESIGN.md §FAB). The rail keeps its add button: it is part of
+      // the rail, and removing it would move the destinations.
+      floatingActionButton:
+          isCompact && selectedDestination != _HomeDestination.settings
           ? _AddTaskFab(
               onPressed: onAddPressed,
               selectionController: bulkSelectionController,
@@ -11820,11 +11824,8 @@ class _AccountsSettingsContentState
             ),
           )
         else ...[
-          _SyncRefreshSettingsPanel(
-            refreshInterval: widget.syncPreferences.refreshInterval,
-            onRefreshIntervalChanged: syncController.setRefreshInterval,
-          ),
-          const SizedBox(height: 16),
+          // The page is about accounts, so they come first; how often they
+          // refresh is a setting about them.
           for (final account in accounts) ...[
             _AccountSettingsCard(
               account: account,
@@ -11881,7 +11882,13 @@ class _AccountsSettingsContentState
                     label: const Text('Add account'),
                   ),
           ),
+          if (accounts.isNotEmpty) const SizedBox(height: 24),
         ],
+        if (accounts.isNotEmpty)
+          _SyncRefreshSettingsPanel(
+            refreshInterval: widget.syncPreferences.refreshInterval,
+            onRefreshIntervalChanged: syncController.setRefreshInterval,
+          ),
       ],
     );
   }

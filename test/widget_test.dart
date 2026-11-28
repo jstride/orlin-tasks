@@ -1689,13 +1689,13 @@ void main() {
             return const CachedHomeData(collections: [], tasks: []);
           }),
           taskNotificationServiceProvider.overrideWithValue(
-            const TaskNotificationService(
-              gateway: NoopTaskNotificationGateway(),
-              rules: TaskNotificationRules(
+            TaskNotificationService(
+              gateway: const NoopTaskNotificationGateway(),
+              rules: const TaskNotificationRules(
                 remindersEnabled: true,
                 dueDateFallbackOffset: Duration(hours: 1),
               ),
-              clock: SystemClock(),
+              clock: const SystemClock(),
             ),
           ),
         ],
@@ -14089,10 +14089,26 @@ void main() {
       tester,
     ) async {
       await pumpHome(tester, width: 393);
+      expect(find.byType(FloatingActionButton), findsOneWidget);
       await tester.tap(find.text('Settings').first);
       await tester.pumpAndSettle();
+      // Settings has nothing to add: no add-task FAB over its pages.
+      expect(find.byType(FloatingActionButton), findsNothing);
       await tester.tap(find.byKey(const ValueKey('settings-nav-accounts')));
       await tester.pumpAndSettle();
+      expect(find.byType(FloatingActionButton), findsNothing);
+
+      // The account comes first; Periodic refresh follows Add account.
+      expect(
+        tester.getTopLeft(find.text('Fastmail').first).dy,
+        lessThan(tester.getTopLeft(find.text('Periodic refresh')).dy),
+      );
+      expect(
+        tester
+            .getTopLeft(find.byKey(const ValueKey('accounts-add-account')))
+            .dy,
+        lessThan(tester.getTopLeft(find.text('Periodic refresh')).dy),
+      );
 
       final appBar = find.byKey(const ValueKey('settings-section-app-bar'));
       expect(
