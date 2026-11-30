@@ -24,8 +24,8 @@ Never paste a secret, certificate or recovery code into this file or an issue.
       credential storage, user-selected CalDAV servers, notifications, local
       logs, retention/deletion, children, changes and a contact address.
 - [ ] **[Maintainer] Configure protected `alpha`, `beta` and `prod` GitHub
-      environments.** Require approval for `beta` and `prod`; restrict production
-      tags and environment secrets to maintainers with MFA.
+      environments.** Require reviewer approval in all three environments.
+      Restrict production tags and environment secrets to maintainers with MFA.
 - [ ] **[Automation]** CI must pass without changing `pubspec.lock`; production
       tags must match the version name in `pubspec.yaml`.
 
