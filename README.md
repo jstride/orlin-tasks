@@ -233,6 +233,13 @@ flutter pub get
 flutter run -d windows
 ```
 
+## Test Downloads
+
+Find Windows portable ZIPs and Android APKs under **Assets** on the
+[GitHub prereleases](https://github.com/jstride/orlin-tasks/releases) page.
+Maintainers can use the [alpha tagging steps](docs/GIT.md#publish-a-test-build)
+to publish a new test build.
+
 ## Windows Release Build
 
 Build and validate Windows releases from a Windows Flutter environment:

@@ -30,6 +30,10 @@ void main() {
   });
 
   test('package and release workflows cover both Windows architectures', () {
+    final armSetup = read('tool/release/prepare_windows_arm64.ps1');
+    expect(armSetup, contains(r'$env:FLUTTER_ROOT'));
+    expect(armSetup, contains('windows_arm64'));
+
     for (final path in [
       '.github/workflows/package.yml',
       '.github/workflows/release.yml',
@@ -45,13 +49,59 @@ void main() {
         contains('Force ARM64 Dart SDK and engine'),
         reason: path,
       );
-      expect(workflow, contains(r'$env:FLUTTER_ROOT'), reason: path);
+      expect(workflow, contains('prepare_windows_arm64.ps1'), reason: path);
       expect(
         workflow,
         isNot(contains("steps.flutter.outputs['CACHE-PATH']")),
         reason: path,
       );
     }
+  });
+
+  test('alpha builds require one approval and publish only test downloads', () {
+    final workflow = read('.github/workflows/release.yml')
+        .replaceAll('\r\n', '\n');
+
+    String job(String name) => workflow
+        .split('\n  $name:\n')[1]
+        .split(RegExp(r'\n  [a-z_]+:\n'))
+        .first;
+
+    for (final name in ['windows', 'macos', 'ios', 'publish']) {
+      expect(
+        job(name),
+        contains("if: needs.preflight.outputs.channel != 'alpha'"),
+        reason: name,
+      );
+    }
+    for (final name in ['winget', 'windows_store']) {
+      expect(job(name), contains('needs: [preflight, windows]'), reason: name);
+    }
+
+    final windows = job('alpha_windows');
+    expect(windows, contains("if: needs.preflight.outputs.channel == 'alpha'"));
+    expect(windows, contains('arch: x64'));
+    expect(windows, contains('arch: arm64'));
+    expect(windows, contains('-alpha-unsigned'));
+    expect(windows, isNot(contains('environment:')));
+    expect(windows, isNot(contains('SIGNPATH')));
+
+    final android = job('android');
+    expect(android, contains('environment:'));
+    expect(android, contains('name: alpha-android'));
+    expect(android, contains('app-release.apk'));
+    expect(android, contains('verify --verbose --print-certs'));
+
+    final publisher = job('alpha_publish');
+    expect(publisher, contains('needs: [preflight, android, alpha_windows]'));
+    expect(
+      publisher,
+      contains("if: needs.preflight.outputs.channel == 'alpha'"),
+    );
+    expect(publisher, isNot(contains('environment:')));
+    expect(publisher, contains('pattern: alpha-*'));
+    expect(publisher, contains('--verify-tag --prerelease'));
+    expect(publisher, contains('sha256sum'));
   });
 
   test('production releases generate WinGet manifests for GitHub ZIPs', () {

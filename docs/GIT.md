@@ -62,11 +62,26 @@ Use tags to drive release channels:
 - `beta/<version>` for beta prereleases.
 - `vX.Y.Z` for production releases.
 
-Production tags must match `pubspec.yaml` version names.
+Release tags must match the version before `+` in `pubspec.yaml`. The workflow
+uses the tagged commit and the GitHub Actions run number.
 
-Tag workflows build from the tagged commit. `alpha` is intended for internal
-validation; `beta` and `prod` GitHub environments require human approval before
-signing or publishing. Release tags are never created by the workflow itself.
+### Publish a test build
+
+Use `alpha/<version>` to publish Windows portable ZIPs and a signed Android APK
+to [GitHub Releases](https://github.com/jstride/orlin-tasks/releases). After the
+workflow is on `main`, CI passes and the [alpha signing environment](BUILD.md#alpha-signing-setup)
+is ready, tag the reviewed commit. For `version: 0.1.0+1`, run the following.
+
+```powershell
+git switch main
+git pull --ff-only
+git tag -a alpha/0.1.0 -m "orlin tasks 0.1.0 alpha"
+git push origin refs/tags/alpha/0.1.0
+```
+
+Approve the Android signing job in the Release run. After the builds succeed,
+download the APK, the Windows ZIP for your architecture, and `SHA256SUMS` from the
+prerelease's **Assets** section.
 
 ## Protected History
 

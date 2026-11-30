@@ -42,7 +42,7 @@ Examples:
 
 Use Git tags and GitHub prereleases for non-production channels:
 
-- `alpha/0.2.0+45`
+- `alpha/0.2.0` for Windows and Android test downloads on GitHub
 - `beta/0.2.0+60`
 - `v0.2.0` for production
 

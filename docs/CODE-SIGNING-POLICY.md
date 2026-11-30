@@ -10,8 +10,9 @@ repository.
 Windows release signing through SignPath Foundation is planned but not yet
 active. The project must be public, have an initial downloadable release and be
 accepted into the SignPath Foundation programme before this status can change.
-Until then, package-rehearsal artifacts are test builds and are not public
-releases.
+Public `alpha/*` prereleases provide explicitly labelled unsigned portable
+Windows ZIPs and SHA-256 checksums for testing. Windows may warn or block these
+executables. Beta and production Windows ZIPs retain the SignPath requirement.
 
 When the application is accepted, the Windows release pages will state:
 
@@ -38,8 +39,8 @@ for these roles must have multi-factor authentication enabled.
 - Only the project-owned `orlin_tasks.exe` is signed with the Orlin signing
   policy. Flutter and third-party DLLs remain upstream components and must not be
   re-signed as Orlin binaries.
-- The workflow verifies a valid timestamped Authenticode signature before it
-  creates the GitHub Release ZIP and SHA-256 checksums.
+- Beta and production jobs verify a valid timestamped Authenticode signature
+  before they create the GitHub Release ZIP and SHA-256 checksums.
 - The public release workflow also creates WinGet manifests whose URLs and
   hashes refer to those signed GitHub Release ZIPs.
 

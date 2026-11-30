@@ -13,9 +13,9 @@ account, signature, notarization or live installation has been verified.
 - `.github/workflows/ci.yml` runs analyze and tests for pull requests and `main`.
 - `.github/workflows/package.yml` performs short-lived package rehearsals without
   production credentials. Android uses a disposable key and iOS is unsigned.
-- `.github/workflows/release.yml` runs only for release tags, uses protected
-  environments, requires production signing material and publishes only signed
-  or notarized public artifacts.
+- `.github/workflows/release.yml` runs on release tags. Alpha tags publish tester
+  downloads with a signed Android APK and labelled unsigned Windows ZIPs. Beta
+  and production builds use protected signing and distribution jobs.
 
 All workflows pin Flutter 3.50.0 and GitHub Actions by commit SHA. Dependency
 resolution must not modify `pubspec.lock`. Pull-request jobs never receive
@@ -150,7 +150,7 @@ v1 but is a compatibility target with a documented retirement checkpoint.
 Set up GitHub environments with explicit protection rules:
 
 - `daily`: automated, no manual approval, short artifact retention.
-- `alpha`: manual promotion, internal testing, prerelease artifacts.
+- `alpha`: one approval for Android signing and public test downloads.
 - `beta`: manual approval, release-candidate testing, prerelease artifacts.
 - `prod`: protected approval, signed artifacts when signing is configured.
 
@@ -170,10 +170,11 @@ Daily builds:
 
 Alpha builds:
 
-- Trigger manually or from `alpha/*` tags.
-- Publish as GitHub prereleases.
-- Use for early internal validation of incomplete release candidates.
-- Require passing analyze, tests and platform builds.
+- Trigger from `alpha/<version>` tags after the signing setup below.
+- Publish a signed APK, unsigned Windows x64 and ARM64 portable ZIPs, and
+  SHA-256 checksums as a GitHub prerelease for testers.
+- Require passing analyze, tests and builds for Windows and Android. Apple,
+  Microsoft Store, WinGet and SignPath are handled by the other release paths.
 
 Beta builds:
 
@@ -189,6 +190,22 @@ Production builds:
 - Publish a GitHub Release.
 - Attach the complete Windows release archive and checksums.
 - Submit or update the winget manifest after the GitHub Release is available.
+
+### Alpha signing setup
+
+In **Settings → Environments**, configure `alpha` with `jstride` as the required
+reviewer and allow that reviewer to approve their own tag push. Add the following
+environment secrets using the long-lived Android app-signing keystore for test
+downloads. [Android app signing](https://developer.android.com/studio/publish/app-signing)
+
+- `ANDROID_KEYSTORE_BASE64` contains the base64-encoded keystore file.
+- `ANDROID_KEY_ALIAS` identifies the key in the keystore.
+- `ANDROID_KEY_PASSWORD` and `ANDROID_STORE_PASSWORD` unlock the key and keystore.
+
+Generate and back up the keystore and its password outside the repository. Use
+the same key for later APKs so Android can install them as updates. A PKCS#12
+keystore created with `keytool` uses the same password for both secrets. Use the
+[tagging steps](GIT.md#publish-a-test-build) once these secrets are in place.
 
 ## Windows Packaging
 

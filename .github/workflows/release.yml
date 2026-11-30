@@ -55,7 +55,7 @@ jobs:
       - run: flutter test
 
   android:
-    name: Android signed packages
+    name: ${{ needs.preflight.outputs.channel == 'alpha' && 'Approve Android signing for the public alpha' || 'Android signed packages' }}
     needs: preflight
     runs-on: ubuntu-24.04
     environment: ${{ needs.preflight.outputs.channel }}
@@ -67,7 +67,7 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - name: Restore Android upload key
+      - name: Restore Android signing key
         shell: bash
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -76,6 +76,7 @@ jobs:
           STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
           set -euo pipefail
+          umask 077
           for name in KEYSTORE_BASE64 KEY_ALIAS KEY_PASSWORD STORE_PASSWORD; do
             [[ -n "${!name:-}" ]] || { echo "missing Android release secret: $name" >&2; exit 1; }
           done
@@ -86,17 +87,44 @@ jobs:
             "keyAlias=$KEY_ALIAS" \
             "storeFile=$RUNNER_TEMP/upload.jks" > android/key.properties
       - run: flutter pub get
-      - run: >-
+      - name: Build installable alpha APK
+        if: needs.preflight.outputs.channel == 'alpha'
+        run: >-
+          flutter build apk --release
+          --build-name '${{ needs.preflight.outputs.version }}'
+          --build-number '${{ needs.preflight.outputs.build_number }}'
+      - if: needs.preflight.outputs.channel != 'alpha'
+        run: >-
           flutter build apk --release --split-per-abi
           --build-name '${{ needs.preflight.outputs.version }}'
           --build-number '${{ needs.preflight.outputs.build_number }}'
-      - run: >-
+      - if: needs.preflight.outputs.channel != 'alpha'
+        run: >-
           flutter build appbundle --release
           --build-name '${{ needs.preflight.outputs.version }}'
           --build-number '${{ needs.preflight.outputs.build_number }}'
       - name: Verify APK signatures
-        run: for apk in build/app/outputs/flutter-apk/*-release.apk; do apksigner verify --verbose "$apk"; done
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        shell: bash
+        run: |
+          set -euo pipefail
+          apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1)
+          [[ -x "$apksigner" ]] || { echo 'Android SDK apksigner is missing' >&2; exit 1; }
+          for apk in build/app/outputs/flutter-apk/*-release.apk; do
+            "$apksigner" verify --verbose --print-certs "$apk"
+          done
+      - name: Prepare the alpha download
+        if: needs.preflight.outputs.channel == 'alpha'
+        run: cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/orlin-tasks-${{ needs.preflight.outputs.version }}-android.apk"
+      - if: needs.preflight.outputs.channel == 'alpha'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: alpha-android
+          path: ${{ runner.temp }}/orlin-tasks-${{ needs.preflight.outputs.version }}-android.apk
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+      - if: needs.preflight.outputs.channel != 'alpha'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: release-android
           path: |
@@ -104,10 +132,101 @@ jobs:
             build/app/outputs/bundle/release/*.aab
           retention-days: 14
           if-no-files-found: error
+      - name: Remove Android signing material
+        if: always()
+        run: rm -f android/key.properties "$RUNNER_TEMP/upload.jks"
+
+  alpha_windows:
+    name: Windows ${{ matrix.arch }} unsigned alpha ZIP
+    needs: preflight
+    if: needs.preflight.outputs.channel == 'alpha'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          architecture: x64
+          cache: true
+          cache-key: flutter-windows-${{ matrix.arch }}-${{ env.FLUTTER_VERSION }}
+      - name: Force ARM64 Dart SDK and engine
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: ./tool/release/prepare_windows_arm64.ps1
+      - run: flutter pub get
+      - run: >-
+          flutter build windows --release
+          --build-name '${{ needs.preflight.outputs.version }}'
+          --build-number '${{ needs.preflight.outputs.build_number }}'
+      - name: Archive the portable alpha build
+        shell: pwsh
+        run: >-
+          ./tool/release/package_windows.ps1
+          -Architecture '${{ matrix.arch }}'
+          -Version '${{ needs.preflight.outputs.version }}-alpha-unsigned'
+          -OutputDirectory '${{ runner.temp }}/packages'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: alpha-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/packages/*.zip
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
+  alpha_publish:
+    name: Publish public alpha to GitHub Releases
+    needs: [preflight, android, alpha_windows]
+    if: needs.preflight.outputs.channel == 'alpha'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: alpha-*
+          path: dist
+          merge-multiple: true
+      - name: Verify downloads and publish prerelease
+        working-directory: dist
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          windows_x64="orlin-tasks-$VERSION-alpha-unsigned-windows-x64-portable.zip"
+          windows_arm64="orlin-tasks-$VERSION-alpha-unsigned-windows-arm64-portable.zip"
+          android_apk="orlin-tasks-$VERSION-android.apk"
+          for asset in "$windows_x64" "$windows_arm64" "$android_apk"; do
+            [[ -s "$asset" ]] || { echo "Missing alpha download: $asset" >&2; exit 1; }
+          done
+          sha256sum "$windows_x64" "$windows_arm64" "$android_apk" > SHA256SUMS
+          cat > "$RUNNER_TEMP/alpha-notes.md" <<'EOF'
+          Early test build of orlin tasks.
+
+          - **Windows:** Extract the ZIP for your architecture and open `orlin_tasks.exe` from the extracted folder. The executable is unsigned. Windows or your organisation's security policy may warn or block it.
+          - **Android:** Download and open the signed APK on your device. Android may ask you to allow installation from the source you used to open it. Installation requirements vary by device and region.
+          - **Checksums:** `SHA256SUMS` lists the SHA-256 digest of each download.
+          EOF
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --prerelease --title "orlin tasks $VERSION alpha" \
+            --notes-file "$RUNNER_TEMP/alpha-notes.md" \
+            "$windows_x64" "$windows_arm64" "$android_apk" SHA256SUMS
 
   windows:
     name: Windows ${{ matrix.arch }} signed bundle
     needs: preflight
+    if: needs.preflight.outputs.channel != 'alpha'
     strategy:
       fail-fast: false
       matrix:
@@ -134,30 +253,7 @@ jobs:
       - name: Force ARM64 Dart SDK and engine
         if: matrix.arch == 'arm64'
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:PROCESSOR_ARCHITECTURE -ne 'ARM64') {
-            throw "Expected a native ARM64 runner, got $env:PROCESSOR_ARCHITECTURE"
-          }
-          $flutterRoot = $env:FLUTTER_ROOT
-          if (-not $flutterRoot -or -not (Test-Path -LiteralPath "$flutterRoot\bin\internal\update_dart_sdk.ps1")) {
-            throw "Flutter SDK root is invalid: $flutterRoot"
-          }
-          Remove-Item -LiteralPath "$flutterRoot\bin\cache\engine-dart-sdk.stamp" -Force -ErrorAction SilentlyContinue
-          & "$flutterRoot\bin\internal\update_dart_sdk.ps1"
-          if ($LASTEXITCODE -ne 0) { throw 'ARM64 Dart SDK update failed' }
-          $dartVersion = & "$flutterRoot\bin\dart.bat" --version 2>&1 | Out-String
-          Write-Host $dartVersion
-          if ($dartVersion -notmatch 'windows_arm64') {
-            throw "Expected an ARM64 Dart SDK, got: $dartVersion"
-          }
-          # flutter-action installed an x64 SDK, including an x64
-          # flutter_tools.snapshot. Rebuild that snapshot with the native
-          # ARM64 Dart VM before invoking any Flutter command.
-          Remove-Item -LiteralPath "$flutterRoot\bin\cache\flutter_tools.snapshot" -Force -ErrorAction SilentlyContinue
-          Remove-Item -LiteralPath "$flutterRoot\bin\cache\flutter_tools.stamp" -Force -ErrorAction SilentlyContinue
-          & "$flutterRoot\bin\flutter.bat" precache --windows
-          if ($LASTEXITCODE -ne 0) { throw 'ARM64 Flutter engine precache failed' }
+        run: ./tool/release/prepare_windows_arm64.ps1
       - run: flutter pub get
       - run: >-
           flutter build windows --release
@@ -304,6 +400,7 @@ jobs:
   macos:
     name: macOS ${{ matrix.arch }} notarized DMG
     needs: preflight
+    if: needs.preflight.outputs.channel != 'alpha'
     strategy:
       fail-fast: false
       matrix:
@@ -370,6 +467,7 @@ jobs:
   ios:
     name: iOS App Store upload
     needs: preflight
+    if: needs.preflight.outputs.channel != 'alpha'
     runs-on: macos-15
     environment: ${{ needs.preflight.outputs.channel }}
     timeout-minutes: 90
@@ -451,6 +549,7 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: [preflight, android, windows, winget, windows_store, macos, ios]
+    if: needs.preflight.outputs.channel != 'alpha'
     runs-on: ubuntu-24.04
     environment: ${{ needs.preflight.outputs.channel }}
     permissions:
