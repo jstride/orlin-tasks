@@ -758,6 +758,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 taskCreationPreferences.eveningTime.minute,
               ),
             );
+            // The home FAB, and a phone's pushed list page, which seeds its
+            // own list.
+            void openNewTask([String? collectionId]) => _openTaskEditor(
+              filteredCollections,
+              dateTimeFormatter: dateTimeFormatter,
+              interpretTitle: buildQuickAddInterpreter(
+                formatter: dateTimeFormatter,
+                times: quickAddTimes,
+                defaultsToToday: false,
+              ),
+              initialCollectionId:
+                  collectionId ??
+                  _initialCollectionIdForNewTask(
+                    effectiveListsSelection,
+                    ambiguousNewTaskCollectionId,
+                  ),
+            );
             final content = _HomeDestinationView(
               accounts: accounts,
               collections: filteredCollections,
@@ -797,6 +814,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 dueAt: submission.dueAt,
                 dueIsDateOnly: submission.dueIsDateOnly,
               ),
+              onAddTask: openNewTask,
               bulkSelectionController: _bulkSelectionController,
               onBulkSchedule: (tasks) => _bulkScheduleTasks(
                 tasks,
@@ -982,19 +1000,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               syncState: syncState,
               onSyncNow: () => _syncNow(source: 'manual', showSnackBar: true),
               onOpenSyncSettings: _openSyncDetails,
-              onAddPressed: () => _openTaskEditor(
-                filteredCollections,
-                dateTimeFormatter: dateTimeFormatter,
-                interpretTitle: buildQuickAddInterpreter(
-                  formatter: dateTimeFormatter,
-                  times: quickAddTimes,
-                  defaultsToToday: false,
-                ),
-                initialCollectionId: _initialCollectionIdForNewTask(
-                  effectiveListsSelection,
-                  ambiguousNewTaskCollectionId,
-                ),
-              ),
+              onAddPressed: openNewTask,
               child: content,
             );
           },
@@ -3345,6 +3351,7 @@ class _HomeScaffold extends StatelessWidget {
 /// kept so the destinations below do not jump.
 class _AddTaskFab extends StatelessWidget {
   const _AddTaskFab({
+    super.key,
     required this.onPressed,
     this.selectionController,
     this.reserveSpace = false,
@@ -3548,205 +3555,204 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final actions = Row(
+      children: [
+        const Spacer(),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(
+          onPressed: _titleController.text.trim().isEmpty
+              ? null
+              : _save,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+
     return _PickerSurface(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 600),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Same header as the pickers: a role-tinted leading glyph and
-                // titleLarge. Cancel is the dismiss — no close X.
-                Row(
-                  children: [
-                    Icon(
-                      _isEditing ? Symbols.edit : Symbols.add_task,
-                      color: colorScheme.primary,
-                      weight: 400,
-                      fill: 0,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        _isEditing ? 'Edit task' : 'New task',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                TextFormField(
-                  controller: _titleController,
-                  autofocus: true,
-                  onChanged: _titleChanged,
-                  textInputAction: TextInputAction.done,
-                  onFieldSubmitted: (_) => _save(),
-                  style: Theme.of(context).textTheme.headlineMedium,
-                  decoration: _taskEditorFieldDecoration(
-                    context,
-                    hintText: 'Task title',
+      maxWidth: 600,
+      actions: actions,
+      child: Padding(
+        padding: _pickerContentPadding,
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Same header as the pickers: a role-tinted leading glyph and
+              // titleLarge. Cancel is the dismiss — no close X.
+              Row(
+                children: [
+                  Icon(
+                    _isEditing ? Symbols.edit : Symbols.add_task,
+                    color: colorScheme.primary,
+                    weight: 400,
+                    fill: 0,
                   ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Enter a task title.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 22),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    _TaskEditorFieldChip(
-                      icon: Symbols.event,
-                      label: _dueDateLabel(),
-                      isSelected: _dueDateController.text.isNotEmpty,
-                      onPressed: _showDueDialog,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      _isEditing ? 'Edit task' : 'New task',
+                      style: Theme.of(context).textTheme.titleLarge,
                     ),
-                    if (_typedDue?.dueLabel case final label?)
-                      QuickAddDueChip(label: label, onDismissed: _keepTitleText),
-                    _TaskEditorFieldChip(
-                      icon: Symbols.loop,
-                      label: _recurrenceLabel(_recurrenceRule),
-                      isSelected: _recurrenceRule != null,
-                      onPressed: _showRecurrenceMenu,
-                    ),
-                    _TaskEditorFieldChip(
-                      icon: Symbols.notifications,
-                      label: _reminderLabel(),
-                      isSelected: _reminderController.text.trim().isNotEmpty,
-                      onPressed: _showReminderDialog,
-                    ),
-                    _TaskEditorFieldChip(
-                      icon: Symbols.flag,
-                      label: _priority == null
-                          ? 'Priority'
-                          : _priorityLabels[_priority] ?? 'Priority $_priority',
-                      isSelected: _priority != null,
-                      onPressed: _showPriorityMenu,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                DropdownButtonFormField<String>(
-                  initialValue: _collectionId,
-                  decoration: _taskEditorFieldDecoration(
-                    context,
-                    // A list is identified by its colour dot everywhere else
-                    // (rows, chips, Lists), so the field leads with the
-                    // selected list's dot rather than a generic glyph.
-                    prefixIcon: Center(
-                      widthFactor: 1,
-                      child: _IdentityDot(
-                        key: const ValueKey('task-editor-list-dot'),
-                        color: _collectionColor(colorScheme, _collectionId),
-                      ),
-                    ),
-                    labelText: 'List',
                   ),
-                  items: [
-                    for (final collection in widget.collections)
-                      DropdownMenuItem(
-                        value: collection.collectionId,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _IdentityDot(
-                              color: _collectionColor(
-                                colorScheme,
-                                collection.collectionId,
-                              ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _titleController,
+                autofocus: true,
+                onChanged: _titleChanged,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _save(),
+                style: Theme.of(context).textTheme.headlineMedium,
+                decoration: _taskEditorFieldDecoration(
+                  context,
+                  hintText: 'Task title',
+                ),
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Enter a task title.';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 22),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  _TaskEditorFieldChip(
+                    icon: Symbols.event,
+                    label: _dueDateLabel(),
+                    isSelected: _dueDateController.text.isNotEmpty,
+                    onPressed: _showDueDialog,
+                  ),
+                  if (_typedDue?.dueLabel case final label?)
+                    QuickAddDueChip(label: label, onDismissed: _keepTitleText),
+                  _TaskEditorFieldChip(
+                    icon: Symbols.loop,
+                    label: _recurrenceLabel(_recurrenceRule),
+                    isSelected: _recurrenceRule != null,
+                    onPressed: _showRecurrenceMenu,
+                  ),
+                  _TaskEditorFieldChip(
+                    icon: Symbols.notifications,
+                    label: _reminderLabel(),
+                    isSelected: _reminderController.text.trim().isNotEmpty,
+                    onPressed: _showReminderDialog,
+                  ),
+                  _TaskEditorFieldChip(
+                    icon: Symbols.flag,
+                    label: _priority == null
+                        ? 'Priority'
+                        : _priorityLabels[_priority] ?? 'Priority $_priority',
+                    isSelected: _priority != null,
+                    onPressed: _showPriorityMenu,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              DropdownButtonFormField<String>(
+                initialValue: _collectionId,
+                decoration: _taskEditorFieldDecoration(
+                  context,
+                  // A list is identified by its colour dot everywhere else
+                  // (rows, chips, Lists), so the field leads with the
+                  // selected list's dot rather than a generic glyph.
+                  prefixIcon: Center(
+                    widthFactor: 1,
+                    child: _IdentityDot(
+                      key: const ValueKey('task-editor-list-dot'),
+                      color: _collectionColor(colorScheme, _collectionId),
+                    ),
+                  ),
+                  labelText: 'List',
+                ),
+                items: [
+                  for (final collection in widget.collections)
+                    DropdownMenuItem(
+                      value: collection.collectionId,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _IdentityDot(
+                            color: _collectionColor(
+                              colorScheme,
+                              collection.collectionId,
                             ),
-                            const SizedBox(width: 12),
-                            Flexible(
-                              child: Text(
-                                collection.displayName,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+                          ),
+                          const SizedBox(width: 12),
+                          Flexible(
+                            child: Text(
+                              collection.displayName,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                  ],
-                  selectedItemBuilder: (context) => [
-                    for (final collection in widget.collections)
-                      Text(collection.displayName),
-                  ],
-                  onChanged: (value) {
-                    if (value == null) {
-                      return;
-                    }
-                    setState(() {
-                      _collectionId = value;
-                    });
-                  },
+                    ),
+                ],
+                selectedItemBuilder: (context) => [
+                  for (final collection in widget.collections)
+                    Text(collection.displayName),
+                ],
+                onChanged: (value) {
+                  if (value == null) {
+                    return;
+                  }
+                  setState(() {
+                    _collectionId = value;
+                  });
+                },
+              ),
+              const SizedBox(height: 22),
+              TextFormField(
+                controller: _notesController,
+                minLines: 3,
+                maxLines: 5,
+                textInputAction: TextInputAction.newline,
+                decoration: _taskEditorFieldDecoration(
+                  context,
+                  labelText: 'Add notes',
+                  alignLabelWithHint: true,
                 ),
-                const SizedBox(height: 22),
-                TextFormField(
-                  controller: _notesController,
-                  minLines: 3,
-                  maxLines: 5,
-                  textInputAction: TextInputAction.newline,
-                  decoration: _taskEditorFieldDecoration(
-                    context,
-                    labelText: 'Add notes',
-                    alignLabelWithHint: true,
-                  ),
-                ),
-                const SizedBox(height: 28),
-                Row(
+              ),
+              Offstage(
+                child: Column(
                   children: [
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Cancel'),
+                    TextFormField(
+                      controller: _dueDateController,
+                      validator: (value) {
+                        if (value == null || value.trim().isEmpty) {
+                          return null;
+                        }
+                        if (_parseDateOrDateTime(value) == null) {
+                          return 'Choose a valid date.';
+                        }
+                        return null;
+                      },
                     ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: _titleController.text.trim().isEmpty
-                          ? null
-                          : _save,
-                      child: const Text('Save'),
+                    TextFormField(
+                      controller: _reminderController,
+                      validator: (value) {
+                        if (value == null || value.trim().isEmpty) {
+                          return null;
+                        }
+                        if (_parseDateTime(value) == null) {
+                          return 'Choose a valid reminder time.';
+                        }
+                        return null;
+                      },
                     ),
                   ],
                 ),
-                Offstage(
-                  child: Column(
-                    children: [
-                      TextFormField(
-                        controller: _dueDateController,
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return null;
-                          }
-                          if (_parseDateOrDateTime(value) == null) {
-                            return 'Choose a valid date.';
-                          }
-                          return null;
-                        },
-                      ),
-                      TextFormField(
-                        controller: _reminderController,
-                        validator: (value) {
-                          if (value == null || value.trim().isEmpty) {
-                            return null;
-                          }
-                          if (_parseDateTime(value) == null) {
-                            return 'Choose a valid reminder time.';
-                          }
-                          return null;
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -4204,20 +4210,96 @@ Future<T?> _showPickerSurface<T>({
   );
 }
 
+/// A picker's content padding: the surface's 24dp margin on three sides; the
+/// pinned actions below supply the gap above them.
+const _pickerContentPadding = EdgeInsets.fromLTRB(24, 24, 24, 0);
+
 /// The surface behind a picker: the standard `Dialog` or, inside
 /// [_showPickerSurface]'s sheet, a `surfaceContainerLow` bottom sheet with the
-/// drag handle that lifts above the keyboard and scrolls when it must.
-class _PickerSurface extends StatelessWidget {
-  const _PickerSurface({required this.child});
+/// drag handle that lifts above the keyboard.
+///
+/// The content scrolls when it must (a short window, a rotated phone, a large
+/// text size) while [actions] stay pinned at the bottom, so Save is always on
+/// screen; a divider marks the edge while more content waits below
+/// (DESIGN.md §pickers).
+class _PickerSurface extends StatefulWidget {
+  const _PickerSurface({
+    required this.child,
+    required this.actions,
+    required this.maxWidth,
+  });
 
   final Widget child;
+  final Widget actions;
+  final double maxWidth;
+
+  @override
+  State<_PickerSurface> createState() => _PickerSurfaceState();
+}
+
+class _PickerSurfaceState extends State<_PickerSurface> {
+  bool _contentBelow = false;
+
+  bool _updateContentBelow(ScrollMetrics metrics) {
+    if (metrics.axis != Axis.vertical) {
+      return false;
+    }
+    final contentBelow = metrics.extentAfter > 0;
+    if (contentBelow != _contentBelow) {
+      setState(() => _contentBelow = contentBelow);
+    }
+    return false;
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (!_PickerSheetScope.isSheet(context)) {
-      return Dialog(insetPadding: const EdgeInsets.all(24), child: child);
-    }
     final colorScheme = Theme.of(context).colorScheme;
+    final isSheet = _PickerSheetScope.isSheet(context);
+    final body = ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: widget.maxWidth),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (isSheet) const _SheetDragHandle(),
+          Flexible(
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: (notification) =>
+                  notification.depth == 0 &&
+                  _updateContentBelow(notification.metrics),
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) =>
+                    notification.depth == 0 &&
+                    _updateContentBelow(notification.metrics),
+                child: SingleChildScrollView(
+                  key: const ValueKey('picker-content-scroll'),
+                  child: widget.child,
+                ),
+              ),
+            ),
+          ),
+          // The divider shows only while content waits below; its 1dp is
+          // always reserved, so showing it never changes what fits.
+          if (_contentBelow)
+            Divider(
+              key: const ValueKey('picker-actions-divider'),
+              height: 1,
+              thickness: 1,
+              color: colorScheme.outlineVariant,
+            )
+          else
+            const SizedBox(height: 1),
+          Padding(
+            key: const ValueKey('picker-actions'),
+            padding: const EdgeInsets.fromLTRB(24, 23, 24, 24),
+            child: widget.actions,
+          ),
+        ],
+      ),
+    );
+    if (!isSheet) {
+      return Dialog(insetPadding: const EdgeInsets.all(24), child: body);
+    }
     return AnimatedPadding(
       duration: OrlinMotion.state,
       curve: OrlinMotion.curve,
@@ -4229,16 +4311,7 @@ class _PickerSurface extends StatelessWidget {
           top: Radius.circular(OrlinRadii.xl),
         ),
         clipBehavior: Clip.antiAlias,
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const _SheetDragHandle(),
-              Flexible(child: SingleChildScrollView(child: child)),
-            ],
-          ),
-        ),
+        child: SafeArea(top: false, child: body),
       ),
     );
   }
@@ -4272,6 +4345,10 @@ class _SchedulePickerDialog extends ConsumerStatefulWidget {
 
 class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
   static const _timeStepMinutes = 5;
+
+  /// The calendar and time sit side by side once the content is this wide
+  /// (a 280dp calendar beside the 244dp time column); narrower, they stack.
+  static const _scheduleSideBySideMinWidth = 560.0;
 
   late DateTime _visibleMonth;
   late DateTime _selectedDate;
@@ -4330,60 +4407,81 @@ class _SchedulePickerDialogState extends ConsumerState<_SchedulePickerDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final saveAndCancel = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_selectedChoice),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+    // Clear date sits apart on the leading edge; where the three buttons do
+    // not fit on one line (a large text size), they stack at the end.
+    final actions = OverflowBar(
+      alignment: widget.allowClear
+          ? MainAxisAlignment.spaceBetween
+          : MainAxisAlignment.end,
+      overflowAlignment: OverflowBarAlignment.end,
+      overflowSpacing: 8,
+      children: [
+        if (widget.allowClear)
+          TextButton.icon(
+            onPressed: () =>
+                Navigator.of(context).pop(const _ScheduleChoice.cleared()),
+            icon: const Icon(Symbols.event_busy),
+            label: const Text('Clear date'),
+          ),
+        saveAndCancel,
+      ],
+    );
+
     return _PickerSurface(
+      maxWidth: 744,
+      actions: actions,
       child: _UnfocusOnPointerDown(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 744),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _PickerHeader(
-                  icon: Symbols.event,
-                  title: widget.title,
-                  subtitle: widget.taskTitle,
-                ),
-                const SizedBox(height: 16),
-                if (_isCompactWidth(MediaQuery.sizeOf(context).width)) ...[
-                  _calendar(context),
-                  const SizedBox(height: 24),
-                  _timeControls(context),
-                ] else
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: _calendar(context)),
-                      const SizedBox(width: 36),
-                      SizedBox(width: 244, child: _timeControls(context)),
-                    ],
-                  ),
-                const SizedBox(height: 24),
-                Row(
-                  children: [
-                    if (widget.allowClear)
-                      TextButton.icon(
-                        onPressed: () =>
-                            Navigator.of(context)
-                                .pop(const _ScheduleChoice.cleared()),
-                        icon: const Icon(Symbols.event_busy),
-                        label: const Text('Clear date'),
+        child: Padding(
+          padding: _pickerContentPadding,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _PickerHeader(
+                icon: Symbols.event,
+                title: widget.title,
+                subtitle: widget.taskTitle,
+              ),
+              const SizedBox(height: 16),
+              // Laid out by the surface's own width, not the window's, so a
+              // picker opened before the phone rotates still fits after it.
+              LayoutBuilder(
+                builder: (context, constraints) =>
+                    constraints.maxWidth < _scheduleSideBySideMinWidth
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _calendar(context),
+                          const SizedBox(height: 24),
+                          _timeControls(context),
+                        ],
+                      )
+                    : Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: _calendar(context)),
+                          const SizedBox(width: 36),
+                          SizedBox(
+                            width: 244,
+                            child: _timeControls(context),
+                          ),
+                        ],
                       ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Cancel'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: () =>
-                          Navigator.of(context).pop(_selectedChoice),
-                      child: const Text('Save'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -4828,96 +4926,95 @@ class _ReminderPickerDialogState extends ConsumerState<_ReminderPickerDialog> {
     final dueAt = widget.dueAt;
     final result = _result;
 
+    final actions = Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
+    );
+
     return _PickerSurface(
+      maxWidth: 420,
+      actions: actions,
       child: _UnfocusOnPointerDown(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Padding(
-            key: const ValueKey('reminder-dialog-content'),
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _PickerHeader(
-                  icon: Symbols.notifications,
-                  title: 'Reminder',
-                  subtitle: widget.taskTitle,
-                ),
-                const SizedBox(height: 16),
-                // An M3 exposed dropdown: the menu opens below the field, as wide
-                // as the field, on the same surface and corner as the app's menus.
-                DropdownMenu<int>(
-                  key: const ValueKey('reminder-dropdown'),
-                  initialSelection: _choice,
-                  expandedInsets: EdgeInsets.zero,
-                  requestFocusOnTap: false,
-                  label: const Text('Remind me'),
-                  menuHeight: 320,
-                  menuStyle: MenuStyle(
-                    backgroundColor: WidgetStatePropertyAll(
-                      theme.colorScheme.surfaceContainer,
+        child: Padding(
+          key: const ValueKey('reminder-dialog-content'),
+          padding: _pickerContentPadding,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _PickerHeader(
+                icon: Symbols.notifications,
+                title: 'Reminder',
+                subtitle: widget.taskTitle,
+              ),
+              const SizedBox(height: 16),
+              // An M3 exposed dropdown: the menu opens below the field, as wide
+              // as the field, on the same surface and corner as the app's menus.
+              DropdownMenu<int>(
+                key: const ValueKey('reminder-dropdown'),
+                initialSelection: _choice,
+                expandedInsets: EdgeInsets.zero,
+                requestFocusOnTap: false,
+                label: const Text('Remind me'),
+                menuHeight: 320,
+                menuStyle: MenuStyle(
+                  backgroundColor: WidgetStatePropertyAll(
+                    theme.colorScheme.surfaceContainer,
+                  ),
+                  elevation: const WidgetStatePropertyAll(0),
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(OrlinRadii.md),
                     ),
-                    elevation: const WidgetStatePropertyAll(0),
-                    shape: WidgetStatePropertyAll(
-                      RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(OrlinRadii.md),
+                  ),
+                ),
+                dropdownMenuEntries: [
+                  const DropdownMenuEntry(value: _none, label: 'No reminder'),
+                  if (_canUseLead)
+                    for (final lead in reminderLeadPresets)
+                      DropdownMenuEntry(
+                        value: lead.inMinutes,
+                        label: reminderLeadLabel(lead)!,
                       ),
-                    ),
+                  const DropdownMenuEntry(
+                    value: _custom,
+                    label: 'Custom date and time',
                   ),
-                  dropdownMenuEntries: [
-                    const DropdownMenuEntry(value: _none, label: 'No reminder'),
-                    if (_canUseLead)
-                      for (final lead in reminderLeadPresets)
-                        DropdownMenuEntry(
-                          value: lead.inMinutes,
-                          label: reminderLeadLabel(lead)!,
-                        ),
-                    const DropdownMenuEntry(
-                      value: _custom,
-                      label: 'Custom date and time',
-                    ),
-                  ],
-                  onSelected: (value) {
-                    if (value != null) {
-                      _select(value);
-                    }
-                  },
-                ),
-                const SizedBox(height: 12),
-                if (!_canUseLead)
-                  Text(
-                    key: const ValueKey('reminder-needs-due-time'),
-                    dueAt == null
-                        ? 'Add a due date and time to set a reminder before it.'
-                        : 'Add a due time to set a reminder before it.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  )
-                else if (_choice >= 0 && result != null)
-                  Text(
-                    key: const ValueKey('reminder-resulting-time'),
-                    'Reminds you ${formatter.formatHumanDateTime(result)}',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                ],
+                onSelected: (value) {
+                  if (value != null) {
+                    _select(value);
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              if (!_canUseLead)
+                Text(
+                  key: const ValueKey('reminder-needs-due-time'),
+                  dueAt == null
+                      ? 'Add a due date and time to set a reminder before it.'
+                      : 'Add a due time to set a reminder before it.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
-                if (_choice == _custom) _customControls(context),
-                const SizedBox(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Cancel'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(onPressed: _save, child: const Text('Save')),
-                  ],
+                )
+              else if (_choice >= 0 && result != null)
+                Text(
+                  key: const ValueKey('reminder-resulting-time'),
+                  'Reminds you ${formatter.formatHumanDateTime(result)}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
-              ],
-            ),
+              if (_choice == _custom) _customControls(context),
+            ],
           ),
         ),
       ),
@@ -5064,129 +5161,128 @@ class _RemovedListDialogState extends State<_RemovedListDialog> {
     final colorScheme = theme.colorScheme;
     final canMove = widget.otherLists.isNotEmpty;
 
+    final actions = OverflowBar(
+      alignment: MainAxisAlignment.end,
+      spacing: 8,
+      overflowSpacing: 8,
+      children: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Decide later'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(
+            _delete
+                ? const _RemovedListChoice.delete()
+                : _RemovedListChoice.move(_target!),
+          ),
+          child: Text(
+            !_delete
+                ? 'Move tasks'
+                : _isEmpty
+                ? 'Remove list'
+                : 'Delete…',
+          ),
+        ),
+      ],
+    );
+
     return _PickerSurface(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Padding(
-          key: const ValueKey('removed-list-dialog'),
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _PickerHeader(
-                icon: Symbols.cloud_off,
-                title: 'List removed',
-                // The paragraph names the list, so the subtitle is only used to
-                // count lists when several are asked about one after another.
-                subtitle: widget.total > 1
-                    ? '${widget.position} of ${widget.total}'
-                    : '',
-              ),
-              const SizedBox(height: 16),
-              Text(_summary, style: theme.textTheme.bodyMedium),
-              if (!_isEmpty) const SizedBox(height: 16),
-              if (!_isEmpty && canMove) ...[
-                _DialogOptionRow(
-                  key: const ValueKey('removed-list-option-move'),
-                  onTap: () => setState(() => _delete = false),
-                  leading: _SelectionIndicator(selected: !_delete),
-                  child: Text(
-                    'Move the tasks to another list',
-                    style: theme.textTheme.titleMedium,
-                  ),
+      maxWidth: 440,
+      actions: actions,
+      child: Padding(
+        key: const ValueKey('removed-list-dialog'),
+        padding: _pickerContentPadding,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _PickerHeader(
+              icon: Symbols.cloud_off,
+              title: 'List removed',
+              // The paragraph names the list, so the subtitle is only used to
+              // count lists when several are asked about one after another.
+              subtitle: widget.total > 1
+                  ? '${widget.position} of ${widget.total}'
+                  : '',
+            ),
+            const SizedBox(height: 16),
+            Text(_summary, style: theme.textTheme.bodyMedium),
+            if (!_isEmpty) const SizedBox(height: 16),
+            if (!_isEmpty && canMove) ...[
+              _DialogOptionRow(
+                key: const ValueKey('removed-list-option-move'),
+                onTap: () => setState(() => _delete = false),
+                leading: _SelectionIndicator(selected: !_delete),
+                child: Text(
+                  'Move the tasks to another list',
+                  style: theme.textTheme.titleMedium,
                 ),
-                if (!_delete)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(60, 4, 12, 8),
-                    child: DropdownMenu<String>(
-                      key: const ValueKey('removed-list-target'),
-                      initialSelection: _target?.collectionId,
-                      expandedInsets: EdgeInsets.zero,
-                      requestFocusOnTap: false,
-                      label: const Text('Move to'),
-                      menuHeight: 280,
-                      menuStyle: MenuStyle(
-                        backgroundColor: WidgetStatePropertyAll(
-                          colorScheme.surfaceContainer,
-                        ),
-                        elevation: const WidgetStatePropertyAll(0),
-                        shape: WidgetStatePropertyAll(
-                          RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(OrlinRadii.md),
-                          ),
+              ),
+              if (!_delete)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(60, 4, 12, 8),
+                  child: DropdownMenu<String>(
+                    key: const ValueKey('removed-list-target'),
+                    initialSelection: _target?.collectionId,
+                    expandedInsets: EdgeInsets.zero,
+                    requestFocusOnTap: false,
+                    label: const Text('Move to'),
+                    menuHeight: 280,
+                    menuStyle: MenuStyle(
+                      backgroundColor: WidgetStatePropertyAll(
+                        colorScheme.surfaceContainer,
+                      ),
+                      elevation: const WidgetStatePropertyAll(0),
+                      shape: WidgetStatePropertyAll(
+                        RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(OrlinRadii.md),
                         ),
                       ),
-                      dropdownMenuEntries: [
-                        for (final list in widget.otherLists)
-                          DropdownMenuEntry(
-                            value: list.collectionId,
-                            label: list.displayName,
-                          ),
-                      ],
-                      onSelected: (id) {
-                        if (id == null) {
-                          return;
-                        }
-                        setState(() {
-                          _target = widget.otherLists.firstWhere(
-                            (list) => list.collectionId == id,
-                          );
-                        });
-                      },
                     ),
-                  ),
-              ] else if (!_isEmpty)
-                Padding(
-                  key: const ValueKey('removed-list-no-other-list'),
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    'There is no other list to move them to.',
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
+                    dropdownMenuEntries: [
+                      for (final list in widget.otherLists)
+                        DropdownMenuEntry(
+                          value: list.collectionId,
+                          label: list.displayName,
+                        ),
+                    ],
+                    onSelected: (id) {
+                      if (id == null) {
+                        return;
+                      }
+                      setState(() {
+                        _target = widget.otherLists.firstWhere(
+                          (list) => list.collectionId == id,
+                        );
+                      });
+                    },
                   ),
                 ),
-              if (!_isEmpty)
-                _DialogOptionRow(
-                  key: const ValueKey('removed-list-option-delete'),
-                  onTap: () => setState(() => _delete = true),
-                  leading: _SelectionIndicator(selected: _delete),
-                  child: Text(
-                    'Delete the list and its tasks from this device',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: colorScheme.error,
-                    ),
+            ] else if (!_isEmpty)
+              Padding(
+                key: const ValueKey('removed-list-no-other-list'),
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'There is no other list to move them to.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
                   ),
                 ),
-              const SizedBox(height: 24),
-              OverflowBar(
-                alignment: MainAxisAlignment.end,
-                spacing: 8,
-                overflowSpacing: 8,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Decide later'),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.of(context).pop(
-                      _delete
-                          ? const _RemovedListChoice.delete()
-                          : _RemovedListChoice.move(_target!),
-                    ),
-                    child: Text(
-                      !_delete
-                          ? 'Move tasks'
-                          : _isEmpty
-                          ? 'Remove list'
-                          : 'Delete…',
-                    ),
-                  ),
-                ],
               ),
-            ],
-          ),
+            if (!_isEmpty)
+              _DialogOptionRow(
+                key: const ValueKey('removed-list-option-delete'),
+                onTap: () => setState(() => _delete = true),
+                leading: _SelectionIndicator(selected: _delete),
+                child: Text(
+                  'Delete the list and its tasks from this device',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: colorScheme.error,
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -5292,74 +5388,73 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final actions = Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop(_dialogCancelledString),
+          child: const Text('Cancel'),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(
+          onPressed: _isValid
+              ? () => Navigator.of(context).pop(_buildRule())
+              : null,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+
     return _PickerSurface(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Padding(
-          key: const ValueKey('repeat-dialog-content'),
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _PickerHeader(
-                icon: Symbols.loop,
-                title: 'Repeat',
-                subtitle: widget.taskTitle,
-              ),
-              const SizedBox(height: 16),
+      maxWidth: 560,
+      actions: actions,
+      child: Padding(
+        key: const ValueKey('repeat-dialog-content'),
+        padding: _pickerContentPadding,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _PickerHeader(
+              icon: Symbols.loop,
+              title: 'Repeat',
+              subtitle: widget.taskTitle,
+            ),
+            const SizedBox(height: 16),
+            _RepeatOption(
+              label: 'Does not repeat',
+              value: _dialogClearedString,
+              groupValue: _frequency == null
+                  ? _dialogClearedString
+                  : _frequency!,
+              onChanged: (_) => setState(() => _frequency = null),
+            ),
+            for (final frequency in _frequencies) ...[
               _RepeatOption(
-                label: 'Does not repeat',
-                value: _dialogClearedString,
-                groupValue: _frequency == null
-                    ? _dialogClearedString
-                    : _frequency!,
-                onChanged: (_) => setState(() => _frequency = null),
+                label: frequency.$2,
+                value: frequency.$1,
+                groupValue: _frequency ?? _dialogClearedString,
+                onChanged: (value) => setState(() => _frequency = value),
               ),
-              for (final frequency in _frequencies) ...[
-                _RepeatOption(
-                  label: frequency.$2,
-                  value: frequency.$1,
-                  groupValue: _frequency ?? _dialogClearedString,
-                  onChanged: (value) => setState(() => _frequency = value),
+              if (_frequency == frequency.$1)
+                _RepeatDetails(
+                  frequency: frequency.$1,
+                  intervalController: _intervalController,
+                  occurrenceController: _occurrenceController,
+                  selectedWeekdays: _weekdays,
+                  repeatEnd: _repeatEnd,
+                  endDate: _endDate,
+                  dateTimeFormatter: widget.dateTimeFormatter,
+                  onIntervalChanged: (_) => setState(() {}),
+                  onOccurrenceChanged: (_) => setState(() {}),
+                  onWeekdayToggled: _toggleWeekday,
+                  onRepeatEndChanged: (value) =>
+                      setState(() => _repeatEnd = value),
+                  onEndDatePressed: _pickEndDate,
                 ),
-                if (_frequency == frequency.$1)
-                  _RepeatDetails(
-                    frequency: frequency.$1,
-                    intervalController: _intervalController,
-                    occurrenceController: _occurrenceController,
-                    selectedWeekdays: _weekdays,
-                    repeatEnd: _repeatEnd,
-                    endDate: _endDate,
-                    dateTimeFormatter: widget.dateTimeFormatter,
-                    onIntervalChanged: (_) => setState(() {}),
-                    onOccurrenceChanged: (_) => setState(() {}),
-                    onWeekdayToggled: _toggleWeekday,
-                    onRepeatEndChanged: (value) =>
-                        setState(() => _repeatEnd = value),
-                    onEndDatePressed: _pickEndDate,
-                  ),
-              ],
-              const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () =>
-                        Navigator.of(context).pop(_dialogCancelledString),
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: _isValid
-                        ? () => Navigator.of(context).pop(_buildRule())
-                        : null,
-                    child: const Text('Save'),
-                  ),
-                ],
-              ),
             ],
-          ),
+          ],
         ),
       ),
     );
@@ -5577,87 +5672,86 @@ class _PriorityPickerDialogState extends State<_PriorityPickerDialog> {
     final colorScheme = Theme.of(context).colorScheme;
     final orlinColors = _orlinColorsFor(context);
 
+    final actions = Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        TextButton(
+          onPressed: () =>
+              Navigator.of(context).pop(_dialogCancelledPriority),
+          child: const Text('Cancel'),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_selection),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+
     return _PickerSurface(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 500),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _PickerHeader(
-                icon: Symbols.flag,
-                title: 'Priority',
-                subtitle: widget.taskTitle,
-              ),
-              const SizedBox(height: 16),
-              _PriorityOption(
-                value: _dialogClearedPriority,
-                title: 'None',
-                subtitle: 'No priority',
-                iconBackgroundColor: colorScheme.surfaceContainerHigh,
-                iconColor: colorScheme.onSurfaceVariant,
-                showIcon: false,
-                selectedValue: _selection,
-                onSelected: _setSelection,
-              ),
-              _PriorityOption(
-                value: 9,
-                title: 'Low',
-                subtitle: 'Nice to finish',
-                iconBackgroundColor: colorScheme.primaryContainer,
-                iconColor: _priorityFlagAccentColor(
-                  priority: 9,
-                  colorScheme: colorScheme,
-                  orlinColors: orlinColors,
-                )!,
-                selectedValue: _selection,
-                onSelected: _setSelection,
-              ),
-              _PriorityOption(
-                value: 5,
-                title: 'Medium',
-                subtitle: 'Should do soon',
-                iconBackgroundColor: orlinColors.warningContainer,
-                iconColor: _priorityFlagAccentColor(
-                  priority: 5,
-                  colorScheme: colorScheme,
-                  orlinColors: orlinColors,
-                )!,
-                selectedValue: _selection,
-                onSelected: _setSelection,
-              ),
-              _PriorityOption(
-                value: 1,
-                title: 'High',
-                subtitle: 'Do this first',
-                iconBackgroundColor: colorScheme.errorContainer,
-                iconColor: _priorityFlagAccentColor(
-                  priority: 1,
-                  colorScheme: colorScheme,
-                  orlinColors: orlinColors,
-                )!,
-                selectedValue: _selection,
-                onSelected: _setSelection,
-              ),
-              const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () =>
-                        Navigator.of(context).pop(_dialogCancelledPriority),
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: () => Navigator.of(context).pop(_selection),
-                    child: const Text('Save'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+      maxWidth: 500,
+      actions: actions,
+      child: Padding(
+        padding: _pickerContentPadding,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _PickerHeader(
+              icon: Symbols.flag,
+              title: 'Priority',
+              subtitle: widget.taskTitle,
+            ),
+            const SizedBox(height: 16),
+            _PriorityOption(
+              value: _dialogClearedPriority,
+              title: 'None',
+              subtitle: 'No priority',
+              iconBackgroundColor: colorScheme.surfaceContainerHigh,
+              iconColor: colorScheme.onSurfaceVariant,
+              showIcon: false,
+              selectedValue: _selection,
+              onSelected: _setSelection,
+            ),
+            _PriorityOption(
+              value: 9,
+              title: 'Low',
+              subtitle: 'Nice to finish',
+              iconBackgroundColor: colorScheme.primaryContainer,
+              iconColor: _priorityFlagAccentColor(
+                priority: 9,
+                colorScheme: colorScheme,
+                orlinColors: orlinColors,
+              )!,
+              selectedValue: _selection,
+              onSelected: _setSelection,
+            ),
+            _PriorityOption(
+              value: 5,
+              title: 'Medium',
+              subtitle: 'Should do soon',
+              iconBackgroundColor: orlinColors.warningContainer,
+              iconColor: _priorityFlagAccentColor(
+                priority: 5,
+                colorScheme: colorScheme,
+                orlinColors: orlinColors,
+              )!,
+              selectedValue: _selection,
+              onSelected: _setSelection,
+            ),
+            _PriorityOption(
+              value: 1,
+              title: 'High',
+              subtitle: 'Do this first',
+              iconBackgroundColor: colorScheme.errorContainer,
+              iconColor: _priorityFlagAccentColor(
+                priority: 1,
+                colorScheme: colorScheme,
+                orlinColors: orlinColors,
+              )!,
+              selectedValue: _selection,
+              onSelected: _setSelection,
+            ),
+          ],
         ),
       ),
     );
@@ -5706,61 +5800,60 @@ class _TaskListPickerDialogState extends ConsumerState<_TaskListPickerDialog> {
         ref.watch(calendarColorPreferencesControllerProvider).value ??
         const CalendarColorPreferences();
 
+    final actions = Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        const SizedBox(width: 8),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_selection),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+
     return _PickerSurface(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 500),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _PickerHeader(
-                icon: Symbols.list_alt,
-                title: 'List',
-                subtitle: widget.taskTitle,
-              ),
-              const SizedBox(height: 16),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 360),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: widget.collections.length,
-                  itemBuilder: (context, index) {
-                    final collection = widget.collections[index];
-                    return _TaskListOption(
+      maxWidth: 500,
+      actions: actions,
+      child: Padding(
+        padding: _pickerContentPadding,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _PickerHeader(
+              icon: Symbols.list_alt,
+              title: 'List',
+              subtitle: widget.taskTitle,
+            ),
+            const SizedBox(height: 16),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 360),
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: widget.collections.length,
+                itemBuilder: (context, index) {
+                  final collection = widget.collections[index];
+                  return _TaskListOption(
+                    collection: collection,
+                    tileColors: tileColorsForCollection(
+                      colorScheme: colorScheme,
                       collection: collection,
-                      tileColors: tileColorsForCollection(
-                        colorScheme: colorScheme,
-                        collection: collection,
-                        fallbackIndex: widget
-                            .collectionColorIndices[collection.collectionId]!,
-                        muteToTheme: colorPreferences.muteToTheme,
-                      ),
-                      selected: collection.collectionId == _selection,
-                      onSelected: () => setState(() {
-                        _selection = collection.collectionId;
-                      }),
-                    );
-                  },
-                ),
+                      fallbackIndex: widget
+                          .collectionColorIndices[collection.collectionId]!,
+                      muteToTheme: colorPreferences.muteToTheme,
+                    ),
+                    selected: collection.collectionId == _selection,
+                    onSelected: () => setState(() {
+                      _selection = collection.collectionId;
+                    }),
+                  );
+                },
               ),
-              const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: () => Navigator.of(context).pop(_selection),
-                    child: const Text('Save'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -7365,6 +7458,7 @@ class _HomeDestinationView extends StatelessWidget {
     required this.quickAddCollectionId,
     required this.onQuickAdd,
     required this.quickAddInterpreter,
+    required this.onAddTask,
     required this.bulkSelectionController,
     required this.onBulkSchedule,
     required this.onBulkMove,
@@ -7447,6 +7541,9 @@ class _HomeDestinationView extends StatelessWidget {
   )
   onQuickAdd;
   final QuickAddInterpreter quickAddInterpreter;
+
+  /// Opens New task, seeded with a list when one is given.
+  final void Function([String? collectionId]) onAddTask;
   final _BulkSelectionController bulkSelectionController;
   final Future<void> Function(List<Task> tasks) onBulkSchedule;
   final Future<void> Function(List<Task> tasks) onBulkMove;
@@ -7581,6 +7678,7 @@ class _HomeDestinationView extends StatelessWidget {
           quickAddCollectionId: quickAddCollectionId,
           onQuickAdd: onQuickAdd,
           quickAddInterpreter: quickAddInterpreter,
+          onAddTask: onAddTask,
           onTaskSelected: onTaskSelected,
           onTaskSelectionCleared: onTaskSelectionCleared,
           onTaskListEdited: onTaskListEdited,
@@ -9621,6 +9719,7 @@ class _ListsHome extends StatelessWidget {
     required this.quickAddCollectionId,
     required this.onQuickAdd,
     required this.quickAddInterpreter,
+    required this.onAddTask,
     required this.onTaskSelected,
     required this.onTaskSelectionCleared,
     required this.onTaskListEdited,
@@ -9670,6 +9769,7 @@ class _ListsHome extends StatelessWidget {
   )
   onQuickAdd;
   final QuickAddInterpreter quickAddInterpreter;
+  final void Function([String? collectionId]) onAddTask;
   final ValueChanged<Task> onTaskSelected;
   final VoidCallback onTaskSelectionCleared;
   final ValueChanged<Task> onTaskListEdited;
@@ -10251,6 +10351,12 @@ class _ListsHome extends StatelessWidget {
             );
 
             return Scaffold(
+              // The page covers the home FAB, so it brings its own, adding to
+              // this list (DESIGN.md §FAB).
+              floatingActionButton: _AddTaskFab(
+                key: const ValueKey('list-detail-add-task'),
+                onPressed: () => onAddTask(collection.collectionId),
+              ),
               body: _StatusBarAwareSafeArea(
                 child: Padding(
                   // The pane pins its own top app bar and supplies its own
@@ -10337,6 +10443,11 @@ class _ListsHome extends StatelessWidget {
             );
 
             return Scaffold(
+              // The page covers the home FAB, so it brings its own.
+              floatingActionButton: _AddTaskFab(
+                key: const ValueKey('smart-list-detail-add-task'),
+                onPressed: onAddTask,
+              ),
               body: _StatusBarAwareSafeArea(
                 child: Padding(
                   // The pane pins its own top app bar and supplies its own
@@ -14001,82 +14112,94 @@ class _AccountSettingsCard extends StatelessWidget {
         ? Duration.zero
         : OrlinMotion.state;
 
+    // The status line runs beneath the switch and chevron rather than beside
+    // them, so at large text sizes it wraps in whole phrases instead of a
+    // word per line (DESIGN.md §account cards).
     final headerContent = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: colorScheme.tertiaryContainer,
-              borderRadius: BorderRadius.circular(OrlinRadii.md),
-            ),
-            child: SizedBox.square(
-              dimension: 48,
-              child: Icon(
-                Symbols.account_circle,
-                color: colorScheme.onTertiaryContainer,
-                weight: 400,
-                opticalSize: 24,
-              ),
-            ),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(account.displayName, style: textTheme.titleLarge),
-                const SizedBox(height: 4),
-                Text(
-                  account.serverUrl.host,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colorScheme.tertiaryContainer,
+                  borderRadius: BorderRadius.circular(OrlinRadii.md),
+                ),
+                child: SizedBox.square(
+                  dimension: 48,
+                  child: Icon(
+                    Symbols.account_circle,
+                    color: colorScheme.onTertiaryContainer,
+                    weight: 400,
+                    opticalSize: 24,
                   ),
                 ),
-                const SizedBox(height: 10),
-                _AccountSyncStatusLine(
-                  account: account,
-                  collectionCount: collectionCount,
-                  taskCount: taskCount,
-                  lastSyncedAt: lastSyncedAt,
-                  dateTimeFormatter: dateTimeFormatter,
-                  syncStatus: syncStatus,
-                  syncState: syncState,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          Semantics(
-            label: 'Sync ${account.displayName}',
-            toggled: account.isEnabled,
-            child: Switch(
-              key: ValueKey('settings-account-sync-${account.accountId}'),
-              value: account.isEnabled,
-              onChanged: onEnabledChanged,
-            ),
-          ),
-          if (showExpansionControl) ...[
-            const SizedBox(width: 8),
-            IconButton(
-              tooltip:
-                  '${isExpanded ? 'Collapse' : 'Expand'} ${account.displayName}',
-              onPressed: () => onExpansionChanged?.call(!isExpanded),
-              icon: AnimatedRotation(
-                turns: isExpanded ? 0.5 : 0,
-                duration: animationDuration,
-                curve: OrlinMotion.curve,
-                child: Icon(
-                  Symbols.expand_more,
-                  color: colorScheme.onSurfaceVariant,
-                  weight: 400,
-                  opticalSize: 24,
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(account.displayName, style: textTheme.titleLarge),
+                    const SizedBox(height: 4),
+                    Text(
+                      account.serverUrl.host,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+              const SizedBox(width: 16),
+              Semantics(
+                label: 'Sync ${account.displayName}',
+                toggled: account.isEnabled,
+                child: Switch(
+                  key: ValueKey('settings-account-sync-${account.accountId}'),
+                  value: account.isEnabled,
+                  onChanged: onEnabledChanged,
+                ),
+              ),
+              if (showExpansionControl) ...[
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip:
+                      '${isExpanded ? 'Collapse' : 'Expand'} ${account.displayName}',
+                  onPressed: () => onExpansionChanged?.call(!isExpanded),
+                  icon: AnimatedRotation(
+                    turns: isExpanded ? 0.5 : 0,
+                    duration: animationDuration,
+                    curve: OrlinMotion.curve,
+                    child: Icon(
+                      Symbols.expand_more,
+                      color: colorScheme.onSurfaceVariant,
+                      weight: 400,
+                      opticalSize: 24,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          Padding(
+            // Under the name: the 48dp tile plus its 16dp gap.
+            padding: const EdgeInsets.only(left: 64),
+            child: _AccountSyncStatusLine(
+              account: account,
+              collectionCount: collectionCount,
+              taskCount: taskCount,
+              lastSyncedAt: lastSyncedAt,
+              dateTimeFormatter: dateTimeFormatter,
+              syncStatus: syncStatus,
+              syncState: syncState,
             ),
-          ],
+          ),
         ],
       ),
     );
@@ -15613,54 +15736,64 @@ class _NavigationRail extends StatelessWidget {
     return Material(
       key: const ValueKey('home-navigation-rail'),
       color: colorScheme.surface,
+      // On a short window (a phone on its side) the rail scrolls instead of
+      // overflowing; otherwise the sync glance and Settings sit at its foot.
       child: SizedBox(
         width: _desktopNavigationRailWidth,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 18, bottom: 18),
-          child: Column(
-            children: [
-              const OrlinMark(size: 44),
-              const SizedBox(height: 18),
-              _AddTaskFab(
-                onPressed: onAddPressed,
-                selectionController: bulkSelectionController,
-                reserveSpace: true,
+        child: CustomScrollView(
+          key: const ValueKey('home-navigation-rail-scroll'),
+          slivers: [
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 18, bottom: 18),
+                child: Column(
+                  children: [
+                  const OrlinMark(size: 44),
+                  const SizedBox(height: 18),
+                  _AddTaskFab(
+                    onPressed: onAddPressed,
+                    selectionController: bulkSelectionController,
+                    reserveSpace: true,
+                  ),
+                  const SizedBox(height: 26),
+                  _RailDestination(
+                    key: const ValueKey('rail-destination-today'),
+                    icon: Symbols.today,
+                    label: 'Today',
+                    isSelected: selectedDestination == _HomeDestination.today,
+                    onPressed: () => onDestinationSelected(_HomeDestination.today),
+                  ),
+                  const SizedBox(height: 16),
+                  _RailDestination(
+                    key: const ValueKey('rail-destination-lists'),
+                    icon: Symbols.list_alt,
+                    label: 'Lists',
+                    isSelected: selectedDestination == _HomeDestination.lists,
+                    onPressed: () => onDestinationSelected(_HomeDestination.lists),
+                  ),
+                  const Spacer(),
+                  _SyncGlance(
+                    syncState: syncState,
+                    tooltipBelow: false,
+                    onSyncNow: onSyncNow,
+                    onOpenSyncSettings: onOpenSyncSettings,
+                  ),
+                  const SizedBox(height: 14),
+                  _RailDestination(
+                    key: const ValueKey('rail-footer-settings'),
+                    icon: Symbols.settings,
+                    label: 'Settings',
+                    selectedGrade: -25,
+                    isSelected: selectedDestination == _HomeDestination.settings,
+                    onPressed: () =>
+                        onDestinationSelected(_HomeDestination.settings),
+                  ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 26),
-              _RailDestination(
-                key: const ValueKey('rail-destination-today'),
-                icon: Symbols.today,
-                label: 'Today',
-                isSelected: selectedDestination == _HomeDestination.today,
-                onPressed: () => onDestinationSelected(_HomeDestination.today),
-              ),
-              const SizedBox(height: 16),
-              _RailDestination(
-                key: const ValueKey('rail-destination-lists'),
-                icon: Symbols.list_alt,
-                label: 'Lists',
-                isSelected: selectedDestination == _HomeDestination.lists,
-                onPressed: () => onDestinationSelected(_HomeDestination.lists),
-              ),
-              const Spacer(),
-              _SyncGlance(
-                syncState: syncState,
-                tooltipBelow: false,
-                onSyncNow: onSyncNow,
-                onOpenSyncSettings: onOpenSyncSettings,
-              ),
-              const SizedBox(height: 14),
-              _RailDestination(
-                key: const ValueKey('rail-footer-settings'),
-                icon: Symbols.settings,
-                label: 'Settings',
-                selectedGrade: -25,
-                isSelected: selectedDestination == _HomeDestination.settings,
-                onPressed: () =>
-                    onDestinationSelected(_HomeDestination.settings),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -18144,9 +18277,14 @@ class _ListDetailPane extends StatelessWidget {
         key: PageStorageKey<String>(
           'list-detail-scroll-${collection.collectionId}',
         ),
+        // A pushed phone page has its own FAB: with the route's 32dp, this
+        // keeps the last row clear of it (the 88dp of §page bottom padding).
         padding: pinnedAppBar
-            ? const EdgeInsets.symmetric(
-                horizontal: kAppHorizontalContentMargin,
+            ? const EdgeInsets.fromLTRB(
+                kAppHorizontalContentMargin,
+                0,
+                kAppHorizontalContentMargin,
+                56,
               )
             : null,
         children: [
@@ -18364,9 +18502,14 @@ class _SmartListDetailPane extends StatelessWidget {
         key: PageStorageKey<String>(
           'smart-list-detail-scroll-${smartListType.name}',
         ),
+        // A pushed phone page has its own FAB: with the route's 32dp, this
+        // keeps the last row clear of it (the 88dp of §page bottom padding).
         padding: pinnedAppBar
-            ? const EdgeInsets.symmetric(
-                horizontal: kAppHorizontalContentMargin,
+            ? const EdgeInsets.fromLTRB(
+                kAppHorizontalContentMargin,
+                0,
+                kAppHorizontalContentMargin,
+                56,
               )
             : null,
         children: [
