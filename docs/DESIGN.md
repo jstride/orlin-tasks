@@ -646,6 +646,10 @@ dismiss left, confirm right.
   has nothing to add, and a FAB there only covered its last row. Medium/expanded:
   promoted to the top of the `NavigationRail`, where it stays on every
   destination (it is part of the rail; removing it would move the destinations).
+- **A pushed list page brings its own FAB.** On compact and medium a list or
+  smart list opens as a full page that covers the home FAB, so the page has its
+  own; from a list it opens New task with **that list selected**. This is how a
+  phone adds to a list — there is no quick-add row below Expanded (§quick add).
 - **compact scroll bodies clear it.** The FAB floats over the content, so every
   scrolling page body under it (Today, Lists, Settings) ends with **88dp** of
   bottom padding — the 56dp FAB, its 16dp offset and a 16dp gap — so the last
@@ -1792,10 +1796,18 @@ compact. Shared anatomy:
 
 - surface `surfaceContainerHigh` (M3 dialog container); shape extra-large (28); title `titleLarge` with a
   leading role-tinted icon, task name beneath in `bodyMedium` `onSurfaceVariant`
-- **No close `X` and no footer divider.** Cancel is the dismiss (M3 uses one or
-  the other), and the divider above the actions only belongs to content that
-  scrolls under it — these pickers fit. Padding is **24 on every side**; header →
-  body 16, body → actions 24, Cancel and Save 8 apart. **New task / Edit task**
+- **No close `X`; the footer divider only while content scrolls under it.**
+  Cancel is the dismiss (M3 uses one or the other). **The actions are pinned**:
+  the header and body scroll inside the surface when they do not fit (a phone
+  sheet, a phone on its side, a large text size) and Cancel / Save stay on
+  screen, with a 1dp `outlineVariant` divider above them only while more content
+  waits below. Padding is **24 on every side**; header → body 16, body → actions
+  24, Cancel and Save 8 apart. Where the buttons cannot share one line they
+  stack at the end (`OverflowBar`).
+- **A picker lays out by its own width, not the window's**, and the surface
+  (dialog or sheet) is chosen when it opens — so a picker opened before the
+  phone rotates still fits after it. The Schedule picker puts the time column
+  beside the calendar only when its content is ≥560dp wide. **New task / Edit task**
   follow the same header (leading `add_task` / `edit` glyph) and keep **Save
   disabled until there is a title**.
 - **Option rows lead with the selection control** — a 40dp target sitting ≥12dp
@@ -2773,6 +2785,8 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.51 | 2026-12 | **§FAB — a pushed list page has its own add button.** On a phone a list opened from Lists covered the home FAB, leaving no way to add a task without going back; the page now has its own FAB, which opens New task with that list selected (smart lists open it with the usual default). Its scroll body ends with the same 88dp FAB clearance |
+| 9.50 | 2026-12 | **§pickers / §settings / §navigation rail — iPhone rotation and the hidden Save.** On a phone the Schedule sheet is taller than the screen and its Save scrolled off the bottom, so it was not obvious a choice needed saving; every picker now **pins its actions** and scrolls only its content, with the footer divider shown while content waits below. On a phone on its side the picker dialog had no scrolling, so the calendar painted past the dialog; after rotating back it kept the landscape layout and Quick set spilled out. Pickers now scroll and lay out by their own width. The navigation rail scrolls instead of overflowing a ~390dp-tall landscape window. The account card's sync status runs **under** the switch and chevron (indented to the name), so at large text sizes it wraps in phrases, not a word per line |
 | 9.49 | 2026-11 | **§settings — account card.** The sync-status icon centred on the whole wrapped status, floating between its two lines; it now centres on the **first line**, as every leading icon on a wrapping line does. The card shows the account's **Username** read-only (from secure storage), and the Server URL and field captions **wrap** instead of cutting off |
 | 9.48 | 2026-11 | **§task item / §settings / §FAB — iPhone screenshot review.** Task-row checkbox and trailing flag / dot are **centred on the row** (M3 list item), replacing v4.9's first-line alignment. On a phone **Add account** leaves the pinned top app bar (icon actions only) for a button after the account cards. Accounts lists the **accounts before Periodic refresh**. The compact add-task **FAB is hidden on Settings** |
 | 9.47 | 2026-11 | **§page header — collapsing header everywhere on a phone.** 9.45 collapsed only Settings sections; Today and the list pages kept a fixed or fully scrolling header, so on Gifts the back arrow scrolled away and on Today the title, date and chips held ~170dp. Compact and medium windows now use the M3 large top app bar on Today, lists, smart lists and Settings: pinned 64dp row (back, sync, actions), title, supporting line and Today's chips scroll away, title collapses into the row. Bulk selection takes over the pinned row. Today's chip row scrolls only itself when bringing a chip into view. Follow-up from device screenshots: a short list collapsed while bounced past its end on iOS (only real scroll extent counts now); Today pins its title inline with sync and ⋮ at the shared tab-title position instead of a separate row above it |
