@@ -42,6 +42,10 @@ console. Detail in `TODO/TODO.md` §16.
 - [ ] iPhone list page (e.g. Divorce): + is bottom-right and opens New task
       with that list selected; the last row scrolls clear of it (DESIGN.md
       v9.51).
+- [ ] iPhone Today and a list: checkboxes and OVERDUE / ACTIVE headers start
+      under the "T" of the title, dividers run from there to under the ⋮,
+      long titles show more before "…"; a long-press highlight reaches 8dp
+      from the screen edges (DESIGN.md v9.52).
 - [ ] iPhone reminders with the app closed: a reminder set in the app fires
       while it is closed; with many dated tasks, later reminders still fire
       after the app has been opened since (reminder budget, ARCHITECTURE.md).

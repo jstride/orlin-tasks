@@ -3677,26 +3677,48 @@ void main() {
       tester.getRect(chipRow).right,
       closeTo(tester.getRect(options).right - _headerTargetOverhang(), 0.1),
     );
+    // Rows (and their groups) reach 16dp past the margin on both sides; the
+    // section header sits back on the title's keyline.
     expect(
       tester.getRect(groups).right,
-      closeTo(tester.getRect(options).right - _headerTargetOverhang(), 0.1),
+      closeTo(
+        tester.getRect(options).right -
+            _headerTargetOverhang() +
+            kSinglePaneTaskRowBleed,
+        0.1,
+      ),
     );
     expect(
       tester.getRect(divider).right,
-      closeTo(tester.getRect(options).right - _headerTargetOverhang(), 0.1),
+      closeTo(
+        tester.getRect(options).right -
+            _headerTargetOverhang() +
+            kSinglePaneTaskRowBleed,
+        0.1,
+      ),
     );
-    _expectTrailingGlyphAligned(tester, action: options, rowBox: divider);
+    _expectTrailingGlyphAligned(
+      tester,
+      action: options,
+      rowBox: divider,
+      rowBleed: kSinglePaneTaskRowBleed,
+    );
     expect(
       tester.getRect(identityDot).right,
-      closeTo(tester.getRect(divider).right - kTaskRowHorizontalPadding, 0.1),
+      closeTo(
+        tester.getRect(divider).right -
+            kTaskRowHorizontalPadding -
+            kSinglePaneTaskRowBleed,
+        0.1,
+      ),
     );
     expect(
-      tester.getTopLeft(overdueHeader).dx - tester.getRect(divider).left,
-      closeTo(kTaskRowHorizontalPadding, 0.1),
+      tester.getTopLeft(overdueHeader).dx,
+      closeTo(tester.getTopLeft(todayTitle).dx, 0.1),
     );
     expect(
       tester.getRect(divider).left,
-      closeTo(tester.getTopLeft(todayTitle).dx, 0.1),
+      closeTo(tester.getTopLeft(todayTitle).dx - kSinglePaneTaskRowBleed, 0.1),
     );
     expect(
       tester.getRect(chipRow).left,
@@ -3724,9 +3746,19 @@ void main() {
     );
     expect(
       tester.getRect(divider).right,
-      closeTo(tester.getRect(options).right - _headerTargetOverhang(), 0.1),
+      closeTo(
+        tester.getRect(options).right -
+            _headerTargetOverhang() +
+            kSinglePaneTaskRowBleed,
+        0.1,
+      ),
     );
-    _expectTrailingGlyphAligned(tester, action: options, rowBox: divider);
+    _expectTrailingGlyphAligned(
+      tester,
+      action: options,
+      rowBox: divider,
+      rowBleed: kSinglePaneTaskRowBleed,
+    );
 
     final hover = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await hover.addPointer(location: Offset.zero);
@@ -8733,7 +8765,9 @@ void main() {
     expect(
       tester.getRect(mediumListDivider).right,
       closeTo(
-        tester.getRect(mediumListActions).right - _headerTargetOverhang(),
+        tester.getRect(mediumListActions).right -
+            _headerTargetOverhang() +
+            kSinglePaneTaskRowBleed,
         0.1,
       ),
     );
@@ -8741,6 +8775,7 @@ void main() {
       tester,
       action: mediumListActions,
       rowBox: mediumListDivider,
+      rowBleed: kSinglePaneTaskRowBleed,
     );
 
     await tester.tap(find.byTooltip('Back'));
@@ -10140,7 +10175,12 @@ void main() {
       500 - tester.getRect(actions).right,
       closeTo(kAppHorizontalContentMargin - 4, 0.1),
     );
-    _expectTrailingGlyphAligned(tester, action: actions, rowBox: divider);
+    _expectTrailingGlyphAligned(
+      tester,
+      action: actions,
+      rowBox: divider,
+      rowBleed: kSinglePaneTaskRowBleed,
+    );
 
     // Desktop pointer platforms: the 40dp box, flush with the margin.
     await pumpWith(MaterialTapTargetSize.shrinkWrap);
@@ -10149,7 +10189,12 @@ void main() {
       500 - tester.getRect(actions).right,
       closeTo(kAppHorizontalContentMargin, 0.1),
     );
-    _expectTrailingGlyphAligned(tester, action: actions, rowBox: divider);
+    _expectTrailingGlyphAligned(
+      tester,
+      action: actions,
+      rowBox: divider,
+      rowBleed: kSinglePaneTaskRowBleed,
+    );
   });
 
   testWidgets('the detail sheet is non-modal: list checkboxes still work', (
@@ -10622,14 +10667,20 @@ void main() {
       500 - tester.getRect(compactListActions).right,
       closeTo(kAppHorizontalContentMargin - _headerTargetOverhang(), 0.1),
     );
+    // Single-pane rows reach 16dp past the title and the actions' edge.
     expect(
       tester.getTopLeft(compactListTitle).dx,
-      closeTo(tester.getRect(compactListDivider).left, 0.1),
+      closeTo(
+        tester.getRect(compactListDivider).left + kSinglePaneTaskRowBleed,
+        0.1,
+      ),
     );
     expect(
       tester.getRect(compactListDivider).right,
       closeTo(
-        tester.getRect(compactListActions).right - _headerTargetOverhang(),
+        tester.getRect(compactListActions).right -
+            _headerTargetOverhang() +
+            kSinglePaneTaskRowBleed,
         0.1,
       ),
     );
@@ -10637,6 +10688,7 @@ void main() {
       tester,
       action: compactListActions,
       rowBox: compactListDivider,
+      rowBleed: kSinglePaneTaskRowBleed,
     );
     await tester.tap(find.text('Compact detail task').first);
     await tester.pumpAndSettle();
@@ -14297,6 +14349,60 @@ void main() {
       expectSaveOnScreen(tester, const Size(852, 393));
     });
 
+    testWidgets('phone task rows line up with the title and the actions', (
+      tester,
+    ) async {
+      await pumpHome(tester, width: 393, taskCount: 2);
+      final appBar = find.byKey(const ValueKey('today-app-bar'));
+      final title = find.descendant(of: appBar, matching: find.text('Today'));
+      final options = find.descendant(
+        of: appBar,
+        matching: find.byIcon(Symbols.more_vert),
+      );
+      final titleLeft = tester.getTopLeft(title).dx;
+
+      // The checkbox's drawn box, the section header and the drawn divider
+      // line all start on the title's keyline.
+      final box = find.byKey(
+        const ValueKey('task-row-checkbox-visual-review-task-0'),
+      );
+      expect(tester.getTopLeft(box).dx, closeTo(titleLeft, 0.1));
+      expect(
+        tester.getTopLeft(find.textContaining('OVERDUE')).dx,
+        closeTo(titleLeft, 0.1),
+      );
+      final divider = tester.widget<Divider>(
+        find.byKey(const ValueKey('task-row-divider-review-task-0')),
+      );
+      final dividerBox = tester.getRect(
+        find.byKey(const ValueKey('task-row-divider-review-task-0')),
+      );
+      expect(dividerBox.left + divider.indent!, closeTo(titleLeft, 0.1));
+      // ...and the line ends where the ⋮ glyph's box does, on the margin.
+      expect(
+        dividerBox.right - divider.endIndent!,
+        closeTo(
+          tester.getRect(options).right + kHeaderTrailingGlyphInset,
+          0.1,
+        ),
+      );
+      // The list dot stays centred under the ⋮ glyph.
+      final dot = find.byKey(
+        const ValueKey('task-row-identity-dot-review-task-0'),
+      );
+      expect(
+        tester.getCenter(dot).dx,
+        closeTo(tester.getCenter(options).dx, 2),
+      );
+      // The checkbox keeps its full 48dp target inside the row.
+      final card = find.byKey(const ValueKey('task-row-card-review-task-0'));
+      expect(
+        tester.getRect(box).left - _taskRowCheckboxSlackForTest,
+        greaterThanOrEqualTo(tester.getRect(card).left),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('a phone list page adds a task to that list', (tester) async {
       await pumpHome(tester, width: 393, taskCount: 1);
       await tester.tap(find.text('Lists').first);
@@ -14889,6 +14995,7 @@ void _expectTrailingGlyphAligned(
   WidgetTester tester, {
   required Finder action,
   required Finder rowBox,
+  double rowBleed = 0,
 }) {
   final glyph = find.descendant(
     of: action,
@@ -14897,7 +15004,7 @@ void _expectTrailingGlyphAligned(
   expect(glyph, findsOneWidget);
   expect(
     tester.getRect(glyph).right + kHeaderTrailingGlyphInset,
-    closeTo(tester.getRect(rowBox).right, 0.1),
+    closeTo(tester.getRect(rowBox).right - rowBleed, 0.1),
   );
   // The hover/press circle is concentric with the glyph, not lopsided around it.
   final button = find.ancestor(of: glyph, matching: find.byType(IconButton));
@@ -14926,3 +15033,6 @@ class _FixedAppVersionSource implements AppVersionSource {
   @override
   Future<String?> loadVersion() async => version;
 }
+
+/// The empty part of the checkbox's 48dp target on each side of its 18dp box.
+const double _taskRowCheckboxSlackForTest = (48 - 18) / 2;
