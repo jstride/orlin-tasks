@@ -34,6 +34,18 @@ console. Detail in `TODO/TODO.md` §16.
 - [ ] iPhone: task-row checkbox and list dot sit centred on two-line rows; no
       + button on Settings; Accounts shows the account, Add account, then
       Periodic refresh (DESIGN.md v9.48).
+- [ ] iPhone pickers and rotation: the Schedule sheet keeps Clear date /
+      Cancel / Save on screen while the calendar scrolls; a picker opened in
+      landscape fits its dialog and still fits after rotating back; the rail
+      in landscape scrolls; account status lines wrap under the switch at a
+      large text size (DESIGN.md v9.50).
+- [ ] iPhone list page (e.g. Divorce): + is bottom-right and opens New task
+      with that list selected; the last row scrolls clear of it (DESIGN.md
+      v9.51).
+- [ ] iPhone Today and a list: checkboxes and OVERDUE / ACTIVE headers start
+      under the "T" of the title, dividers run from there to under the ⋮,
+      long titles show more before "…"; a long-press highlight reaches 8dp
+      from the screen edges (DESIGN.md v9.52).
 - [ ] iPhone reminders with the app closed: a reminder set in the app fires
       while it is closed; with many dated tasks, later reminders still fire
       after the app has been opened since (reminder budget, ARCHITECTURE.md).

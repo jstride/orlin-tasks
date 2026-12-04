@@ -1,7 +1,7 @@
 name: orlin_tasks
 description: Privacy-focused cross-platform task management application using CalDAV.
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.1.2+3
 
 environment:
   # The committed pubspec.lock is resolved against Flutter 3.50 (meta ^1.19.0,
