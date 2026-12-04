@@ -181,6 +181,40 @@ const double kAppHorizontalContentMargin = 24;
 /// far inside it.
 const double kHeaderTrailingGlyphInset = 8;
 const double kTaskRowHorizontalPadding = 14;
+
+/// How far task rows reach past the page margin on a single-pane page (a phone
+/// or a medium window), so the checkbox's drawn box sits on the page title's
+/// keyline: the 48dp target's slack around the 18dp box becomes the row's
+/// leading padding (DESIGN.md §task item — keyline).
+const double kSinglePaneTaskRowBleed = 16;
+
+/// The empty part of the checkbox's 48dp target on each side of its 18dp box.
+const double _taskRowCheckboxSlack = (48 - 18) / 2;
+
+/// Marks task rows that reach [bleed] past the page margin (see
+/// [kSinglePaneTaskRowBleed]); section headers inside it inset by the same
+/// amount so they stay on the title's keyline.
+class _TaskRowBleedScope extends InheritedWidget {
+  const _TaskRowBleedScope({required this.bleed, required super.child});
+
+  final double bleed;
+
+  static double of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_TaskRowBleedScope>()?.bleed ??
+      0;
+
+  @override
+  bool updateShouldNotify(_TaskRowBleedScope oldWidget) =>
+      bleed != oldWidget.bleed;
+}
+
+/// Where a list's labels (section headers, Completed, empty notes) start
+/// within the list: on the title's keyline where rows bleed, otherwise on the
+/// rows' own inner padding.
+double _taskListLabelInset(BuildContext context) {
+  final bleed = _TaskRowBleedScope.of(context);
+  return bleed > 0 ? bleed : kTaskRowHorizontalPadding;
+}
 const double _taskRowTitleLineHeight = 24;
 const double kTodayColumnMinimumWidth = 320;
 
@@ -8220,30 +8254,45 @@ class _TodayHome extends StatelessWidget {
           inlineTitle: todayTitle,
           trailingActions: [todayViewOptionsButton],
           selectionTasks: displayTasks,
-          body: ListView(
-            key: const PageStorageKey<String>('today-task-list-scroll'),
-            padding: EdgeInsets.fromLTRB(
-              kAppHorizontalContentMargin,
-              0,
-              kAppHorizontalContentMargin,
-              listBottomPadding,
-            ),
-            children: [
-              // The title is pinned in the bar; the date line scrolls.
-              ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: _pageHeaderSupportingRowHeight,
-                ),
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: todaySupporting,
-                ),
+          // Rows reach past the margin so their checkboxes sit on the
+          // title's keyline; everything else keeps the margin.
+          body: _TaskRowBleedScope(
+            bleed: kSinglePaneTaskRowBleed,
+            child: ListView(
+              key: const PageStorageKey<String>('today-task-list-scroll'),
+              padding: EdgeInsets.fromLTRB(
+                kAppHorizontalContentMargin - kSinglePaneTaskRowBleed,
+                0,
+                kAppHorizontalContentMargin - kSinglePaneTaskRowBleed,
+                listBottomPadding,
               ),
-              const SizedBox(height: 16),
-              chipRow,
-              const SizedBox(height: 24),
-              taskGroups,
-            ],
+              children: [
+                // The title is pinned in the bar; the date line scrolls.
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: kSinglePaneTaskRowBleed,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: _pageHeaderSupportingRowHeight,
+                    ),
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: todaySupporting,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: kSinglePaneTaskRowBleed,
+                  ),
+                  child: chipRow,
+                ),
+                const SizedBox(height: 24),
+                taskGroups,
+              ],
+            ),
           ),
         ),
       );
@@ -16800,13 +16849,9 @@ class _TaskGroupHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final inset = _taskListLabelInset(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        kTaskRowHorizontalPadding,
-        8,
-        kTaskRowHorizontalPadding,
-        6,
-      ),
+      padding: EdgeInsets.fromLTRB(inset, 8, inset, 6),
       child: Text(
         title.toUpperCase(),
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -17454,6 +17499,14 @@ class _TaskRow extends StatelessWidget {
               : TextDecoration.none,
         );
 
+    // Bleeding rows put the checkbox's drawn box on the title's keyline: the
+    // target's own slack is the leading padding, and the trailing marks stay
+    // where they were.
+    final bleed = _TaskRowBleedScope.of(context);
+    final leadingPadding = bleed > 0
+        ? bleed - _taskRowCheckboxSlack
+        : kTaskRowHorizontalPadding;
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -17477,9 +17530,11 @@ class _TaskRow extends StatelessWidget {
                 child: Stack(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: kTaskRowHorizontalPadding,
-                        vertical: 12,
+                      padding: EdgeInsets.fromLTRB(
+                        leadingPadding,
+                        12,
+                        kTaskRowHorizontalPadding + bleed,
+                        12,
                       ),
                       // M3 list item: leading and trailing elements are
                       // centred on a one- or two-line row (titles never wrap).
@@ -17552,7 +17607,7 @@ class _TaskRow extends StatelessWidget {
                       ),
                     ),
                     Positioned(
-                      left: kTaskRowHorizontalPadding,
+                      left: leadingPadding,
                       top: 0,
                       bottom: 0,
                       child: Center(child: leadingControl),
@@ -17565,14 +17620,16 @@ class _TaskRow extends StatelessWidget {
         ),
         // An M3 inset divider (related items in one section): indented by the
         // row's own 14dp padding each side, so it never meets the rounded corners
-        // of a hover / selected fill. Its box stays the row's full width.
+        // of a hover / selected fill. Its box stays the row's full width. Where
+        // rows bleed past the margin it spans the title's keyline to the
+        // trailing margin instead.
         if (showDivider)
           Divider(
             key: ValueKey('task-row-divider-${task.localId}'),
             height: 1,
             thickness: 1,
-            indent: kTaskRowHorizontalPadding,
-            endIndent: kTaskRowHorizontalPadding,
+            indent: bleed > 0 ? bleed : kTaskRowHorizontalPadding,
+            endIndent: bleed > 0 ? bleed : kTaskRowHorizontalPadding,
             color: colorScheme.outlineVariant,
           ),
       ],
@@ -18279,16 +18336,26 @@ class _ListDetailPane extends StatelessWidget {
         ),
         // A pushed phone page has its own FAB: with the route's 32dp, this
         // keeps the last row clear of it (the 88dp of §page bottom padding).
+        // Its rows reach past the margin so their checkboxes sit on the
+        // title's keyline; the header keeps the margin.
         padding: pinnedAppBar
             ? const EdgeInsets.fromLTRB(
-                kAppHorizontalContentMargin,
+                kAppHorizontalContentMargin - kSinglePaneTaskRowBleed,
                 0,
-                kAppHorizontalContentMargin,
+                kAppHorizontalContentMargin - kSinglePaneTaskRowBleed,
                 56,
               )
             : null,
         children: [
-          header,
+          if (pinnedAppBar)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: kSinglePaneTaskRowBleed,
+              ),
+              child: header,
+            )
+          else
+            header,
           const SizedBox(height: 28),
           if (onQuickAdd != null && quickAddInterpreter != null) ...[
             _QuickAddRow(
@@ -18308,8 +18375,8 @@ class _ListDetailPane extends StatelessWidget {
                 if (activeTasks.isEmpty && completedTasks.isNotEmpty) ...[
                   const _TaskGroupHeader(title: 'Active · 0', isWarning: false),
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: kTaskRowHorizontalPadding,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: _taskListLabelInset(context),
                       vertical: 12,
                     ),
                     child: Text(
@@ -18375,7 +18442,7 @@ class _ListDetailPane extends StatelessWidget {
       leading: leading,
       trailingActions: [actionsMenu],
       selectionTasks: selectionTasks,
-      body: body,
+      body: _TaskRowBleedScope(bleed: kSinglePaneTaskRowBleed, child: body),
     );
   }
 }
@@ -18504,16 +18571,26 @@ class _SmartListDetailPane extends StatelessWidget {
         ),
         // A pushed phone page has its own FAB: with the route's 32dp, this
         // keeps the last row clear of it (the 88dp of §page bottom padding).
+        // Its rows reach past the margin so their checkboxes sit on the
+        // title's keyline; the header keeps the margin.
         padding: pinnedAppBar
             ? const EdgeInsets.fromLTRB(
-                kAppHorizontalContentMargin,
+                kAppHorizontalContentMargin - kSinglePaneTaskRowBleed,
                 0,
-                kAppHorizontalContentMargin,
+                kAppHorizontalContentMargin - kSinglePaneTaskRowBleed,
                 56,
               )
             : null,
         children: [
-          header,
+          if (pinnedAppBar)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: kSinglePaneTaskRowBleed,
+              ),
+              child: header,
+            )
+          else
+            header,
           const SizedBox(height: 28),
           if (onQuickAdd != null && quickAddInterpreter != null) ...[
             _QuickAddRow(
@@ -18563,7 +18640,7 @@ class _SmartListDetailPane extends StatelessWidget {
       leading: leading,
       trailingActions: [actionsMenu],
       selectionTasks: selectionTasks,
-      body: body,
+      body: _TaskRowBleedScope(bleed: kSinglePaneTaskRowBleed, child: body),
     );
   }
 }
@@ -18631,10 +18708,10 @@ class _CompletedDisclosure extends StatelessWidget {
       child: InkWell(
         onTap: onPressed,
         borderRadius: BorderRadius.circular(OrlinRadii.sm),
-        // The label sits on the same 14dp inset as the section headers above.
+        // The label sits on the same inset as the section headers above.
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            kTaskRowHorizontalPadding,
+          padding: EdgeInsets.fromLTRB(
+            _taskListLabelInset(context),
             6,
             8,
             6,

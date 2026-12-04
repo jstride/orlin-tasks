@@ -389,6 +389,20 @@ The primary UI unit. Everything else supports it.
   lines. See the alignment rule below.
 - shape (for the selected row / hover state layer): medium (12)
 - padding: 12 vertical, 14 horizontal
+- **Keyline — on a single-pane page (compact and medium) the checkbox's drawn
+  box sits on the page title's left edge.** M3 lines a list's leading element
+  up with the page keyline; with the row's 14dp padding plus the 15dp of empty
+  target around the 18dp box, the box sat 29dp inside the title and section
+  headers 14dp inside it, wasting width that titles needed. So on these pages
+  rows **reach 16dp past the page margin** on both sides (8dp from the screen
+  edge, M3's 16dp list padding), the target's slack becomes the leading padding
+  (the 48dp target is kept whole), and the trailing padding grows by the same
+  16dp so the flag / list dot stay centred under the header's `more_vert`. The
+  **drawn divider line spans the title's keyline to the trailing margin** — the
+  same width as the title-to-⋮ header and the chip row — and section headers,
+  Completed and empty notes start on the keyline. Everything that is not a row
+  (date line, chips, page header) keeps the plain margin. Two-pane columns keep
+  the 14dp row inset inside their own boxes (§list-detail columns).
 - **Row height is content-driven, never fixed at the two-line height.** A row
   with no metadata subline is exactly checkbox + title + the 12px vertical padding
   — shorter and denser than a dated row. Reserving the two-line height for a
@@ -2785,6 +2799,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.52 | 2026-12 | **§task item — rows line up with the title on phones.** On single-pane pages (Today, a list, a smart list) the checkbox box sat 29dp inside the title and section headers 14dp inside it. Rows now reach 16dp past the page margin so the **checkbox box, section headers and divider line start on the title's keyline**; the divider ends on the trailing margin and the list dot stays under the ⋮. Titles gain ~29dp before truncating. The 48dp checkbox target is unchanged; two-pane layouts are unchanged |
 | 9.51 | 2026-12 | **§FAB — a pushed list page has its own add button.** On a phone a list opened from Lists covered the home FAB, leaving no way to add a task without going back; the page now has its own FAB, which opens New task with that list selected (smart lists open it with the usual default). Its scroll body ends with the same 88dp FAB clearance |
 | 9.50 | 2026-12 | **§pickers / §settings / §navigation rail — iPhone rotation and the hidden Save.** On a phone the Schedule sheet is taller than the screen and its Save scrolled off the bottom, so it was not obvious a choice needed saving; every picker now **pins its actions** and scrolls only its content, with the footer divider shown while content waits below. On a phone on its side the picker dialog had no scrolling, so the calendar painted past the dialog; after rotating back it kept the landscape layout and Quick set spilled out. Pickers now scroll and lay out by their own width. The navigation rail scrolls instead of overflowing a ~390dp-tall landscape window. The account card's sync status runs **under** the switch and chevron (indented to the name), so at large text sizes it wraps in phrases, not a word per line |
 | 9.49 | 2026-11 | **§settings — account card.** The sync-status icon centred on the whole wrapped status, floating between its two lines; it now centres on the **first line**, as every leading icon on a wrapping line does. The card shows the account's **Username** read-only (from secure storage), and the Server URL and field captions **wrap** instead of cutting off |
