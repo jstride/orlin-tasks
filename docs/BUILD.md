@@ -14,7 +14,7 @@ account, signature, notarization or live installation has been verified.
 - `.github/workflows/package.yml` performs short-lived package rehearsals without
   production credentials. It runs on pushes to `main`, weekly and on demand.
   Successful Android, Windows and macOS packages from `main` pushes are also
-  published as developer prereleases.
+  published to the rolling `dev` prerelease.
 - `.github/workflows/release.yml` runs on release tags. Alpha tags publish tester
   downloads with a signed Android APK and labelled unsigned Windows ZIPs. Beta
   and production builds use protected signing and distribution jobs.
@@ -36,11 +36,15 @@ builds as C++20 and no longer needs the former C++/WinRT warning suppression.
 
 ### Developer downloads
 
-Open the **Developer build** for your commit under
-[GitHub Releases](https://github.com/jstride/orlin-tasks/releases). Under **Assets**,
-choose the Android APK, Windows portable ZIP or macOS app ZIP for your device.
-`SHA256SUMS` lists the checksums for the downloads. These prereleases are public
-and remain available after the seven-day Actions artifacts expire.
+Open the public [Developer build](https://github.com/jstride/orlin-tasks/releases/tag/dev)
+and choose the Android APK, Windows portable ZIP or macOS app ZIP for your device.
+The release notes identify the source commit and link to that build's downloads
+and SHA-256 checksums. Each successful publication replaces the previous set of
+downloads. The current set remains available after the seven-day Actions
+artifacts expire.
+
+The `dev` tag moves with each publication. GitHub must allow updates to this tag
+and to the release's assets for the workflow to publish new builds.
 
 Android APKs use a disposable signing key. To replace an app signed with a
 different key, you may need to uninstall it, which removes its local app data.

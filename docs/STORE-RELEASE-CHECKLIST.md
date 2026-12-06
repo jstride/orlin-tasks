@@ -37,8 +37,8 @@ Never paste a secret, certificate or recovery code into this file or an issue.
       Dependabot alerts and branch protection for `main`.
 - [ ] **[Maintainer]** Require the `Analyze and test` check before merge and prevent
       force pushes or deletion of `main`.
-- [ ] **[Maintainer]** Keep release tags immutable. Correct a bad release with a new
-      version rather than moving a tag.
+- [ ] **[Maintainer]** Keep alpha, beta and production tags immutable. Correct a
+      bad release with a new version. Allow the rolling `dev` tag to move.
 - [ ] **[Automation]** Run the package rehearsal for Android, Windows x64/ARM64,
       macOS ARM64/Intel and unsigned iOS on updates to `main`, weekly and on demand.
 - [ ] **[Automation]** Attach signed Android packages, SignPath-signed Windows
