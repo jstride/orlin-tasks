@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: package-${{ github.ref }}
-  cancel-in-progress: true
+  group: package-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   FLUTTER_VERSION: 3.50.0
@@ -212,6 +212,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      ASSET_PREFIX: orlin-tasks-dev-${{ github.sha }}-
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
@@ -224,24 +226,53 @@ jobs:
           mkdir dist
           for abi in armeabi-v7a arm64-v8a x86_64; do
             install -m 644 "packages/android-rehearsal/flutter-apk/app-$abi-release.apk" \
-              "dist/orlin-tasks-developer-android-$abi.apk"
+              "dist/${ASSET_PREFIX}android-$abi.apk"
           done
           for arch in x64 arm64; do
             install -m 644 "packages/windows-$arch-rehearsal/orlin-tasks-rehearsal-$GITHUB_RUN_NUMBER-windows-$arch-portable.zip" \
-              "dist/orlin-tasks-developer-windows-$arch-portable.zip"
+              "dist/${ASSET_PREFIX}windows-$arch-portable.zip"
             install -m 644 "packages/macos-$arch-rehearsal/orlin-tasks-rehearsal-macos-$arch.zip" \
-              "dist/orlin-tasks-developer-macos-$arch.zip"
+              "dist/${ASSET_PREFIX}macos-$arch.zip"
           done
           cd dist
-          sha256sum -- *.apk *.zip > SHA256SUMS
+          sha256sum -- *.apk *.zip > "${ASSET_PREFIX}SHA256SUMS"
       - name: Publish downloads to GitHub Releases
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="dev/$GITHUB_SHA"
-          title="Developer build ${GITHUB_SHA:0:12}"
+          tag=dev
+          release=(--repo "$GITHUB_REPOSITORY")
+          api="repos/$GITHUB_REPOSITORY"
+          title='Developer build'
+          published_commit=''
+          if existing=$(gh release view "$tag" "${release[@]}" --json isDraft,isImmutable,isPrerelease,body); then
+            if [[ $(jq -r .isImmutable <<< "$existing") == true ]]; then
+              echo 'The dev release is immutable and cannot be updated.' >&2
+              exit 1
+            fi
+            if [[ $(jq -r .isPrerelease <<< "$existing") != true ]]; then
+              echo 'The dev tag is already used by another release.' >&2
+              exit 1
+            fi
+            if [[ $(jq -r .isDraft <<< "$existing") == false ]]; then
+              published_commit=$(jq -r .body <<< "$existing" | sed -nE 's/^Developer build from commit ([a-f0-9]{40})\.$/\1/p')
+              if [[ ! "$published_commit" =~ ^[a-f0-9]{40}$ ]]; then
+                echo 'The dev release does not identify a published developer build.' >&2
+                exit 1
+              fi
+              case $(gh api "$api/compare/$published_commit...$GITHUB_SHA" --jq .status) in
+                ahead|identical) ;;
+                behind) echo 'A newer developer build is already published.'; exit 0 ;;
+                *) echo 'The dev release and this build have diverged.' >&2; exit 1 ;;
+              esac
+            fi
+          else
+            gh release create "$tag" "${release[@]}" --target "$GITHUB_SHA" \
+              --draft --prerelease --latest=false --title "$title" --notes ''
+          fi
+
           notes="$RUNNER_TEMP/developer-notes.md"
           cat > "$notes" <<EOF
           Developer build from commit $GITHUB_SHA.
@@ -249,17 +280,33 @@ jobs:
           - Android: choose the APK for your device architecture. This build uses a disposable signing key. Updating from another build may require uninstalling it first, which removes local app data.
           - Windows: extract the portable ZIP for your architecture. The executable is unsigned.
           - macOS: extract the app ZIP for Intel or Apple Silicon. The app is not notarized.
+
+          Downloads for this build:
           EOF
-          if existing=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish); then
-            if [[ $(jq -r .isDraft <<< "$existing") == false ]]; then
-              echo "Developer prerelease for $GITHUB_SHA is already published."
-              exit 0
+          for asset in dist/*; do
+            name=${asset##*/}
+            printf '\n- [%s](%s/%s/releases/download/dev/%s)\n' \
+              "${name#"$ASSET_PREFIX"}" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$name" >> "$notes"
+          done
+
+          if [[ "$published_commit" != "$GITHUB_SHA" ]]; then
+            # Keep the published build available until every new asset is uploaded.
+            gh release upload "$tag" "${release[@]}" --clobber dist/*
+            if current=$(gh api "$api/git/ref/tags/$tag" --jq .object.sha); then
+              if [[ "$current" != "$GITHUB_SHA" ]]; then
+                gh api --method PATCH "$api/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true --silent
+              fi
+            else
+              gh api --method POST "$api/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
             fi
-            [[ $(jq -r .targetCommitish <<< "$existing") == "$GITHUB_SHA" ]]
-            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber dist/*
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
-          else
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --prerelease --latest=false --title "$title" --notes-file "$notes" dist/*
+            gh release edit "$tag" "${release[@]}" --draft=false --prerelease --latest=false \
+              --title "$title" --notes-file "$notes"
           fi
+
+          assets=$(gh release view "$tag" "${release[@]}" --json assets --jq '.assets[].name')
+          while IFS= read -r asset; do
+            if [[ "$asset" =~ ^orlin-tasks-dev-[a-f0-9]{40}- && "$asset" != "$ASSET_PREFIX"* ]]; then
+              gh release delete-asset "$tag" "$asset" "${release[@]}" --yes
+            fi
+          done <<< "$assets"
 

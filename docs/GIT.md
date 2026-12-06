@@ -57,9 +57,8 @@ checklists in `TODO/` when a feature, fix or audit needs its own working notes.
 
 Use tags to drive release channels:
 
-- `dev/<commit-sha>` is created automatically for each published developer
-  prerelease from `main`. Scheduled and manually dispatched packaging runs
-  produce Actions artifacts.
+- `dev` tracks the latest developer prerelease published from `main`. Scheduled
+  and manually dispatched packaging runs produce Actions artifacts.
 - `alpha/<version>` for alpha prereleases.
 - `beta/<version>` for beta prereleases.
 - `vX.Y.Z` for production releases.
@@ -91,8 +90,9 @@ prerelease's **Assets** section.
 Protect `main` and production release branches. Do not force-push shared branches
 unless everyone working on the branch has agreed.
 
-Release tags should be immutable. If a release build is wrong, create a new patch
-version rather than moving an existing production tag.
+Keep alpha, beta and production tags immutable. If a release build is wrong,
+create a new patch version. The rolling developer prerelease is the sole
+exception and updates the `dev` tag after its new downloads are uploaded.
 
 Pull-request workflows have read-only repository access and receive no signing
 credentials. Do not add release secrets to plaintext variables, workflow files,
