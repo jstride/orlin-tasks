@@ -246,6 +246,7 @@ jobs:
           release=(--repo "$GITHUB_REPOSITORY")
           api="repos/$GITHUB_REPOSITORY"
           title='Developer build'
+          is_draft=true
           published_commit=''
           if existing=$(gh release view "$tag" "${release[@]}" --json isDraft,isImmutable,isPrerelease,body); then
             if [[ $(jq -r .isImmutable <<< "$existing") == true ]]; then
@@ -256,7 +257,8 @@ jobs:
               echo 'The dev tag is already used by another release.' >&2
               exit 1
             fi
-            if [[ $(jq -r .isDraft <<< "$existing") == false ]]; then
+            is_draft=$(jq -r .isDraft <<< "$existing")
+            if [[ "$is_draft" == false ]]; then
               published_commit=$(jq -r .body <<< "$existing" | sed -nE 's/^Developer build from commit ([a-f0-9]{40})\.$/\1/p')
               if [[ ! "$published_commit" =~ ^[a-f0-9]{40}$ ]]; then
                 echo 'The dev release does not identify a published developer build.' >&2
@@ -292,15 +294,17 @@ jobs:
           if [[ "$published_commit" != "$GITHUB_SHA" ]]; then
             # Keep the published build available until every new asset is uploaded.
             gh release upload "$tag" "${release[@]}" --clobber dist/*
-            if current=$(gh api "$api/git/ref/tags/$tag" --jq .object.sha); then
+            publish_args=(--prerelease --latest=false --title "$title" --notes-file "$notes")
+            if [[ "$is_draft" == true ]]; then
+              # GitHub creates the tag at the specified commit when it publishes the draft.
+              publish_args+=(--target "$GITHUB_SHA" --draft=false)
+            else
+              current=$(gh api "$api/git/ref/tags/$tag" --jq .object.sha)
               if [[ "$current" != "$GITHUB_SHA" ]]; then
                 gh api --method PATCH "$api/git/refs/tags/$tag" -f sha="$GITHUB_SHA" -F force=true --silent
               fi
-            else
-              gh api --method POST "$api/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
             fi
-            gh release edit "$tag" "${release[@]}" --draft=false --prerelease --latest=false \
-              --title "$title" --notes-file "$notes"
+            gh release edit "$tag" "${release[@]}" "${publish_args[@]}"
           fi
 
           assets=$(gh release view "$tag" "${release[@]}" --json assets --jq '.assets[].name')
