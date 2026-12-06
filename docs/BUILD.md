@@ -14,7 +14,8 @@ account, signature, notarization or live installation has been verified.
 - `.github/workflows/package.yml` performs short-lived package rehearsals without
   production credentials. It runs on pushes to `main`, weekly and on demand.
   Successful Android, Windows and macOS packages from `main` pushes are also
-  published to the rolling `dev` prerelease.
+  published to the rolling `dev` prerelease. Microsoft Store MSIX packaging
+  runs in weekly and manual rehearsals.
 - `.github/workflows/release.yml` runs on release tags. Alpha tags publish tester
   downloads with a signed Android APK and labelled unsigned Windows ZIPs. Beta
   and production builds use protected signing and distribution jobs.
@@ -44,7 +45,8 @@ downloads. The current set remains available after the seven-day Actions
 artifacts expire.
 
 The `dev` tag moves with each publication. GitHub must allow updates to this tag
-and to the release's assets for the workflow to publish new builds.
+and to the release's assets for the workflow to publish new builds. Keep the
+`dev/` tag namespace empty so Git can create the plain `dev` tag.
 
 Android APKs use a disposable signing key. To replace an app signed with a
 different key, you may need to uninstall it, which removes its local app data.

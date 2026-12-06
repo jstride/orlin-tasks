@@ -85,6 +85,7 @@ jobs:
       - run: flutter pub get
       - run: flutter build windows --release
       - name: Package unsigned Microsoft Store MSIX
+        if: github.event_name != 'push'
         shell: pwsh
         run: >-
           ./tool/release/package_windows_msix.ps1
@@ -104,6 +105,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Upload Microsoft Store rehearsal package
+        if: github.event_name != 'push'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: windows-store-${{ matrix.arch }}-rehearsal
@@ -113,6 +115,7 @@ jobs:
 
   windows_store:
     name: Windows Store MSIX bundle rehearsal
+    if: github.event_name != 'push'
     needs: windows
     runs-on: windows-2025
     steps:
@@ -248,6 +251,13 @@ jobs:
           title='Developer build'
           is_draft=true
           published_commit=''
+          legacy_tags=$(gh api "$api/git/matching-refs/tags/dev/" \
+            --jq '.[].ref | select(startswith("refs/tags/dev/"))')
+          if [[ -n "$legacy_tags" ]]; then
+            echo 'A dev/* tag blocks the rolling dev tag. Move legacy tags out of the dev/ namespace:' >&2
+            printf '%s\n' "$legacy_tags" >&2
+            exit 1
+          fi
           if existing=$(gh release view "$tag" "${release[@]}" --json isDraft,isImmutable,isPrerelease,body); then
             if [[ $(jq -r .isImmutable <<< "$existing") == true ]]; then
               echo 'The dev release is immutable and cannot be updated.' >&2
