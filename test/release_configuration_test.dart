@@ -58,6 +58,23 @@ void main() {
     }
   });
 
+  test('developer builds skip Microsoft Store packaging', () {
+    final workflow = read('.github/workflows/package.yml')
+        .replaceAll('\r\n', '\n');
+    const skipPushes = "if: github.event_name != 'push'";
+    for (final step in [
+      'Package unsigned Microsoft Store MSIX',
+      'Upload Microsoft Store rehearsal package',
+    ]) {
+      expect(workflow, contains('- name: $step\n        $skipPushes'));
+    }
+    expect(
+      workflow,
+      contains('name: Windows Store MSIX bundle rehearsal\n    $skipPushes'),
+    );
+    expect(workflow, contains('needs: [android, windows, macos]'));
+  });
+
   test('alpha builds require one approval and publish only test downloads', () {
     final workflow = read('.github/workflows/release.yml')
         .replaceAll('\r\n', '\n');
