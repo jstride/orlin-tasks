@@ -57,13 +57,16 @@ checklists in `TODO/` when a feature, fix or audit needs its own working notes.
 
 Use tags to drive release channels:
 
-- `daily` builds are scheduled from `main` and do not need tags.
+- `dev/<commit-sha>` is created automatically for each published developer
+  prerelease from `main`. Scheduled and manually dispatched packaging runs
+  produce Actions artifacts.
 - `alpha/<version>` for alpha prereleases.
 - `beta/<version>` for beta prereleases.
 - `vX.Y.Z` for production releases.
 
-Release tags must match the version before `+` in `pubspec.yaml`. The workflow
-uses the tagged commit and the GitHub Actions run number.
+Alpha, beta and production release tags must match the version before `+` in
+`pubspec.yaml`. The release workflow uses the tagged commit and the GitHub
+Actions run number.
 
 ### Publish a test build
 

@@ -12,7 +12,9 @@ account, signature, notarization or live installation has been verified.
 
 - `.github/workflows/ci.yml` runs analyze and tests for pull requests and `main`.
 - `.github/workflows/package.yml` performs short-lived package rehearsals without
-  production credentials. Android uses a disposable key and iOS is unsigned.
+  production credentials. It runs on pushes to `main`, weekly and on demand.
+  Successful Android, Windows and macOS packages from `main` pushes are also
+  published as developer prereleases.
 - `.github/workflows/release.yml` runs on release tags. Alpha tags publish tester
   downloads with a signed Android APK and labelled unsigned Windows ZIPs. Beta
   and production builds use protected signing and distribution jobs.
@@ -31,6 +33,19 @@ scheduled notifications require them. The Android build uses AGP 9.3.1, Gradle
 9.5.0 and Kotlin 2.4.20 to match the Flutter 3.50 project template and satisfy
 the notification plugin's AGP 9.1.1 minimum. The Windows notification plugin
 builds as C++20 and no longer needs the former C++/WinRT warning suppression.
+
+### Developer downloads
+
+Open the **Developer build** for your commit under
+[GitHub Releases](https://github.com/jstride/orlin-tasks/releases). Under **Assets**,
+choose the Android APK, Windows portable ZIP or macOS app ZIP for your device.
+`SHA256SUMS` lists the checksums for the downloads. These prereleases are public
+and remain available after the seven-day Actions artifacts expire.
+
+Android APKs use a disposable signing key. To replace an app signed with a
+different key, you may need to uninstall it, which removes its local app data.
+Windows executables are unsigned and macOS apps are not notarized. The unsigned
+iOS build is available as an Actions artifact for verification.
 
 ## Local Cleanup Script
 
