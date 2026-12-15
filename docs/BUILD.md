@@ -12,10 +12,10 @@ account, signature, notarization or live installation has been verified.
 
 - `.github/workflows/ci.yml` runs analyze and tests for pull requests and `main`.
 - `.github/workflows/package.yml` performs short-lived package rehearsals without
-  production credentials. It runs on pushes to `main`, weekly and on demand.
+  production credentials. It runs on pushes to `main` and on demand.
   Successful Android, Windows and macOS packages from `main` pushes are also
   published to the rolling `dev` prerelease. Microsoft Store MSIX packaging
-  runs in weekly and manual rehearsals.
+  runs in manual rehearsals.
 - `.github/workflows/release.yml` runs on release tags. Alpha tags publish tester
   downloads with a signed Android APK and labelled unsigned Windows ZIPs. Beta
   and production builds use protected signing and distribution jobs.

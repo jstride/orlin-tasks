@@ -40,7 +40,7 @@ Never paste a secret, certificate or recovery code into this file or an issue.
 - [ ] **[Maintainer]** Keep alpha, beta and production tags immutable. Correct a
       bad release with a new version. Allow the rolling `dev` tag to move.
 - [ ] **[Automation]** Run the package rehearsal for Android, Windows x64/ARM64,
-      macOS ARM64/Intel and unsigned iOS on updates to `main`, weekly and on demand.
+      macOS ARM64/Intel and unsigned iOS on updates to `main` and on demand.
 - [ ] **[Automation]** Attach signed Android packages, SignPath-signed Windows
       portable bundles, notarized macOS DMGs, checksums and build provenance to
       tagged GitHub Releases.

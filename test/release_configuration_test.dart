@@ -21,6 +21,19 @@ void main() {
     }
   });
 
+  test('package rehearsal runs on main pushes and on demand', () {
+    final workflow = read('.github/workflows/package.yml');
+    final triggers = RegExp(
+      r'^on:\r?\n((?: +[^\r\n]+\r?\n)+)',
+      multiLine: true,
+    ).firstMatch(workflow)!.group(1)!;
+
+    expect(triggers, contains('  push:'));
+    expect(triggers, contains('    branches: [main]'));
+    expect(triggers, contains('  workflow_dispatch:'));
+    expect(triggers, isNot(contains('  schedule:')));
+  });
+
   test('Linux validation declares the integration fixture timezone', () {
     expect(read('.github/workflows/ci.yml'), contains('TZ: Australia/Perth'));
     expect(
