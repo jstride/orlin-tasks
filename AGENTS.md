@@ -610,7 +610,7 @@ The Flutter SDK line-ending repair workflow is:
 * Ensure SDK `.gitattributes` treats `*.sh` as `text eol=lf`
 * Normalize tracked SDK shell launchers and scripts to LF
 
-Update `README.md` when adding, renaming or changing developer scripts.
+Update `docs/DEVELOPMENT.md` when adding, renaming or changing developer scripts.
 
 ---
 
@@ -618,10 +618,11 @@ Update `README.md` when adding, renaming or changing developer scripts.
 
 Maintain:
 
-* README.md -> project overview
+* README.md -> public project overview and landing page for the GitHub repository
 * AGENTS.md -> AI assistant instructions
 * docs/ARCHITECTURE.md -> architecture decisions
 * docs/BUILD.md -> local and release build expectations
+* docs/DEVELOPMENT.md -> local setup, developer scripts and live smoke tests
 * docs/CONTRIBUTING.md -> contribution standards
 * docs/DESIGN.md -> Material 3 design system and product branding
 * docs/GIT.md -> branch, commit and release tag workflow

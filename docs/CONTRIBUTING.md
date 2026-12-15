@@ -12,6 +12,7 @@ Read these documents:
 - `docs/ARCHITECTURE.md`
 - `docs/DESIGN.md`
 - `docs/BUILD.md`
+- `docs/DEVELOPMENT.md`
 - `TODO.md`
 
 Keep changes focused. Do not add future modules such as calendar, notes,
