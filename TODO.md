@@ -6,6 +6,12 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 (`../orlin-design-system/`) is tracked in
 `docs/reviews/design-system-alignment.md`.
 
+## CalDAV compliance
+
+- [ ] Work through the [CalDAV compliance checklist](TODO/CALDAV-COMPLIANCE.md).
+      Start with credential handling, partial server responses and protection
+      against lost edits. Track RFC findings and interoperability risks separately.
+
 ## Open: device checks and store submission
 
 Cannot be closed from the codebase — they need real devices, an OS or a store
