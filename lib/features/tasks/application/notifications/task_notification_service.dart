@@ -7,6 +7,7 @@ import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/core/time/clock.dart';
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_models.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
 import 'package:orlin_tasks/infrastructure/notifications/flutter_local_task_notification_gateway.dart';
 
 final taskNotificationActivationPayloadProvider =
@@ -64,11 +65,17 @@ final taskNotificationServiceProvider = Provider<TaskNotificationService>((
       dueDateFallbackOffset: preferences.dueDateReminderTiming.offset,
     ),
     clock: const SystemClock(),
+    legacyReminderIds:
+        ref.watch(appDatabaseProvider).value?.legacyReminderIds ?? const {},
     onFailure: (message) {
       ref.read(taskNotificationFeedbackProvider.notifier).show(message);
     },
   );
 });
+
+abstract interface class PendingNotificationReader {
+  Future<Map<int, String>> pendingPayloads();
+}
 
 abstract interface class TaskNotificationGateway {
   Future<Result<void>> prepareForReminders();
@@ -140,6 +147,7 @@ class TaskNotificationService {
     required this.gateway,
     required this.rules,
     required this.clock,
+    this.legacyReminderIds = const {},
     this.onFailure,
     this.maxScheduledReminders = defaultMaxScheduledReminders,
   });
@@ -154,6 +162,7 @@ class TaskNotificationService {
   final TaskNotificationGateway gateway;
   final TaskNotificationRules rules;
   final Clock clock;
+  final Map<String, String> legacyReminderIds;
   final ValueChanged<String>? onFailure;
   final int maxScheduledReminders;
   static final _log = appLogger('notifications');
@@ -187,14 +196,64 @@ class TaskNotificationService {
     return const Success(null);
   }
 
-  Future<Result<void>> prepareForReminders() async {
+  Future<Result<void>> prepareForReminders({
+    List<Task> cachedTasks = const [],
+  }) async {
     final prepared = await gateway.prepareForReminders();
     if (prepared case Failure(:final error)) {
       _log.warning('Notification preparation failed message=${error.message}');
       return Failure(error);
     }
+    if (gateway case final PendingNotificationReader reader
+        when legacyReminderIds.isNotEmpty && cachedTasks.isNotEmpty) {
+      try {
+        await _migratePendingReminders(
+          cachedTasks,
+          await reader.pendingPayloads(),
+        );
+      } on Object {
+        _log.warning(
+          'Could not migrate pending reminders after account upgrade.',
+        );
+      }
+    }
     _log.info('Notification gateway prepared for reminders');
     return const Success(null);
+  }
+
+  // Replace only reminders that are still pending. The system may already
+  // have delivered others, or skipped them under the scheduling budget.
+  Future<void> _migratePendingReminders(
+    List<Task> tasks,
+    Map<int, String> pending,
+  ) async {
+    final now = clock.now();
+    for (final task in tasks) {
+      final oldId = legacyReminderIds[task.localId];
+      if (oldId == null) continue;
+      final old = rules.requestsForTask(
+        task: task.copyWith(localId: oldId),
+        now: now,
+      );
+      final current = rules.requestsForTask(task: task, now: now);
+      for (final (index, before) in old.indexed) {
+        if (pending[before.id] != before.payload) continue;
+        final after = current[index];
+        if (pending.containsKey(after.id)) {
+          if (pending[after.id] != after.payload) continue;
+        } else if (await gateway.schedule(after) is Failure<void>) {
+          _log.warning(
+            'Could not replace a pending reminder after account upgrade.',
+          );
+          continue;
+        }
+        if (await gateway.cancel(before.id) is Failure<void>) {
+          _log.warning(
+            'Could not retire a pending reminder after account upgrade.',
+          );
+        }
+      }
+    }
   }
 
   Future<Result<void>> showTestNotification() async {
@@ -415,9 +474,8 @@ class TaskNotificationService {
       for (final task in tasks)
         task.localId: rules.requestsForTask(task: task, now: now),
     };
-    final ordered = [
-      for (final requests in requestsByTask.values) ...requests,
-    ]..sort(_compareRequests);
+    final ordered = [for (final requests in requestsByTask.values) ...requests]
+      ..sort(_compareRequests);
     final allowed = {
       for (final request in ordered.take(maxScheduledReminders)) request.id,
     };

@@ -21,12 +21,14 @@ void main() {
 <?xml version="1.0" encoding="utf-8" ?>
 <d:multistatus xmlns:d="DAV:">
   <d:response>
+    <d:href>/caldav/</d:href>
     <d:propstat>
       <d:prop>
         <d:current-user-principal>
           <d:href>/principals/users/demo/</d:href>
         </d:current-user-principal>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 </d:multistatus>
@@ -119,12 +121,14 @@ void main() {
 <?xml version="1.0" encoding="utf-8" ?>
 <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   <d:response>
+    <d:href>/principals/users/demo/</d:href>
     <d:propstat>
       <d:prop>
         <c:calendar-home-set>
           <d:href>/calendars/demo/</d:href>
         </c:calendar-home-set>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 </d:multistatus>
@@ -140,6 +144,7 @@ void main() {
       <d:prop>
         <d:resourcetype><d:collection /></d:resourcetype>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
   <d:response>
@@ -155,6 +160,7 @@ void main() {
         <ical:calendar-color>#3d5a47ff</ical:calendar-color>
         <d:sync-token>sync-1</d:sync-token>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
   <d:response>
@@ -167,6 +173,7 @@ void main() {
           <c:comp name="VEVENT" />
         </c:supported-calendar-component-set>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 </d:multistatus>
@@ -237,6 +244,7 @@ END:VALARM
 END:VTODO
 END:VCALENDAR</c:calendar-data>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 </d:multistatus>
@@ -245,6 +253,7 @@ END:VCALENDAR</c:calendar-data>
     );
 
     final result = await service.loadTasks(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
       accountId: 'account-1',
       collections: [
         TaskCollection(
@@ -306,6 +315,7 @@ LAST-MODIFIED:20260622T130000Z
 END:VTODO
 END:VCALENDAR</c:calendar-data>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
   <d:response>
@@ -324,6 +334,7 @@ LAST-MODIFIED:20260622T130000Z
 END:VTODO
 END:VCALENDAR</c:calendar-data>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 </d:multistatus>
@@ -332,6 +343,7 @@ END:VCALENDAR</c:calendar-data>
     );
 
     final result = await service.loadTasks(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
       accountId: 'account-1',
       collections: [
         TaskCollection(
@@ -387,6 +399,7 @@ END:VCALENDAR''';
         <d:getetag>"etag-bad-dates"</d:getetag>
         <c:calendar-data>$calendarData</c:calendar-data>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 </d:multistatus>
@@ -395,6 +408,7 @@ END:VCALENDAR''';
       );
 
       final result = await service.loadTasks(
+        serverUrl: Uri.parse('https://example.com/caldav/'),
         accountId: 'account-1',
         collections: [
           TaskCollection(
@@ -428,6 +442,7 @@ END:VCALENDAR''';
           return http.Response('''
 <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
 <d:response><d:href>/tasks/duration.ics</d:href><d:propstat><d:prop>
+<d:getetag>"etag-duration"</d:getetag>
 <c:calendar-data>BEGIN:VCALENDAR
 BEGIN:VTODO
 UID:duration-task
@@ -439,10 +454,12 @@ TRIGGER;RELATED=END:
 END:VALARM
 END:VTODO
 END:VCALENDAR</c:calendar-data>
-</d:prop></d:propstat></d:response></d:multistatus>''', 207);
+</d:prop><d:status>HTTP/1.1 200 OK</d:status>
+</d:propstat></d:response></d:multistatus>''', 207);
         }),
       );
       final result = await service.loadTasks(
+        serverUrl: Uri.parse('https://example.com/caldav/'),
         accountId: 'account-1',
         collections: [
           TaskCollection(
@@ -470,6 +487,7 @@ END:VCALENDAR</c:calendar-data>
         return http.Response('''
 <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
 <d:response><d:href>/tasks/duration.ics</d:href><d:propstat><d:prop>
+<d:getetag>"etag-duration"</d:getetag>
 <c:calendar-data>BEGIN:VCALENDAR
 BEGIN:VTODO
 UID:duration-task
@@ -481,10 +499,12 @@ TRIGGER;RELATED=END:
 END:VALARM
 END:VTODO
 END:VCALENDAR</c:calendar-data>
-</d:prop></d:propstat></d:response></d:multistatus>''', 207);
+</d:prop><d:status>HTTP/1.1 200 OK</d:status>
+</d:propstat></d:response></d:multistatus>''', 207);
       }),
     );
     final result = await service.loadTasks(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
       accountId: 'account-1',
       collections: [
         TaskCollection(
@@ -511,6 +531,7 @@ END:VCALENDAR</c:calendar-data>
         return http.Response('''
 <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
 <d:response><d:href>/tasks/duration.ics</d:href><d:propstat><d:prop>
+<d:getetag>"etag-duration"</d:getetag>
 <c:calendar-data>BEGIN:VCALENDAR
 BEGIN:VTODO
 UID:duration-task
@@ -522,10 +543,12 @@ TRIGGER;RELATED=END:
 END:VALARM
 END:VTODO
 END:VCALENDAR</c:calendar-data>
-</d:prop></d:propstat></d:response></d:multistatus>''', 207);
+</d:prop><d:status>HTTP/1.1 200 OK</d:status>
+</d:propstat></d:response></d:multistatus>''', 207);
       }),
     );
     final result = await service.loadTasks(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
       accountId: 'account-1',
       collections: [
         TaskCollection(
@@ -573,6 +596,7 @@ END:VCALENDAR</c:calendar-data>
     <d:href>/calendars/demo/tasks/relative-end.ics</d:href>
     <d:propstat>
       <d:prop>
+        <d:getetag>"etag-relative-end"</d:getetag>
         <c:calendar-data>BEGIN:VCALENDAR
 VERSION:2.0
 BEGIN:VTODO
@@ -586,12 +610,14 @@ END:VALARM
 END:VTODO
 END:VCALENDAR</c:calendar-data>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
   <d:response>
     <d:href>/calendars/demo/tasks/relative-start.ics</d:href>
     <d:propstat>
       <d:prop>
+        <d:getetag>"etag-relative-start"</d:getetag>
         <c:calendar-data>BEGIN:VCALENDAR
 VERSION:2.0
 BEGIN:VTODO
@@ -605,6 +631,7 @@ END:VALARM
 END:VTODO
 END:VCALENDAR</c:calendar-data>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 </d:multistatus>
@@ -613,6 +640,7 @@ END:VCALENDAR</c:calendar-data>
     );
 
     final result = await service.loadTasks(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
       accountId: 'account-1',
       collections: [
         TaskCollection(
@@ -649,6 +677,7 @@ END:VCALENDAR</c:calendar-data>
     final now = DateTime.utc(2026, 6, 23, 10);
 
     final result = await service.createTask(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
       task: Task(
         localId: 'local-1',
         accountId: 'account-1',
@@ -726,6 +755,7 @@ END:VCALENDAR</c:calendar-data>
       final now = DateTime.utc(2026, 6, 23, 10);
 
       await service.createTask(
+        serverUrl: Uri.parse('https://example.com/caldav/'),
         task: Task(
           localId: 'local-1',
           accountId: 'account-1',
@@ -773,6 +803,7 @@ LAST-MODIFIED:20260622T130000Z
 END:VTODO
 END:VCALENDAR</c:calendar-data>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>''';
     final service = HttpCalDavDiscoveryService(
@@ -791,6 +822,7 @@ ${todo('no-due', 'PRIORITY:5')}
     );
 
     final result = await service.loadTasks(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
       accountId: 'account-1',
       collections: [
         TaskCollection(
@@ -833,6 +865,7 @@ ${todo('no-due', 'PRIORITY:5')}
       final now = DateTime.utc(2026, 6, 23, 10);
 
       await service.createTask(
+        serverUrl: Uri.parse('https://example.com/caldav/'),
         task: Task(
           localId: 'local-1',
           accountId: 'account-1',
@@ -876,6 +909,7 @@ ${todo('no-due', 'PRIORITY:5')}
     final now = DateTime.utc(2026, 6, 23, 10);
 
     final result = await service.updateTask(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
       task: Task(
         localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
         accountId: 'account-1',
@@ -921,42 +955,39 @@ ${todo('no-due', 'PRIORITY:5')}
   );
 
   test(
-    'asks the server for the new ETag when a PUT does not return one',
+    'loads the complete server copy when a PUT does not return an ETag',
     () async {
       final methods = <String>[];
+      late String stored;
       final service = HttpCalDavDiscoveryService(
         client: MockClient((request) async {
           methods.add(request.method);
           if (request.method == 'PUT') {
+            stored = request.body.replaceFirst(
+              'END:VTODO',
+              'X-SERVER:normalised\r\nEND:VTODO',
+            );
             return http.Response('', 204);
           }
-          return http.Response('''
-<?xml version="1.0"?>
-<d:multistatus xmlns:d="DAV:">
-  <d:response>
-    <d:href>/calendars/demo/tasks/task-1.ics</d:href>
-    <d:propstat>
-      <d:prop><d:getetag>"etag-2"</d:getetag></d:prop>
-      <d:status>HTTP/1.1 200 OK</d:status>
-    </d:propstat>
-  </d:response>
-</d:multistatus>
-''', 207);
+          return http.Response(stored, 200, headers: {'etag': '"etag-2"'});
         }),
       );
 
       final result = await service.updateTask(
+        serverUrl: Uri.parse('https://example.com/caldav/'),
         task: etagTestTask(DateTime.utc(2026, 6, 23, 10)),
         username: 'demo',
         password: 'secret',
       );
 
-      expect(methods, ['PUT', 'PROPFIND']);
-      expect((result as Success<Task>).value.etag, '"etag-2"');
+      expect(methods, ['PUT', 'GET']);
+      final saved = (result as Success<Task>).value;
+      expect(saved.etag, '"etag-2"');
+      expect(saved.sourceCalendarData, stored);
     },
   );
 
-  test('forgets the stale ETag instead of keeping it when none can be found', () async {
+  test('failed GET after PUT leaves a conflict for review', () async {
     final service = HttpCalDavDiscoveryService(
       client: MockClient((request) async {
         return request.method == 'PUT'
@@ -966,14 +997,13 @@ ${todo('no-due', 'PRIORITY:5')}
     );
 
     final result = await service.updateTask(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
       task: etagTestTask(DateTime.utc(2026, 6, 23, 10)),
       username: 'demo',
       password: 'secret',
     );
 
-    // The old ETag no longer matches the server; sending it as If-Match on the
-    // next edit would be rejected as a conflict.
-    expect((result as Success<Task>).value.etag, isNull);
+    expect((result as Failure<Task>).error.code, AppErrorCode.syncConflict);
   });
 
   test(
@@ -987,6 +1017,7 @@ ${todo('no-due', 'PRIORITY:5')}
       final now = DateTime.utc(2026, 6, 23, 10);
 
       final result = await service.updateTask(
+        serverUrl: Uri.parse('https://example.com/caldav/'),
         task: Task(
           localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
           accountId: 'account-1',
@@ -1023,6 +1054,7 @@ ${todo('no-due', 'PRIORITY:5')}
     final now = DateTime.utc(2026, 6, 23, 10);
 
     final result = await service.deleteTask(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
       task: Task(
         localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
         accountId: 'account-1',

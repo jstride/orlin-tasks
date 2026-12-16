@@ -30,6 +30,7 @@ void main() {
       localTimeZoneId: localTimeZoneId,
     );
     await service.createTask(
+      serverUrl: Uri.parse('https://example.com'),
       task: task,
       collection: TaskCollection(
         collectionId: 'c',
@@ -288,6 +289,7 @@ void main() {
         localTimeZoneId: localTimeZoneId,
       );
       await service.updateTask(
+        serverUrl: Uri.parse('https://example.com'),
         task: task.copyWith(
           remoteUri: Uri.parse(
             'https://example.com/calendars/demo/t/uid-1.ics',

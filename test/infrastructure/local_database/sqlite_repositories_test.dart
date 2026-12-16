@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/account_setup/data/sqlite_account_repository.dart';
@@ -6,6 +8,24 @@ import 'package:orlin_tasks/features/tasks/data/sqlite_task_repository.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
+
+const _overrideFirst = '''BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Orlin//Tests//EN
+BEGIN:VTODO
+UID:series
+DTSTAMP:20260623T090000Z
+RECURRENCE-ID:20260630T090000Z
+SUMMARY:Override
+END:VTODO
+BEGIN:VTODO
+UID:series
+DTSTAMP:20260623T090000Z
+DTSTART:20260623T090000Z
+RRULE:FREQ=WEEKLY
+SUMMARY:Master
+END:VTODO
+END:VCALENDAR''';
 
 void main() {
   late AppDatabase database;
@@ -79,6 +99,99 @@ void main() {
       manualOrder: manualOrder,
     );
   }
+
+  test('snapshots and pending edits round-trip the source VTODO index', () async {
+    await saveAccount();
+    final series = task(
+      localId: 'series.ics',
+      uid: 'series',
+      title: 'Master',
+    ).copyWith(sourceCalendarData: _overrideFirst, sourceTodoIndex: 1);
+    await taskRepository.saveRemoteSnapshot(
+      collections: [collection()],
+      tasks: [series],
+    );
+    final rows = await taskRepository.loadTasks();
+    final cached = (rows as Success<List<Task>>).value.single;
+    expect(cached.sourceTodoIndex, 1);
+    expect(cached.sourceCalendarData, _overrideFirst);
+
+    // When a local edit omits the server copy, retain both it and its index.
+    await taskRepository.updateTask(
+      cached.copyWith(
+        title: 'Edited',
+        clearSourceCalendarData: true,
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      ),
+    );
+    final snapshot = await taskRepository.saveRemoteSnapshot(
+      collections: [collection()],
+      tasks: [series],
+    );
+    expect(snapshot, isA<Success<void>>());
+    final pending = await taskRepository.loadPendingSyncTasks();
+    final edit = (pending as Success<List<Task>>).value.single;
+    expect(edit.title, 'Edited');
+    expect(edit.sourceTodoIndex, 1);
+    expect(edit.sourceCalendarData, _overrideFirst);
+
+    // A replacement source with no explicit index must not inherit the old one.
+    await taskRepository.updateTask(
+      edit.copyWith(sourceCalendarData: _overrideFirst),
+    );
+    final updated = await taskRepository.loadPendingSyncTasks();
+    expect(
+      (updated as Success<List<Task>>).value.single.sourceTodoIndex,
+      isNull,
+    );
+  });
+
+  test(
+    'upgrade preserves first-VTODO edits and permits new null indices',
+    () async {
+      await saveAccount();
+      final old =
+          task(
+            localId: 'series.ics',
+            uid: 'series',
+            title: 'Edited override',
+            manualOrder: 7,
+          ).copyWith(
+            sourceCalendarData: _overrideFirst,
+            syncStatus: TaskSyncStatus.pendingUpdate,
+          );
+      await taskRepository.saveTaskCollection(collection());
+      await taskRepository.updateTask(old);
+
+      // Make a file-backed copy of the previous schema for the upgrade.
+      final directory = Directory.systemTemp.createTempSync('orlin_todo_index');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}${Platform.pathSeparator}tasks.sqlite';
+      database.raw
+        ..execute('ALTER TABLE tasks DROP COLUMN source_todo_index')
+        ..execute('VACUUM INTO ?', [path]);
+      final upgraded = AppDatabase.open(path);
+      addTearDown(upgraded.close);
+      final repository = SqliteTaskRepository(database: upgraded);
+      final pending = await repository.loadPendingSyncTasks();
+      final migrated = (pending as Success<List<Task>>).value.single;
+      expect(migrated.sourceTodoIndex, 0);
+      expect(migrated.sourceCalendarData, _overrideFirst);
+      expect(migrated.title, old.title);
+      expect(migrated.etag, old.etag);
+      expect(migrated.manualOrder, old.manualOrder);
+      expect(migrated.syncStatus, TaskSyncStatus.pendingUpdate);
+
+      final fresh = task(localId: 'new.ics', uid: 'new', title: 'New');
+      await repository.createTask(fresh);
+      final reopened = AppDatabase.open(path);
+      addTearDown(reopened.close);
+      final rows = await SqliteTaskRepository(database: reopened).loadTasks();
+      final tasks = (rows as Success<List<Task>>).value;
+      expect(tasks.singleWhere((t) => t.uid == 'new').sourceTodoIndex, isNull);
+      expect(tasks.singleWhere((t) => t.uid == 'series').sourceTodoIndex, 0);
+    },
+  );
 
   test('bulk task update commits atomically and emits once', () async {
     await saveAccount();
@@ -575,85 +688,82 @@ void main() {
     expect(tasks.single.uid, uid);
   });
 
-  test(
-    'remote snapshot keeps newer local synced task over older remote copy',
-    () async {
-      await saveAccount();
+  test('a changed ETag wins over clock skew on a clean task', () async {
+    await saveAccount();
 
-      final taskCollection = collection();
-      final originalUpdatedAt = DateTime.utc(2026, 6, 23, 9);
-      final localUpdatedAt = DateTime.utc(2026, 6, 23, 10);
-      final remoteStaleUpdatedAt = DateTime.utc(2026, 6, 23, 9, 30);
-      const localId = 'https://example.com/calendars/demo/tasks/task-1.ics';
+    final taskCollection = collection();
+    final originalUpdatedAt = DateTime.utc(2026, 6, 23, 9);
+    final localUpdatedAt = DateTime.utc(2026, 6, 23, 10);
+    final remoteStaleUpdatedAt = DateTime.utc(2026, 6, 23, 9, 30);
+    const localId = 'https://example.com/calendars/demo/tasks/task-1.ics';
 
-      await taskRepository.saveRemoteSnapshot(
-        collections: [taskCollection],
-        tasks: [
-          Task(
-            localId: localId,
-            accountId: 'account-1',
-            collectionId: 'collection-1',
-            remoteUri: Uri.parse(localId),
-            uid: 'task-1',
-            etag: '"etag-1"',
-            title: 'Premium Bonds',
-            status: TaskStatus.needsAction,
-            createdAt: originalUpdatedAt,
-            updatedAt: originalUpdatedAt,
-            lastSyncedAt: originalUpdatedAt,
-            syncStatus: TaskSyncStatus.synced,
-          ),
-        ],
-      );
-
-      await taskRepository.updateTask(
+    await taskRepository.saveRemoteSnapshot(
+      collections: [taskCollection],
+      tasks: [
         Task(
           localId: localId,
           accountId: 'account-1',
           collectionId: 'collection-1',
           remoteUri: Uri.parse(localId),
           uid: 'task-1',
-          etag: '"etag-2"',
+          etag: '"etag-1"',
           title: 'Premium Bonds',
-          status: TaskStatus.completed,
-          completedAt: localUpdatedAt,
+          status: TaskStatus.needsAction,
           createdAt: originalUpdatedAt,
-          updatedAt: localUpdatedAt,
-          lastSyncedAt: localUpdatedAt,
+          updatedAt: originalUpdatedAt,
+          lastSyncedAt: originalUpdatedAt,
           syncStatus: TaskSyncStatus.synced,
         ),
-      );
+      ],
+    );
 
-      await taskRepository.saveRemoteSnapshot(
-        collections: [taskCollection],
-        tasks: [
-          Task(
-            localId: localId,
-            accountId: 'account-1',
-            collectionId: 'collection-1',
-            remoteUri: Uri.parse(localId),
-            uid: 'task-1',
-            etag: '"etag-1"',
-            title: 'Premium Bonds',
-            status: TaskStatus.needsAction,
-            createdAt: originalUpdatedAt,
-            updatedAt: remoteStaleUpdatedAt,
-            lastSyncedAt: DateTime.utc(2026, 6, 23, 10, 1),
-            syncStatus: TaskSyncStatus.synced,
-          ),
-        ],
-      );
+    await taskRepository.updateTask(
+      Task(
+        localId: localId,
+        accountId: 'account-1',
+        collectionId: 'collection-1',
+        remoteUri: Uri.parse(localId),
+        uid: 'task-1',
+        etag: '"etag-2"',
+        title: 'Premium Bonds',
+        status: TaskStatus.completed,
+        completedAt: localUpdatedAt,
+        createdAt: originalUpdatedAt,
+        updatedAt: localUpdatedAt,
+        lastSyncedAt: localUpdatedAt,
+        syncStatus: TaskSyncStatus.synced,
+      ),
+    );
 
-      final tasksResult = await taskRepository.loadTasks();
-      final tasks = (tasksResult as Success<List<Task>>).value;
+    await taskRepository.saveRemoteSnapshot(
+      collections: [taskCollection],
+      tasks: [
+        Task(
+          localId: localId,
+          accountId: 'account-1',
+          collectionId: 'collection-1',
+          remoteUri: Uri.parse(localId),
+          uid: 'task-1',
+          etag: '"etag-1"',
+          title: 'Premium Bonds',
+          status: TaskStatus.needsAction,
+          createdAt: originalUpdatedAt,
+          updatedAt: remoteStaleUpdatedAt,
+          lastSyncedAt: DateTime.utc(2026, 6, 23, 10, 1),
+          syncStatus: TaskSyncStatus.synced,
+        ),
+      ],
+    );
 
-      expect(tasks, hasLength(1));
-      expect(tasks.single.status, TaskStatus.completed);
-      expect(tasks.single.completedAt, localUpdatedAt);
-      expect(tasks.single.updatedAt, localUpdatedAt);
-      expect(tasks.single.etag, '"etag-2"');
-    },
-  );
+    final tasksResult = await taskRepository.loadTasks();
+    final tasks = (tasksResult as Success<List<Task>>).value;
+
+    expect(tasks, hasLength(1));
+    expect(tasks.single.status, TaskStatus.needsAction);
+    expect(tasks.single.completedAt, isNull);
+    expect(tasks.single.updatedAt, remoteStaleUpdatedAt);
+    expect(tasks.single.etag, '"etag-1"');
+  });
 
   test(
     'remote snapshot skips unchanged synced task rows when etag matches',

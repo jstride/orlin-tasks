@@ -21,6 +21,7 @@ class Task {
     required this.updatedAt,
     required this.syncStatus,
     this.remoteUri,
+    this.remoteCollectionId,
     this.etag,
     this.description,
     this.dueAt,
@@ -32,12 +33,18 @@ class Task {
     this.lastSyncedAt,
     this.manualOrder,
     this.sourceCalendarData,
+    this.sourceTodoIndex,
+    this.conflictDraft,
   });
 
   final String localId;
   final String accountId;
   final String collectionId;
   final Uri? remoteUri;
+
+  /// The last list confirmed by the server. [collectionId] can differ while
+  /// a move is queued, even when the server uses an alias for [remoteUri].
+  final String? remoteCollectionId;
   final String uid;
   final String? etag;
   final String title;
@@ -70,6 +77,14 @@ class Task {
   /// CalDAV updates use this source to retain valid properties that Orlin does
   /// not model. It is cache/sync metadata and is never interpreted by widgets.
   final String? sourceCalendarData;
+
+  /// The zero-based VTODO represented by this row within [sourceCalendarData].
+  /// The master and its overrides share a UID. The index is local to the
+  /// cached resource and must be refreshed whenever the source changes.
+  final int? sourceTodoIndex;
+
+  /// The unsent local version kept alongside a conflicting server copy.
+  final Task? conflictDraft;
   final TaskSyncStatus syncStatus;
 
   bool get isCompleted => status == TaskStatus.completed;
@@ -79,6 +94,7 @@ class Task {
     String? accountId,
     String? collectionId,
     Uri? remoteUri,
+    String? remoteCollectionId,
     String? uid,
     String? etag,
     bool clearEtag = false,
@@ -105,6 +121,9 @@ class Task {
     int? manualOrder,
     bool clearManualOrder = false,
     String? sourceCalendarData,
+    int? sourceTodoIndex,
+    Task? conflictDraft,
+    bool clearConflictDraft = false,
     bool clearSourceCalendarData = false,
   }) {
     return Task(
@@ -112,6 +131,7 @@ class Task {
       accountId: accountId ?? this.accountId,
       collectionId: collectionId ?? this.collectionId,
       remoteUri: remoteUri ?? this.remoteUri,
+      remoteCollectionId: remoteCollectionId ?? this.remoteCollectionId,
       uid: uid ?? this.uid,
       etag: clearEtag ? null : etag ?? this.etag,
       title: title ?? this.title,
@@ -139,6 +159,13 @@ class Task {
       sourceCalendarData: clearSourceCalendarData
           ? null
           : sourceCalendarData ?? this.sourceCalendarData,
+      conflictDraft: clearConflictDraft
+          ? null
+          : conflictDraft ?? this.conflictDraft,
+      sourceTodoIndex: clearSourceCalendarData
+          ? null
+          : sourceTodoIndex ??
+                (sourceCalendarData == null ? this.sourceTodoIndex : null),
     );
   }
 }

@@ -22,7 +22,11 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
 
-Start with C01. For each change, reproduce the case in a regression test,
+Phase 1 is implemented and tested locally. The same changes also covered
+C09, C19, C22 and R14. Start Phase 2 with C06–C08. Live checks are tracked
+[separately](#verification).
+
+For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
 it. Keep the existing server identifiers and queued edits through upgrades.
 Server-only requirements, calendar creation, scheduling and optional
@@ -35,37 +39,45 @@ at the review baseline unless a different file is named.
 
 ### P0 — Security and data integrity
 
-- [ ] **C01 — Protect credentials on every request.** Setup checks HTTPS,
-      but later requests trust resolved and cached URLs. Validate the scheme,
-      origin and absence of embedded credentials before saving or using a URL.
-      Test a different host or port, an HTTPS downgrade and a stale cached URL.
-      No unauthorised destination should receive credentials. Lines 133, 1072–1076,
+- [x] **C01 — Protect credentials on every request.** Validate the HTTPS
+      origin and reject embedded credentials on both newly resolved and
+      cached URLs before attaching credentials. Lines 133, 1072–1076,
       1228–1234, 1282–1342. [CalDAV §11](https://www.rfc-editor.org/rfc/rfc4791.html#section-11),
       [HTTP §4.2.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.4)
       and [§11.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-11.5).
-- [ ] **C02 — Read each result in a Multi-Status response.** Match namespaces
+      **Verified** [Request tests][request] rejected HTTP, changed hosts or ports,
+      URL credentials and stale cached targets before sending.
+- [x] **C02 — Read each result in a Multi-Status response.** Match namespaces
       and parent elements, check resource and property statuses and ignore
       unrelated extensions. A failed REPORT entry must leave the cached list,
       tasks and sync token intact. Test a mixed success/failure response, a
       missing optional property and a genuinely empty result. Lines 114–194,
       1282–1441. [WebDAV §13](https://www.rfc-editor.org/rfc/rfc4918.html#section-13)
       and [§17](https://www.rfc-editor.org/rfc/rfc4918.html#section-17).
-- [ ] **C03 — Verify list edits before marking them synced.** A PROPPATCH
+      **Verified** [Parser tests][dav] and [SQLite sync tests][sync] cover empty
+      and mixed reports, optional 404s, unrelated namespaces and unchanged cache
+      markers on error.
+- [x] **C03 — Verify list edits before marking them synced.** A PROPPATCH
       returning HTTP 207 can contain a 403 and a dependent 424. Check every
       requested property. Keep the edit pending on failure or malformed XML.
       Lines 1021–1045, 1885–1932. [WebDAV §9.2](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.2)
       and [§8.2](https://www.rfc-editor.org/rfc/rfc4918.html#section-8.2).
-- [ ] **C04 — Keep nested component fields separate.** A child `VLOCATION`
-      can replace the task's UID and description. Parse each component in its
-      own scope. Edit the parent title and verify both UIDs and the entire
-      child survive. Lines 196–258, 1699–1738.
+      **Verified** [List sync tests][sync] keep rejected, incomplete and malformed
+      updates queued. A successful retry clears the pending flag.
+- [x] **C04 — Keep nested component fields separate.** Read the task's UID
+      and description independently of any child `VLOCATION`. Preserve both
+      UIDs and the entire child on edits. Lines 196–258, 1699–1738.
       [CalDAV §5.3.2.1](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.2.1),
       [RFC 9073 §7.2](https://www.rfc-editor.org/rfc/rfc9073.html#section-7.2).
-- [ ] **C05 — Create tasks under the selected collection.** Resolving a
+      **Verified** [Component tests][components] round-trip nested locations and
+      alarms and block malformed data or a mismatched cached UID.
+- [x] **C05 — Create tasks under the selected collection.** Resolving a
       filename against a URL without a trailing slash replaces the last path
       segment. Verify both `/home/tasks` and `/home/tasks/` produce a child of
       `/home/tasks/`, including encoded paths. Lines 840–842.
       [CalDAV §5.3.2](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.2).
+      **Verified** [Create tests][request] verify the encoded destination and
+      `If-None-Match` for both URL forms.
 
 ### P1 — VTODO properties and recurrence
 
@@ -88,10 +100,12 @@ at the review baseline unless a different file is named.
       [normalisation](../lib/infrastructure/caldav/icalendar_rules.dart#L111).
       [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10),
       [verified erratum 4414](https://www.rfc-editor.org/rfc/inline-errata/rfc5545.html).
-- [ ] **C09 — Write task properties before child components.** Round-trip
+- [x] **C09 — Write task properties before child components.** Round-trip
       `CATEGORIES`, `SEQUENCE` and an extension property alongside a reminder.
       Verify all properties precede the first `BEGIN:VALARM`. Lines 1491–1496.
       [RFC 5545 §3.6.2](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.6.2).
+      **Verified** [Component tests][components] retain categories, sequence and
+      extension properties ahead of the first child.
 - [ ] **C10 — Parse quoted parameters and escaped text correctly.** Test
       `DESCRIPTION;ALTREP="cid:notes@example.org":Notes`, quoted semicolons,
       caret escapes in parameters, literal backslashes followed by `n`,
@@ -154,11 +168,13 @@ at the review baseline unless a different file is named.
 
 ### P1 and P2 — WebDAV and client capabilities
 
-- [ ] **C19 · P1 — Decode XML from bytes.** The HTTP library can interpret
+- [x] **C19 · P1 — Decode XML from bytes.** The HTTP library can interpret
       XML without a charset as Latin-1. Test UTF-8 without a charset and
       UTF-16 with a byte order mark. Check list names, task text and UIDs
       containing accents and emoji. Lines 627, 691, 726, 800, 1200.
       [WebDAV §19](https://www.rfc-editor.org/rfc/rfc4918.html#section-19).
+      **Verified** [XML tests][dav] cover UTF-8, both UTF-16 byte orders, declared
+      charsets, emoji and invalid input.
 - [ ] **C20 · P1 — Suspend automatic retries after HTTP 507.** For a request
       prompted by a user action, keep the failed operation intact across
       startup and periodic sync until the user requests it again. Test a
@@ -171,11 +187,13 @@ at the review baseline unless a different file is named.
       credential. A colon in a password remains valid. Lines 586–593, 1265–1268.
       [WebDAV §20.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-20.1),
       [RFC 7617 §2](https://www.rfc-editor.org/rfc/rfc7617.html#section-2).
-- [ ] **C22 · P1 — Follow discovery redirects safely.** Test an explicit
+- [x] **C22 · P1 — Follow discovery redirects safely.** Test an explicit
       `/.well-known/caldav` URL returning 301, 303 or 307. Discover the
       principal at the resulting endpoint. Stop loops and apply C01 at
       every hop. Lines 580–629, 1228–1235.
       [RFC 6764 §§5–6](https://www.rfc-editor.org/rfc/rfc6764.html#section-5).
+      **Verified** [Discovery tests][request] cover 301, 302, 303, 307 and 308,
+      rejected origins, loops and the five-redirect limit.
 - [ ] **C23 · P2 — Support task attachments.** Orlin retains opaque `ATTACH`
       lines. Test reading inline binary data and user-initiated downloads of
       HTTP and HTTPS references. Preserve both on edit, never fetch on sync
@@ -190,48 +208,59 @@ is valid. RFC links here explain the relevant data model or recommendation.
 
 ### P0 — Protect server and local changes
 
-- [ ] **R01 — Retain recurring task overrides.** Only the first VTODO is read
-      and written. Edit a series title and compare the entire resource before
-      and after. Keep every `RECURRENCE-ID`, including an override preceding
-      the master. Handle an override-only resource without fabricating a master.
-      See [component parsing](../lib/infrastructure/caldav/icalendar_rules.dart#L173)
+- [x] **R01 — Retain recurring task overrides.** Preserve every
+      `RECURRENCE-ID`, including an override preceding the master.
+      Handle an override-only resource without fabricating a master.
+      See [component parsing](../lib/infrastructure/caldav/icalendar_rules.dart)
       and [CalDAV §4.1](https://www.rfc-editor.org/rfc/rfc4791.html#section-4.1).
-- [ ] **R02 — Keep the calendar data and strong ETag together.** After PUT,
-      Orlin can retain old source data with a new tag, or lose the tag entirely.
-      Store the exact submitted body with a strong response tag. Otherwise
+      **Verified** [Round-trip tests][components] and [cache upgrades][cache]
+      cover both master positions, override-only data and edits queued by the old
+      parser.
+- [x] **R02 — Keep the calendar data and strong ETag together.** After PUT,
+      store the exact submitted body with a strong response tag. Otherwise
       reconcile the complete server copy and its tag before further edits.
       Test server normalisation, weak or missing tags, a concurrent edit and
       failed retrieval. Never fall back to an unguarded update or delete.
-      See [PUT handling](../lib/infrastructure/caldav/caldav_discovery_service.dart#L929)
+      See [PUT handling](../lib/infrastructure/caldav/caldav_discovery_service.dart)
       and [CalDAV §5.3.4](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.4).
-- [ ] **R03 — Refresh a clean task when its ETag changes.** An older or
+      **Verified** [Validator tests][etag] check the uploaded bytes, full GET
+      reconciliation, concurrent changes and refused unconditional writes.
+- [x] **R03 — Refresh a clean task when its ETag changes.** An older or
       omitted server modification time can hide a real change. Test clock skew,
       a missing `LAST-MODIFIED` and the next sync with an unchanged collection
       token. Protect local pending changes.
-      See [snapshot comparison](../lib/features/tasks/data/sqlite_task_repository.dart#L520)
+      See [snapshot comparison](../lib/features/tasks/data/sqlite_task_repository.dart)
       and [CalDAV §8.2.1.3](https://www.rfc-editor.org/rfc/rfc4791.html#section-8.2.1.3).
-- [ ] **R04 — Move the server resource when changing lists.** Both
-      [bulk moves](../lib/app/startup/startup_content.dart#L1663) and
-      [detail edits](../lib/app/startup/startup_content.dart#L4152) retain
-      the original URL. Verify a same-account move from another client, refresh
-      the destination URL and ETag, and protect the source on a collision or
-      failed move. Test an offline move and a task still awaiting creation.
+      **Verified** [Sync tests][sync] and [snapshot tests][cache] cover changed
+      tags with older or missing timestamps, unchanged tokens and queued changes.
+- [x] **R04 — Move the server resource when changing lists.** Both bulk
+      and detail edits queue a same-account MOVE. Verify the destination URL
+      and ETag, and protect the source on a collision or failed move.
       [WebDAV §9.9](https://www.rfc-editor.org/rfc/rfc4918.html#section-9.9).
-- [ ] **R05 — Retain both versions of a conflict.** The
-      [conflict handler](../lib/features/tasks/application/task_sync_service.dart#L666)
-      removes the pending local version before saving the refreshed copy.
-      Simulate a 412, restart and verify that both versions remain available
-      until the user resolves the conflict. Include a failed snapshot save.
-- [ ] **R06 — Keep edits made during an upload.** Pause a create or update,
+      **Verified** [Move tests][sync] verify a second client sees the destination,
+      check the new ETag and cover collisions, aliases, offline creation,
+      failed requests and interruption after the server accepted the move.
+- [x] **R05 — Retain both versions of a conflict.** Store the unsent local
+      draft and server copy in the same [snapshot transaction](../lib/features/tasks/data/sqlite_task_repository.dart).
+      Retain the draft through subsequent refreshes until the user chooses.
+      **Verified** [Conflict tests][sync] simulate a failed snapshot, restart and
+      both resolution choices. The [detail test][widget] checks comparison and
+      deferral.
+- [x] **R06 — Keep edits made during an upload.** Pause a create or update,
       edit the same task, then complete the older request. Apply the returned
       identity and tag without replacing the newer edit. Test interruption
-      during [local ID replacement](../lib/features/tasks/application/task_sync_service.dart#L783)
+      during [local ID replacement](../lib/features/tasks/data/sqlite_task_repository.dart)
       and verify the replacement is atomic and retrying creates no duplicate.
-- [ ] **R07 — Isolate accounts sharing a URL.** Collection and task URLs
-      currently act as global [database keys](../lib/infrastructure/local_database/app_database.dart#L53).
+      **Verified** [Upload tests][sync] edit a draft and an existing task during
+      PUT, interrupt the SQLite ID replacement and retry without creating a second
+      object.
+- [x] **R07 — Isolate accounts sharing a URL.** Include the account in the
+      [database keys](../lib/infrastructure/local_database/app_database.dart).
       Test two accounts with identical hrefs. Syncing, editing or removing one
       must leave the other's data intact. Verify existing caches and queues
       survive the key migration.
+      **Verified** [Account tests][scope] cover identical URLs and UIDs,
+      independent edits, removal, key migration, pending reminders and offline queues.
 
 ### P1 — Preserve information and recover safely
 
@@ -264,10 +293,13 @@ is valid. RFC links here explain the relevant data model or recommendation.
       Test a rejected delete across restart and a 202 response followed by a
       resource still present. Confirm deletion before dropping the queue entry.
       [HTTP §9.3.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5).
-- [ ] **R14 — Detect an unauthenticated principal.** A 207 with
+- [x] **R14 — Detect an unauthenticated principal.** A 207 with
       `DAV:unauthenticated` must fail setup and [reconnection](../lib/app/startup/startup_content.dart#L2577)
       without replacing working credentials. Test a missing optional principal
       property separately. [RFC 5397 §3](https://www.rfc-editor.org/rfc/rfc5397.html#section-3).
+      **Verified** [Setup][setup] and [reconnect][widget] tests protect
+      credentials on an unauthenticated 207. [Discovery tests][request] allow a
+      missing optional principal.
 - [ ] **R15 — Discover all task collections.** The
       [home lookup](../lib/infrastructure/caldav/caldav_discovery_service.dart#L1305)
       takes the first href and skips the home itself. Test multiple homes, a
@@ -300,16 +332,31 @@ is valid. RFC links here explain the relevant data model or recommendation.
       could choose Hong Kong for Perth. Keep valid dates even if a client
       prefers equal start and due values.
 
+[request]: ../test/infrastructure/caldav/caldav_request_safety_test.dart
+[dav]: ../test/infrastructure/caldav/dav_multistatus_test.dart
+[components]: ../test/infrastructure/caldav/icalendar_component_preservation_test.dart
+[etag]: ../test/infrastructure/caldav/caldav_etag_test.dart
+[sync]: ../test/features/tasks/application/task_sync_service_integration_test.dart
+[cache]: ../test/infrastructure/local_database/sqlite_repositories_test.dart
+[scope]: ../test/features/tasks/application/caldav_account_isolation_test.dart
+[setup]: ../test/features/account_setup/application/account_setup_controller_test.dart
+[widget]: ../test/widget_test.dart
+
 ## Verification
 
-- [ ] Update [fake server](../test/support/fake_caldav_server.dart) and
+**Phase 1 · 15 December 2026** — `flutter analyze --no-pub` found no issues.
+`flutter test --no-pub` passed 633 tests and skipped the opt-in live CalDAV
+smoke test. The suite used synthetic calendars, temporary SQLite databases
+and a local WebDAV test server. No live accounts were changed.
+
+- [x] Update [fake server](../test/support/fake_caldav_server.dart) and
       [discovery fixtures](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
       with realistic hrefs, property statuses, partial failures and redirects.
-      Use a test transport or local TLS for authenticated requests.
+      The test transport maps one HTTPS origin to loopback. [Request tests][request]
+      exercise the redirect policy without contacting a live server.
 - [ ] Replace [date expectations](../test/infrastructure/caldav/caldav_compliance_test.dart#L308)
-      that accept equal starts and dues, URL assertions based on UIDs and the
-      [cache expectation](../test/infrastructure/local_database/sqlite_repositories_test.dart#L579)
-      that favours a stale synced row despite a changed ETag.
+      that accept equal starts and dues, and URL assertions based on UIDs.
+      [Cache tests][cache] now expect the changed ETag to win on clean rows.
 - [ ] Extend [sync integration tests](../test/features/tasks/application/task_sync_service_integration_test.dart)
       with interrupted uploads, concurrent edits, rejected deletes, offline
       restarts and server-normalised data. Check the server copy and SQLite.
@@ -327,7 +374,7 @@ is valid. RFC links here explain the relevant data model or recommendation.
 
 Earlier write-side review, retained as implementation history. The open
 checklists above cover remaining cases, especially C06–C08, C13–C18 and
-R01, R09 and R18. The last entry supersedes the earlier UTC-only policy.
+R09 and R18. The last entry supersedes the earlier UTC-only policy.
 
 - [x] **`DUE;TZID=…` was written with no `VTIMEZONE`** (RFC 5545 §3.2.19
       requires one). The server used for testing added it

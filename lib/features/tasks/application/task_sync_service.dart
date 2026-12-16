@@ -80,6 +80,7 @@ class TaskSyncService {
       await _retryRejectedTasks(account.accountId);
     }
     final pushResult = await _pushPendingChanges(
+      serverUrl: account.serverUrl,
       accountId: account.accountId,
       collections: cachedCollections,
       username: credentials.username,
@@ -145,6 +146,7 @@ class TaskSyncService {
     );
 
     final selectiveRefresh = await _loadSelectiveRemoteTasks(
+      serverUrl: account.serverUrl,
       accountId: account.accountId,
       cachedCollections: cachedCollections,
       refreshedCollections: collections,
@@ -185,19 +187,25 @@ class TaskSyncService {
         ),
       );
     }
-    final tasks = selectiveResult.snapshotTasks;
-
-    final conflictResolution = await _resolveConflictsBeforeSnapshot(
-      warnings: pushSummary.warnings,
-      remoteTasks: tasks,
-    );
-    if (conflictResolution case Failure(:final error)) {
-      _log.warning(
-        '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} failed '
-        'while resolving sync conflicts: ${error.message}',
-      );
-      return Failure(error);
-    }
+    // The repository saves both versions in the same snapshot transaction.
+    final tasks = selectiveResult.snapshotTasks
+        .map((remote) {
+          final draft = pushSummary.conflicts
+              .where(
+                (pending) =>
+                    pending.accountId == remote.accountId &&
+                    pending.collectionId == remote.collectionId &&
+                    pending.uid == remote.uid,
+              )
+              .firstOrNull;
+          return draft == null
+              ? remote
+              : remote.copyWith(
+                  syncStatus: TaskSyncStatus.syncConflict,
+                  conflictDraft: draft,
+                );
+        })
+        .toList(growable: false);
 
     final snapshotSave = await taskRepository.saveRemoteSnapshot(
       collections: collections,
@@ -207,18 +215,6 @@ class TaskSyncService {
       _log.warning(
         '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} failed '
         'while saving snapshot: ${error.message}',
-      );
-      return Failure(error);
-    }
-
-    final conflictMark = await _markConflictTasksForReview(
-      warnings: pushSummary.warnings,
-      remoteTasks: tasks,
-    );
-    if (conflictMark case Failure(:final error)) {
-      _log.warning(
-        '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} failed '
-        'while marking conflict tasks: ${error.message}',
       );
       return Failure(error);
     }
@@ -325,6 +321,7 @@ class TaskSyncService {
   }
 
   Future<Result<_SelectiveRefreshResult>> _loadSelectiveRemoteTasks({
+    required Uri serverUrl,
     required String accountId,
     required List<TaskCollection> cachedCollections,
     required List<TaskCollection> refreshedCollections,
@@ -346,11 +343,13 @@ class TaskSyncService {
     };
     final changedCollections = <TaskCollection>[];
     final unchangedCollectionIds = <String>{};
-    // A task flagged "Needs review" is resolved by fetching the server copy
-    // again, which an unchanged collection token would otherwise skip.
+    // Older conflict markers had no retained draft. A fresh copy can clear
+    // those, but a two-version conflict needs an explicit decision.
     final conflictCollectionIds = {
       for (final task in cachedTasks)
-        if (task.syncStatus == TaskSyncStatus.syncConflict) task.collectionId,
+        if (task.syncStatus == TaskSyncStatus.syncConflict &&
+            task.conflictDraft == null)
+          task.collectionId,
     };
     final reminderReparseCollectionIds = {
       for (final task in cachedTasks)
@@ -409,6 +408,7 @@ class TaskSyncService {
       'unchanged=${unchangedCollectionIds.length}',
     );
     final refreshedTasksResult = await calDavService.loadTasks(
+      serverUrl: serverUrl,
       accountId: accountId,
       collections: changedCollections,
       username: username,
@@ -435,7 +435,10 @@ class TaskSyncService {
     }
     // Only bypass collection markers when the shared parser can recover a
     // reminder. Unsupported or malformed alarms otherwise force every sync.
-    return hasResolvableCalDavRelativeReminder(task.sourceCalendarData!);
+    return hasResolvableCalDavRelativeReminder(
+      task.sourceCalendarData!,
+      todoIndex: task.sourceTodoIndex,
+    );
   }
 
   bool _collectionNeedsRefresh({
@@ -500,6 +503,7 @@ class TaskSyncService {
   }
 
   Future<Result<_PushPendingChangesResult>> _pushPendingChanges({
+    required Uri serverUrl,
     required String accountId,
     required List<TaskCollection> collections,
     required String username,
@@ -540,6 +544,7 @@ class TaskSyncService {
     };
     var pushedCount = 0;
     final warnings = <TaskSyncWarning>[];
+    final conflicts = <Task>[];
     final rejected = <TaskSyncWarning>[];
 
     for (final collection in pendingCollections) {
@@ -548,6 +553,7 @@ class TaskSyncService {
         'collection=${collection.collectionId}',
       );
       final result = await calDavService.updateTaskCollection(
+        serverUrl: serverUrl,
         collection: collection,
         username: username,
         password: password,
@@ -578,17 +584,21 @@ class TaskSyncService {
       );
       final result = switch (task.syncStatus) {
         TaskSyncStatus.pendingCreate => await _pushCreate(
+          serverUrl: serverUrl,
           task: task,
           collection: collectionsById[task.collectionId],
           username: username,
           password: password,
         ),
         TaskSyncStatus.pendingUpdate => await _pushUpdate(
+          serverUrl: serverUrl,
           task: task,
+          collections: collectionsById,
           username: username,
           password: password,
         ),
         TaskSyncStatus.pendingDelete => await _pushDelete(
+          serverUrl: serverUrl,
           task: task,
           username: username,
           password: password,
@@ -598,6 +608,7 @@ class TaskSyncService {
 
       if (result case Failure(:final error)) {
         if (error.code == AppErrorCode.syncConflict) {
+          conflicts.add(task);
           _log.warning(
             'Pending change skipped after server conflict '
             'action=${task.syncStatus.name} uid=${task.uid} '
@@ -631,8 +642,9 @@ class TaskSyncService {
             'localId=${task.localId} collection=${task.collectionId} '
             'code=${error.code.name}',
           );
-          final marked = await taskRepository.updateTask(
-            task.copyWith(syncStatus: TaskSyncStatus.syncError),
+          final marked = await taskRepository.applyUploadedTask(
+            submitted: task,
+            uploaded: task.copyWith(syncStatus: TaskSyncStatus.syncError),
           );
           if (marked case Failure(error: final markError)) {
             return Failure(markError);
@@ -657,99 +669,15 @@ class TaskSyncService {
     return Success(
       _PushPendingChangesResult(
         pushedCount: pushedCount,
+        conflicts: conflicts,
         warnings: warnings,
         rejected: rejected,
       ),
     );
   }
 
-  Future<Result<void>> _resolveConflictsBeforeSnapshot({
-    required List<TaskSyncWarning> warnings,
-    required List<Task> remoteTasks,
-  }) async {
-    for (final warning in warnings) {
-      final remoteTask = _matchingRemoteConflictTask(
-        warning: warning,
-        remoteTasks: remoteTasks,
-      );
-      if (remoteTask == null) {
-        _log.warning(
-          'Sync conflict remains unresolved uid=${warning.uid} '
-          'localId=${warning.localId}; no matching remote task was refreshed',
-        );
-        continue;
-      }
-
-      _log.info(
-        'Sync conflict resolved from refreshed remote task '
-        'action=${warning.action.name} '
-        'uid=${warning.uid} localId=${warning.localId} '
-        'remote=${remoteTask.remoteUri == null ? '<none>' : safeUriForLog(remoteTask.remoteUri!)} '
-        'etag=${remoteTask.etag ?? '<none>'}',
-      );
-      final removeResult = await taskRepository.removeTask(warning.localId);
-      if (removeResult case Failure(:final error)) {
-        return Failure(error);
-      }
-    }
-
-    return const Success(null);
-  }
-
-  Future<Result<void>> _markConflictTasksForReview({
-    required List<TaskSyncWarning> warnings,
-    required List<Task> remoteTasks,
-  }) async {
-    if (warnings.isEmpty) {
-      return const Success(null);
-    }
-
-    for (final warning in warnings) {
-      final remoteTask = _matchingRemoteConflictTask(
-        warning: warning,
-        remoteTasks: remoteTasks,
-      );
-      if (remoteTask == null) {
-        continue;
-      }
-
-      _log.info(
-        'Marking refreshed task for conflict review uid=${warning.uid} '
-        'localId=${remoteTask.localId}',
-      );
-      final update = await taskRepository.updateTask(
-        remoteTask.copyWith(syncStatus: TaskSyncStatus.syncConflict),
-      );
-      if (update case Failure(:final error)) {
-        return Failure(error);
-      }
-    }
-
-    return const Success(null);
-  }
-
-  Task? _matchingRemoteConflictTask({
-    required TaskSyncWarning warning,
-    required List<Task> remoteTasks,
-  }) {
-    for (final task in remoteTasks) {
-      if (task.collectionId == warning.collectionId &&
-          task.localId == warning.localId) {
-        return task;
-      }
-    }
-
-    for (final task in remoteTasks) {
-      if (task.collectionId == warning.collectionId &&
-          task.uid == warning.uid) {
-        return task;
-      }
-    }
-
-    return null;
-  }
-
   Future<Result<void>> _pushCreate({
+    required Uri serverUrl,
     required Task task,
     required TaskCollection? collection,
     required String username,
@@ -765,6 +693,7 @@ class TaskSyncService {
     }
 
     final createResult = await calDavService.createTask(
+      serverUrl: serverUrl,
       task: task,
       collection: collection,
       username: username,
@@ -787,11 +716,10 @@ class TaskSyncService {
       'remote=${syncedTask.remoteUri == null ? '<none>' : safeUriForLog(syncedTask.remoteUri!)} '
       'etag=${syncedTask.etag ?? '<none>'}',
     );
-    final removeResult = await taskRepository.removeTask(task.localId);
-    if (removeResult case Failure(:final error)) {
-      return Failure(error);
-    }
-    final saveResult = await taskRepository.updateTask(syncedTask);
+    final saveResult = await taskRepository.applyUploadedTask(
+      submitted: task,
+      uploaded: syncedTask,
+    );
     if (saveResult case Failure(:final error)) {
       return Failure(error);
     }
@@ -799,16 +727,84 @@ class TaskSyncService {
   }
 
   Future<Result<void>> _pushUpdate({
+    required Uri serverUrl,
     required Task task,
+    required Map<String, TaskCollection> collections,
     required String username,
     required String password,
   }) async {
+    const unverifiedMove = Failure<void>(
+      AppError(
+        code: AppErrorCode.validationFailed,
+        message: 'The task moved, but its changes still need to sync.',
+      ),
+    );
+    final parent = task.remoteUri?.resolve('.');
+    bool containsSource(TaskCollection list) {
+      final url = list.collectionUrl;
+      final path = url.path.endsWith('/') ? url.path : '${url.path}/';
+      return list.accountId == task.accountId &&
+          parent == url.replace(path: path).resolve('.');
+    }
+
+    // A REPORT can return an alias outside the collection's URL tree. Use
+    // its recorded list and infer from the href only for older queued rows.
+    final destination = collections[task.collectionId];
+    final sourceId = task.remoteCollectionId;
+    final moving = sourceId != null
+        ? sourceId != task.collectionId
+        : parent != null &&
+              (destination == null || !containsSource(destination)) &&
+              collections.values.any(containsSource);
+    if (moving) {
+      final mover = calDavService;
+      if (destination == null ||
+          destination.accountId != task.accountId ||
+          mover is! CalDavTaskMover) {
+        return const Failure(
+          AppError(
+            code: AppErrorCode.validationFailed,
+            message: 'The selected list is unavailable for this move.',
+          ),
+        );
+      }
+      final result = await (mover as CalDavTaskMover).moveTask(
+        serverUrl: serverUrl,
+        task: task,
+        destination: destination,
+        username: username,
+        password: password,
+      );
+      if (result case Failure(:final error)) return Failure(error);
+      final moved = (result as Success<Task>).value;
+      // Save the new identity before PUT. A retry must never target the old
+      // URL, even if the destination cannot be read or the update fails.
+      final saved = await taskRepository.applyUploadedTask(
+        submitted: task,
+        uploaded: moved,
+      );
+      if (saved case Failure(:final error)) return Failure(error);
+      task = (saved as Success<Task>).value;
+      if (task.etag == null) return unverifiedMove;
+      if (task.syncStatus == TaskSyncStatus.synced ||
+          !sameTaskEdit(moved, task)) {
+        return const Success(null);
+      }
+    }
     final updateResult = await calDavService.updateTask(
+      serverUrl: serverUrl,
       task: task,
       username: username,
       password: password,
     );
     if (updateResult case Failure(:final error)) {
+      // The outer conflict and rejection handlers still reference the old
+      // local ID. Retry these errors against the moved row on the next sync.
+      if (moving &&
+          (error.code == AppErrorCode.syncConflict ||
+              error.code == AppErrorCode.taskCollectionNotFound)) {
+        return unverifiedMove;
+      }
       _log.warning(
         'Remote CalDAV update push failed uid=${task.uid} '
         'localId=${task.localId} '
@@ -819,8 +815,9 @@ class TaskSyncService {
       return Failure(error);
     }
 
-    final saveResult = await taskRepository.updateTask(
-      (updateResult as Success<Task>).value,
+    final saveResult = await taskRepository.applyUploadedTask(
+      submitted: task,
+      uploaded: (updateResult as Success<Task>).value,
     );
     if (saveResult case Failure(:final error)) {
       return Failure(error);
@@ -829,11 +826,13 @@ class TaskSyncService {
   }
 
   Future<Result<void>> _pushDelete({
+    required Uri serverUrl,
     required Task task,
     required String username,
     required String password,
   }) async {
     final deleteResult = await calDavService.deleteTask(
+      serverUrl: serverUrl,
       task: task,
       username: username,
       password: password,
@@ -924,11 +923,13 @@ class TaskSyncWarning {
 class _PushPendingChangesResult {
   const _PushPendingChangesResult({
     required this.pushedCount,
+    required this.conflicts,
     required this.warnings,
     this.rejected = const [],
   });
 
   final int pushedCount;
+  final List<Task> conflicts;
   final List<TaskSyncWarning> warnings;
   final List<TaskSyncWarning> rejected;
 }

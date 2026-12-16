@@ -161,121 +161,158 @@ String? _untilFor(String raw, ICalDateKind kind, tz.Location? zone) {
   }
 }
 
-/// The parts of the server's copy that an update must carry across, because
-/// Orlin does not model them.
+/// The task Orlin edits and the parts of its resource a PUT must retain.
+/// A single CalDAV resource can hold the master and any number of overrides
+/// in any order, or just overrides (RFC 4791 §4.1).
 class SourceCalendarParts {
-  const SourceCalendarParts({
+  const SourceCalendarParts._({
     required this.timezones,
-    required this.alarms,
+    required this.todoIndex,
+    required this.todosBefore,
+    required this.todosAfter,
+    required this.properties,
+    required this.children,
     required this.dtstartLine,
+    required this.reminderTriggerLine,
+    required this.reminderChildIndex,
   });
 
-  factory SourceCalendarParts.parse(String? calendarData) {
-    if (calendarData == null || calendarData.isEmpty) {
-      return const SourceCalendarParts(
-        timezones: [],
-        alarms: [],
-        dtstartLine: null,
+  /// Select the master (or first override) on a fresh read. When updating
+  /// a cached copy, retain the exact component originally selected.
+  factory SourceCalendarParts.parse(String? calendarData, {int? todoIndex}) {
+    final lines = unfoldContentLines(calendarData ?? '');
+    final components = _CalendarComponent.parse(lines);
+    final todos = components
+        .where((component) => component.name == 'VTODO')
+        .toList(growable: false);
+    var selectedIndex = 0;
+    if (todoIndex != null && calendarData?.isNotEmpty == true) {
+      if (todoIndex < 0 || todoIndex >= todos.length) {
+        throw const FormatException('Invalid cached VTODO index.');
+      }
+      selectedIndex = todoIndex;
+    } else {
+      final master = todos.indexWhere(
+        (todo) => todo.property('RECURRENCE-ID') == null,
       );
+      if (master >= 0) selectedIndex = master;
     }
+    final selected = todos.isEmpty ? null : todos[selectedIndex];
+
     final timezones = <({String tzid, List<String> lines})>[];
-    final alarms = <List<String>>[];
-    String? dtstartLine;
-
-    var inTodo = false;
-    var todoDone = false;
-    List<String>? currentZone;
-    List<String>? currentAlarm;
-    var nestedDepth = 0;
-
-    for (final line in unfoldContentLines(calendarData)) {
-      final upper = line.toUpperCase();
-      if (currentZone != null) {
-        currentZone.add(line);
-        if (upper == 'END:VTIMEZONE') {
-          final tzidLine = currentZone.firstWhere(
-            (entry) => entry.toUpperCase().startsWith('TZID'),
-            orElse: () => '',
-          );
-          final colon = tzidLine.indexOf(':');
-          if (colon > 0) {
-            timezones.add((
-              tzid: tzidLine.substring(colon + 1).trim(),
-              lines: currentZone,
-            ));
-          }
-          currentZone = null;
-        }
-        continue;
-      }
-      if (!inTodo && upper == 'BEGIN:VTIMEZONE') {
-        currentZone = [line];
-        continue;
-      }
-      if (upper == 'BEGIN:VTODO' && !todoDone) {
-        inTodo = true;
-        continue;
-      }
-      if (upper == 'END:VTODO') {
-        inTodo = false;
-        todoDone = true;
-        continue;
-      }
-      if (!inTodo) {
-        continue;
-      }
-      if (currentAlarm != null) {
-        currentAlarm.add(line);
-        if (upper == 'END:VALARM') {
-          alarms.add(currentAlarm);
-          currentAlarm = null;
-        }
-        continue;
-      }
-      if (nestedDepth == 0 && upper == 'BEGIN:VALARM') {
-        currentAlarm = [line];
-        continue;
-      }
-      if (upper.startsWith('BEGIN:')) {
-        nestedDepth++;
-        continue;
-      }
-      if (upper.startsWith('END:') && nestedDepth > 0) {
-        nestedDepth--;
-        continue;
-      }
-      if (nestedDepth == 0 &&
-          dtstartLine == null &&
-          upper.startsWith('DTSTART') &&
-          (upper.length == 7 || upper[7] == ':' || upper[7] == ';')) {
-        dtstartLine = line;
+    for (final zone in components.where((c) => c.name == 'VTIMEZONE')) {
+      final tzid = zone.property('TZID');
+      if (tzid != null) {
+        timezones.add((
+          tzid: tzid.substring(tzid.indexOf(':') + 1).trim(),
+          lines: zone.copyLines(lines),
+        ));
       }
     }
-    return SourceCalendarParts(
+
+    final before = <String>[];
+    final after = <String>[];
+    final children = <List<String>>[];
+    String? trigger;
+    var reminderIndex = -1;
+    if (selected != null) {
+      for (final todo in todos) {
+        if (todo == selected) continue;
+        final destination = todo.start < selected.start ? before : after;
+        destination.addAll(todo.copyLines(lines));
+      }
+      for (final child in selected.children) {
+        if (child.name == 'VALARM') {
+          final line = child.property('TRIGGER');
+          if (line != null) {
+            trigger = line;
+            reminderIndex = children.length;
+          }
+        }
+        children.add(child.copyLines(lines));
+      }
+    }
+
+    return SourceCalendarParts._(
       timezones: timezones,
-      alarms: alarms,
-      dtstartLine: dtstartLine,
+      todoIndex: selectedIndex,
+      todosBefore: before,
+      todosAfter: after,
+      properties: selected?.properties ?? const [],
+      children: children,
+      dtstartLine: selected?.property('DTSTART'),
+      reminderTriggerLine: trigger,
+      reminderChildIndex: reminderIndex,
     );
   }
 
-  /// Every `VTIMEZONE` in the server's object, whole. Kept so a preserved
-  /// property that names a `TZID` (a `DTSTART`, `EXDATE`, …) stays valid.
   final List<({String tzid, List<String> lines})> timezones;
 
-  /// The VTODO's alarms, each from `BEGIN:VALARM` to `END:VALARM`.
-  final List<List<String>> alarms;
+  /// Zero-based position among the resource's VTODO components only.
+  final int todoIndex;
+  final List<String> todosBefore;
+  final List<String> todosAfter;
 
-  /// The VTODO's own `DTSTART` line, if it has one.
+  /// Only direct properties of the selected VTODO, excluding its children.
+  final List<String> properties;
   final String? dtstartLine;
 
-  /// Index of the alarm Orlin treats as the task's reminder: the last one with a
-  /// `TRIGGER`, matching how the reminder is read.
-  int get reminderAlarmIndex {
-    for (var i = alarms.length - 1; i >= 0; i--) {
-      if (alarms[i].any((line) => line.toUpperCase().startsWith('TRIGGER'))) {
-        return i;
+  /// Intact direct children, including VALARM and unrecognised extensions.
+  final List<List<String>> children;
+
+  /// The last direct VALARM with a TRIGGER is the reminder Orlin displays.
+  final String? reminderTriggerLine;
+  final int reminderChildIndex;
+}
+
+/// Keep each component's properties in its own scope and retain the line
+/// range of its entire subtree. An explicit stack avoids recursion on input
+/// from a server and lets us reject a truncated object before replacing it.
+class _CalendarComponent {
+  _CalendarComponent(this.name, this.start);
+
+  final String name;
+  final int start;
+  late final int _end;
+  final properties = <String>[];
+  final children = <_CalendarComponent>[];
+
+  List<String> copyLines(List<String> lines) => lines.sublist(start, _end);
+
+  String? property(String name) {
+    for (final line in properties) {
+      final upper = line.toUpperCase();
+      if (upper.startsWith('$name:') || upper.startsWith('$name;')) {
+        return line;
       }
     }
-    return -1;
+    return null;
+  }
+
+  static List<_CalendarComponent> parse(List<String> lines) {
+    final roots = <_CalendarComponent>[];
+    final stack = <_CalendarComponent>[];
+    for (final (index, line) in lines.indexed) {
+      final upper = line.toUpperCase();
+      if (upper.startsWith('BEGIN:')) {
+        final component = _CalendarComponent(upper.substring(6), index);
+        (stack.isEmpty ? roots : stack.last.children).add(component);
+        stack.add(component);
+      } else if (upper.startsWith('END:')) {
+        if (stack.isEmpty || stack.last.name != upper.substring(4)) {
+          throw const FormatException('Mismatched iCalendar component.');
+        }
+        stack.removeLast()._end = index + 1;
+      } else if (stack.isNotEmpty && line.isNotEmpty) {
+        stack.last.properties.add(line);
+      }
+    }
+    if (stack.isNotEmpty) {
+      throw const FormatException('Incomplete iCalendar component.');
+    }
+    if (roots.length == 1 && roots.single.name == 'VCALENDAR') {
+      return roots.single.children;
+    }
+    return roots;
   }
 }

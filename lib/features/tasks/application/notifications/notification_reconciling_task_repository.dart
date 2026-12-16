@@ -110,6 +110,46 @@ class NotificationReconcilingTaskRepository
   }
 
   @override
+  Future<Result<Task>> applyUploadedTask({
+    required Task submitted,
+    required Task uploaded,
+  }) async {
+    final result = await delegate.applyUploadedTask(
+      submitted: submitted,
+      uploaded: uploaded,
+    );
+    if (result case Success(value: final saved)) {
+      if (saved.localId != submitted.localId ||
+          saved.syncStatus == TaskSyncStatus.pendingDelete) {
+        await notificationService.cancelForTask(
+          submitted,
+          showUserFeedback: false,
+        );
+      }
+      await _reconcileBudget(changedTaskIds: {saved.localId});
+    }
+    return result;
+  }
+
+  @override
+  Future<Result<Task>> resolveTaskConflict(
+    Task task, {
+    required bool keepLocal,
+  }) async {
+    final result = await delegate.resolveTaskConflict(
+      task,
+      keepLocal: keepLocal,
+    );
+    if (result case Success(value: final saved)) {
+      if (saved.syncStatus == TaskSyncStatus.pendingDelete) {
+        await notificationService.cancelForTask(saved, showUserFeedback: false);
+      }
+      await _reconcileBudget(changedTaskIds: {saved.localId});
+    }
+    return result;
+  }
+
+  @override
   Future<Result<void>> deleteTask(String localId) async {
     final existingTask = await _loadTask(localId);
     final result = await delegate.deleteTask(localId);

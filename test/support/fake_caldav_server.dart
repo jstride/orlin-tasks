@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
+
 class FakeCalDavServer {
   FakeCalDavServer._(this._server);
 
@@ -17,13 +20,19 @@ class FakeCalDavServer {
     return fake;
   }
 
-  Uri get origin => Uri.parse('http://127.0.0.1:${_server.port}/');
+  Uri get origin => Uri.parse('https://127.0.0.1:${_server.port}/');
+
+  /// Exposes the logical HTTPS origin to the application. Only this test client
+  /// maps it to the local HTTP socket, using synthetic credentials.
+  http.Client createClient() => _LoopbackClient(origin);
 
   Uri accountUrl(String username) => origin.resolve('/caldav/$username/');
 
   Uri principalUrl(String username) => origin.resolve('/principals/$username/');
 
   Uri homeSetUrl(String username) => origin.resolve('/calendars/$username/');
+
+  FakeCalDavAccount account(String username) => _accounts[username]!;
 
   FakeCalDavAccount addAccount({
     required String username,
@@ -98,6 +107,10 @@ class FakeCalDavServer {
             await _handlePropfind(request);
           case 'REPORT':
             await _handleReport(request);
+          case 'GET':
+            await _handleGet(request);
+          case 'MOVE':
+            await _handleMove(request);
           case 'PUT':
             await _handlePut(request);
           case 'PROPPATCH':
@@ -151,6 +164,7 @@ class FakeCalDavServer {
           <d:href>${account.principalPath}</d:href>
         </d:current-user-principal>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 </d:multistatus>
@@ -169,6 +183,7 @@ class FakeCalDavServer {
           <d:href>${account.homeSetPath}</d:href>
         </c:calendar-home-set>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 </d:multistatus>
@@ -192,6 +207,59 @@ class FakeCalDavServer {
     }
 
     await _sendXml(request.response, _tasksXml(collection));
+  }
+
+  Future<void> _handleGet(HttpRequest request) async {
+    final collection = _collectionForPath(request.uri.path);
+    final object = collection?.objects[request.uri.pathSegments.last];
+    if (object == null) {
+      await _sendText(request.response, HttpStatus.notFound, '');
+      return;
+    }
+    request.response.headers.set(HttpHeaders.etagHeader, object.etag);
+    await _sendText(
+      request.response,
+      HttpStatus.ok,
+      object.calendarData,
+      contentType: ContentType('text', 'calendar', charset: 'utf-8'),
+    );
+  }
+
+  Future<void> _handleMove(HttpRequest request) async {
+    final source = _collectionForPath(request.uri.path);
+    final name = request.uri.pathSegments.last;
+    final object = source?.objects[name];
+    if (source == null || object == null) {
+      await _sendText(request.response, HttpStatus.notFound, '');
+      return;
+    }
+    final target = Uri.tryParse(request.headers.value('destination') ?? '');
+    if (target == null ||
+        !target.hasAuthority ||
+        target.origin != origin.origin ||
+        _usernameForPath(target.path) != _usernameForPath(request.uri.path)) {
+      await _sendText(request.response, HttpStatus.forbidden, '');
+      return;
+    }
+    final destination = _collectionForPath(target.path);
+    if (destination == null) {
+      await _sendText(request.response, HttpStatus.conflict, '');
+      return;
+    }
+    final targetName = target.pathSegments.last;
+    if (request.headers.value('if-match') != object.etag ||
+        request.headers.value('overwrite') != 'F' ||
+        destination.objects.containsKey(targetName)) {
+      await _sendText(request.response, HttpStatus.preconditionFailed, '');
+      return;
+    }
+    destination.putObject(
+      objectName: targetName,
+      calendarData: object.calendarData,
+    );
+    source.removeObject(name);
+    // Deliberately omit the ETag to require verification at the new URL.
+    await _sendText(request.response, HttpStatus.created, '');
   }
 
   Future<void> _handlePut(HttpRequest request) async {
@@ -247,7 +315,7 @@ class FakeCalDavServer {
       return;
     }
 
-    collection.objects.remove(objectName);
+    collection.removeObject(objectName);
     await _sendText(request.response, HttpStatus.noContent, '');
   }
 
@@ -273,14 +341,14 @@ class FakeCalDavServer {
       collection.color = _unescapeXml(color);
     }
     collection.bumpVersion();
-    await _sendText(request.response, HttpStatus.multiStatus, '''
+    await _sendXml(request.response, '''
 <d:multistatus xmlns:d="DAV:" xmlns:ical="http://apple.com/ns/ical/">
   <d:response>
     <d:href>${collection.path}</d:href>
     <d:propstat>
       <d:prop>
         <d:displayname />
-        <ical:calendar-color />
+        ${color == null ? '' : '<ical:calendar-color />'}
       </d:prop>
       <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
@@ -328,6 +396,7 @@ class FakeCalDavServer {
         <ical:calendar-color>${collection.color}</ical:calendar-color>
         <d:sync-token>${collection.syncToken}</d:sync-token>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 ''';
@@ -341,6 +410,7 @@ class FakeCalDavServer {
       <d:prop>
         <d:resourcetype><d:collection /></d:resourcetype>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 $collectionResponses
@@ -358,6 +428,7 @@ $collectionResponses
         <d:getetag>${object.etag}</d:getetag>
         <c:calendar-data>${_escapeXml(object.calendarData)}</c:calendar-data>
       </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
 ''';
@@ -377,7 +448,14 @@ $responses
     if (failure.delay > Duration.zero) {
       await Future<void>.delayed(failure.delay);
     }
-    await _sendText(response, failure.statusCode, failure.body);
+    await _sendText(
+      response,
+      failure.statusCode,
+      failure.body,
+      contentType: failure.statusCode == HttpStatus.multiStatus
+          ? ContentType('application', 'xml', charset: 'utf-8')
+          : null,
+    );
   }
 
   Future<void> _sendXml(HttpResponse response, String body) async {
@@ -422,6 +500,32 @@ $responses
         .replaceAll('&lt;', '<')
         .replaceAll('&amp;', '&');
   }
+}
+
+class _LoopbackClient extends http.BaseClient {
+  _LoopbackClient(this._origin);
+
+  final Uri _origin;
+  final _io = IOClient(HttpClient()..findProxy = (_) => 'DIRECT');
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final url = request.url;
+    if (url.scheme != _origin.scheme ||
+        url.host != _origin.host ||
+        url.port != _origin.port ||
+        url.userInfo.isNotEmpty) {
+      throw http.ClientException('Request outside the fake server origin');
+    }
+    final local = http.Request(request.method, url.replace(scheme: 'http'))
+      ..followRedirects = false
+      ..headers.addAll(request.headers)
+      ..bodyBytes = await request.finalize().toBytes();
+    return _io.send(local);
+  }
+
+  @override
+  void close() => _io.close();
 }
 
 class FakeCalDavAccount {

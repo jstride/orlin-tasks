@@ -7,6 +7,7 @@ import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 
 import '../../support/fake_caldav_server.dart';
 
@@ -17,7 +18,7 @@ void main() {
 
   setUp(() async {
     server = await FakeCalDavServer.start();
-    client = http.Client();
+    client = server.createClient();
     service = HttpCalDavDiscoveryService(client: client);
   });
 
@@ -25,6 +26,24 @@ void main() {
     client.close();
     await server.close();
   });
+
+  test(
+    'loopback adapter rejects requests outside its logical origin',
+    () async {
+      for (final url in [
+        server.origin.replace(scheme: 'http'),
+        server.origin.replace(host: 'example.test'),
+        server.origin.replace(port: 443),
+        server.origin.replace(userInfo: 'demo'),
+      ]) {
+        await expectLater(
+          client.get(url),
+          throwsA(isA<http.ClientException>()),
+        );
+      }
+      expect(server.requests, isEmpty);
+    },
+  );
 
   test('discovers isolated task collections for multiple accounts', () async {
     server
@@ -89,7 +108,10 @@ void main() {
         displayName: 'Tasks',
       );
       final collection = TaskCollection(
-        collectionId: remoteCollection.collectionUrl(server.origin).toString(),
+        collectionId: calDavResourceId(
+          'account-1',
+          remoteCollection.collectionUrl(server.origin),
+        ),
         accountId: 'account-1',
         displayName: 'Personal',
         collectionUrl: remoteCollection.collectionUrl(server.origin),
@@ -98,6 +120,7 @@ void main() {
       );
 
       final result = await service.updateTaskCollection(
+        serverUrl: server.accountUrl('demo'),
         collection: collection,
         username: 'demo',
         password: 'secret',
@@ -118,6 +141,31 @@ void main() {
         request.body,
         contains('<ical:calendar-color>#8DD7A5</ical:calendar-color>'),
       );
+    },
+  );
+
+  test(
+    'a rename only requires a result for the requested display name',
+    () async {
+      final remote = server
+          .addAccount(username: 'demo', password: 'secret')
+          .addTaskCollection(id: 'tasks', displayName: 'Tasks');
+      final url = remote.collectionUrl(server.origin);
+      final result = await service.updateTaskCollection(
+        serverUrl: server.accountUrl('demo'),
+        collection: TaskCollection(
+          collectionId: calDavResourceId('account-1', url),
+          accountId: 'account-1',
+          collectionUrl: url,
+          displayName: 'Personal',
+          metadataSyncStatus: TaskCollectionMetadataSyncStatus.pendingUpdate,
+        ),
+        username: 'demo',
+        password: 'secret',
+      );
+      expect(result, isA<Success<TaskCollection>>());
+      expect(server.requests.single.body, isNot(contains('calendar-color')));
+      expect(remote.displayName, 'Personal');
     },
   );
 
@@ -144,10 +192,14 @@ END:VCALENDAR
     );
 
     final result = await service.loadTasks(
+      serverUrl: server.accountUrl('demo'),
       accountId: 'account-1',
       collections: [
         TaskCollection(
-          collectionId: collection.collectionUrl(server.origin).toString(),
+          collectionId: calDavResourceId(
+            'account-1',
+            collection.collectionUrl(server.origin),
+          ),
           accountId: 'account-1',
           displayName: 'Tasks',
           collectionUrl: collection.collectionUrl(server.origin),
@@ -163,6 +215,10 @@ END:VCALENDAR
     expect(tasks.single.title, 'Harness task');
     expect(tasks.single.etag, '"1-task-1.ics"');
     expect(
+      tasks.single.localId,
+      calDavResourceId('account-1', tasks.single.remoteUri!),
+    );
+    expect(
       tasks.single.remoteUri,
       server.origin.resolve('/calendars/demo/tasks/task-1.ics'),
     );
@@ -177,12 +233,17 @@ END:VCALENDAR
         displayName: 'Tasks',
       );
       final now = DateTime.utc(2026, 6, 24, 10);
+      final collectionId = calDavResourceId(
+        'account-1',
+        collection.collectionUrl(server.origin),
+      );
 
       final created = await service.createTask(
+        serverUrl: server.accountUrl('demo'),
         task: Task(
           localId: 'local-1',
           accountId: 'account-1',
-          collectionId: collection.collectionUrl(server.origin).toString(),
+          collectionId: collectionId,
           uid: 'task-1',
           title: 'Create through harness',
           status: TaskStatus.needsAction,
@@ -191,7 +252,7 @@ END:VCALENDAR
           syncStatus: TaskSyncStatus.pendingCreate,
         ),
         collection: TaskCollection(
-          collectionId: collection.collectionUrl(server.origin).toString(),
+          collectionId: collectionId,
           accountId: 'account-1',
           displayName: 'Tasks',
           collectionUrl: collection.collectionUrl(server.origin),
@@ -201,17 +262,22 @@ END:VCALENDAR
       );
 
       final createdTask = (created as Success<Task>).value;
+      expect(
+        createdTask.localId,
+        calDavResourceId('account-1', createdTask.remoteUri!),
+      );
       expect(createdTask.etag, '"1-task-1.ics"');
       expect(collection.objects, contains('task-1.ics'));
       expect(server.requests.last.headers['if-none-match'], '*');
 
       final conflict = await service.createTask(
+        serverUrl: server.accountUrl('demo'),
         task: createdTask.copyWith(
           localId: 'local-duplicate',
           syncStatus: TaskSyncStatus.pendingCreate,
         ),
         collection: TaskCollection(
-          collectionId: collection.collectionUrl(server.origin).toString(),
+          collectionId: collectionId,
           accountId: 'account-1',
           displayName: 'Tasks',
           collectionUrl: collection.collectionUrl(server.origin),
@@ -222,6 +288,7 @@ END:VCALENDAR
       expect((conflict as Failure<Task>).error.code, AppErrorCode.syncConflict);
 
       final updated = await service.updateTask(
+        serverUrl: server.accountUrl('demo'),
         task: createdTask.copyWith(
           title: 'Updated through harness',
           syncStatus: TaskSyncStatus.pendingUpdate,
@@ -234,6 +301,7 @@ END:VCALENDAR
       expect(server.requests.last.headers['if-match'], '"1-task-1.ics"');
 
       final staleUpdate = await service.updateTask(
+        serverUrl: server.accountUrl('demo'),
         task: createdTask.copyWith(syncStatus: TaskSyncStatus.pendingUpdate),
         username: 'demo',
         password: 'secret',
@@ -244,6 +312,7 @@ END:VCALENDAR
       );
 
       final delete = await service.deleteTask(
+        serverUrl: server.accountUrl('demo'),
         task: updatedTask.copyWith(syncStatus: TaskSyncStatus.pendingDelete),
         username: 'demo',
         password: 'secret',
@@ -277,12 +346,14 @@ END:VCALENDAR
         statusCode: HttpStatus.requestTimeout,
       );
       final timeout = await service.loadTasks(
+        serverUrl: server.accountUrl('demo'),
         accountId: 'account-1',
         collections: [
           TaskCollection(
-            collectionId: server.origin
-                .resolve('/calendars/demo/tasks/')
-                .toString(),
+            collectionId: calDavResourceId(
+              'account-1',
+              server.origin.resolve('/calendars/demo/tasks/'),
+            ),
             accountId: 'account-1',
             displayName: 'Tasks',
             collectionUrl: server.origin.resolve('/calendars/demo/tasks/'),

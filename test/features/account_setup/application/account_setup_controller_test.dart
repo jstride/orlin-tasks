@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/core/security/secure_credential_store.dart';
@@ -16,6 +18,28 @@ import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
 import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
 
 void main() {
+  test('rejects URLs with credentials or a fragment before setup', () async {
+    final credentials = _FakeCredentialStore();
+    final container = ProviderContainer(
+      overrides: [secureCredentialStoreProvider.overrideWithValue(credentials)],
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(accountSetupControllerProvider.notifier);
+    controller.usernameChanged('demo');
+    for (final url in [
+      'https://demo:secret@caldav.example.com/',
+      'https://caldav.example.com/#private',
+    ]) {
+      controller.serverUrlChanged(url);
+      await controller.submit(password: 'secret');
+      expect(
+        container.read(accountSetupControllerProvider).errorMessage,
+        'Enter the CalDAV URL without credentials or a fragment.',
+      );
+      expect(credentials.values, isEmpty);
+    }
+  });
+
   test('successful account setup stores credentials and list shells', () async {
     final database = AppDatabase.inMemory();
     addTearDown(database.close);
@@ -144,6 +168,52 @@ void main() {
     expect(credentials.values, isEmpty);
   });
 
+  test('setup rejects a DAV unauthenticated principal', () async {
+    final database = AppDatabase.inMemory();
+    addTearDown(database.close);
+    final credentials = _FakeCredentialStore();
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      return http.Response('''
+<multistatus xmlns="DAV:">
+  <response><href>/dav/</href>
+    <propstat>
+      <prop><current-user-principal><unauthenticated/></current-user-principal></prop>
+      <status>HTTP/1.1 200 OK</status>
+    </propstat>
+  </response>
+</multistatus>''', 207);
+    });
+    addTearDown(client.close);
+    final container = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWith((ref) async => database),
+        calDavHttpClientProvider.overrideWithValue(client),
+        secureCredentialStoreProvider.overrideWithValue(credentials),
+      ],
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(accountSetupControllerProvider.notifier);
+    controller.serverUrlChanged('https://caldav.example.com/dav/');
+    controller.usernameChanged('demo');
+
+    await controller.submit(password: 'wrong');
+
+    expect(requests.single.method, 'PROPFIND');
+    expect(requests.single.url.path, '/dav/');
+    final state = container.read(accountSetupControllerProvider);
+    expect(state.status, AccountSetupStatus.editing);
+    expect(
+      state.errorMessage,
+      "Couldn't sign in — check your password or app-specific password.",
+    );
+    expect(credentials.values, isEmpty);
+    final repository = SqliteAccountRepository(database: database);
+    final accounts = await repository.loadAccounts();
+    expect((accounts as Success<List<CalDavAccount>>).value, isEmpty);
+  });
+
   test('server discovery failure uses connect verification copy', () async {
     final database = AppDatabase.inMemory();
     addTearDown(database.close);
@@ -270,6 +340,7 @@ class _FakeCalDavDiscoveryService implements CalDavDiscoveryService {
 
   @override
   Future<Result<List<Task>>> loadTasks({
+    required Uri serverUrl,
     required String accountId,
     required List<TaskCollection> collections,
     required String username,
@@ -281,6 +352,7 @@ class _FakeCalDavDiscoveryService implements CalDavDiscoveryService {
 
   @override
   Future<Result<Task>> createTask({
+    required Uri serverUrl,
     required Task task,
     required TaskCollection collection,
     required String username,
@@ -291,6 +363,7 @@ class _FakeCalDavDiscoveryService implements CalDavDiscoveryService {
 
   @override
   Future<Result<Task>> updateTask({
+    required Uri serverUrl,
     required Task task,
     required String username,
     required String password,
@@ -300,6 +373,7 @@ class _FakeCalDavDiscoveryService implements CalDavDiscoveryService {
 
   @override
   Future<Result<void>> deleteTask({
+    required Uri serverUrl,
     required Task task,
     required String username,
     required String password,
@@ -309,6 +383,7 @@ class _FakeCalDavDiscoveryService implements CalDavDiscoveryService {
 
   @override
   Future<Result<TaskCollection>> updateTaskCollection({
+    required Uri serverUrl,
     required TaskCollection collection,
     required String username,
     required String password,

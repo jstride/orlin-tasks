@@ -251,7 +251,7 @@ void main() {
     },
   );
 
-  test('pending create conflicts remove local duplicate when remote uid is refreshed', () async {
+  test('pending create conflicts save both versions in the snapshot', () async {
     final now = DateTime.utc(2026, 6, 24, 10);
     final account = CalDavAccount(
       accountId: 'account-1',
@@ -312,11 +312,15 @@ void main() {
     expect(summary.hasWarnings, isTrue);
     expect(summary.warnings.single.taskTitle, 'Plan launch');
     expect(summary.warnings.single.action, TaskSyncStatus.pendingCreate);
-    expect(repository.removedLocalIds, ['local-1']);
+    expect(repository.removedLocalIds, isEmpty);
+    expect(
+      repository.savedRemoteTasks.single.conflictDraft?.localId,
+      'local-1',
+    );
     expect(repository.savedRemoteTasks.single.localId, remoteTask.localId);
   });
 
-  test('pending update conflicts remove local task so remote snapshot can replace it', () async {
+  test('a conflicting update retains the local edit', () async {
     final now = DateTime.utc(2026, 6, 24, 10);
     final account = CalDavAccount(
       accountId: 'account-1',
@@ -380,7 +384,8 @@ void main() {
     expect(summary.pushedChanges, 0);
     expect(summary.hasWarnings, isTrue);
     expect(summary.warnings.single.action, TaskSyncStatus.pendingUpdate);
-    expect(repository.removedLocalIds, [pendingTask.localId]);
+    expect(repository.removedLocalIds, isEmpty);
+    expect(repository.savedRemoteTasks.single.conflictDraft, pendingTask);
     expect(repository.savedRemoteTasks.single.title, 'Remote edit');
     expect(repository.savedRemoteTasks.single.status, TaskStatus.needsAction);
   });
@@ -468,13 +473,15 @@ void main() {
 
     final summary = (result as Success<TaskSyncSummary>).value;
     expect(summary.hasWarnings, isTrue);
-    expect(repository.removedLocalIds, [pendingTask.localId]);
-    expect(repository.updatedTasks.single.localId, pendingTask.localId);
-    expect(repository.updatedTasks.single.title, 'Correct remote copy');
-    expect(
-      repository.updatedTasks.single.syncStatus,
-      TaskSyncStatus.syncConflict,
+    expect(repository.removedLocalIds, isEmpty);
+    expect(repository.updatedTasks, isEmpty);
+    final conflict = repository.savedRemoteTasks.singleWhere(
+      (task) => task.conflictDraft != null,
     );
+    expect(conflict.localId, pendingTask.localId);
+    expect(conflict.title, 'Correct remote copy');
+    expect(conflict.syncStatus, TaskSyncStatus.syncConflict);
+    expect(conflict.conflictDraft, pendingTask);
   });
 
   test('manual sync only refreshes changed collections and reuses cached synced tasks for unchanged collections', () async {
@@ -890,7 +897,8 @@ END:VCALENDAR''',
     expect(summary.refreshedLists, 1);
     expect(calDavService.loadedTasks, isTrue);
     expect(calDavService.requestedCollectionIds, [collection.collectionId]);
-    expect(repository.removedLocalIds, [pendingTask.localId]);
+    expect(repository.removedLocalIds, isEmpty);
+    expect(repository.savedRemoteTasks.single.conflictDraft, pendingTask);
     expect(repository.savedRemoteTasks.single.title, 'Remote changed copy');
   });
 
@@ -1271,6 +1279,18 @@ class _FakeTaskRepository implements TaskRepository {
   Future<Result<Task>> createTask(Task task) async => Success(task);
 
   @override
+  Future<Result<Task>> applyUploadedTask({
+    required Task submitted,
+    required Task uploaded,
+  }) => updateTask(uploaded);
+
+  @override
+  Future<Result<Task>> resolveTaskConflict(
+    Task task, {
+    required bool keepLocal,
+  }) => throw UnimplementedError();
+
+  @override
   Future<Result<Task>> updateTask(Task task) async {
     updatedTasks.add(task);
     return Success(task);
@@ -1331,6 +1351,7 @@ class _FakeCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<List<Task>>> loadTasks({
+    required Uri serverUrl,
     required String accountId,
     required List<TaskCollection> collections,
     required String username,
@@ -1345,6 +1366,7 @@ class _FakeCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<Task>> createTask({
+    required Uri serverUrl,
     required Task task,
     required TaskCollection collection,
     required String username,
@@ -1355,6 +1377,7 @@ class _FakeCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<Task>> updateTask({
+    required Uri serverUrl,
     required Task task,
     required String username,
     required String password,
@@ -1364,6 +1387,7 @@ class _FakeCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<void>> deleteTask({
+    required Uri serverUrl,
     required Task task,
     required String username,
     required String password,
@@ -1373,6 +1397,7 @@ class _FakeCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<TaskCollection>> updateTaskCollection({
+    required Uri serverUrl,
     required TaskCollection collection,
     required String username,
     required String password,

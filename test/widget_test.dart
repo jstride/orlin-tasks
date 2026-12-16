@@ -9,6 +9,8 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:orlin_tasks/app/brand/orlin_brand.dart';
@@ -1554,8 +1556,10 @@ void main() {
     );
   });
 
-  testWidgets('reconnect validation failure leaves credentials unchanged', (
-    tester,
+  Future<void> expectReconnectFailure(
+    WidgetTester tester,
+    CalDavDiscoveryService calDavService,
+    String expectedError,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1;
@@ -1567,14 +1571,6 @@ void main() {
     final accountRepository = SqliteAccountRepository(database: database);
     final taskRepository = SqliteTaskRepository(database: database);
     final credentials = _MemoryCredentialStore();
-    final calDavService = _ReconnectCalDavService(
-      validationResult: const Failure(
-        AppError(
-          code: AppErrorCode.authenticationFailed,
-          message: 'Check your CalDAV username or password.',
-        ),
-      ),
-    );
     final syncService = _SuccessfulTaskSyncService();
     final now = DateTime(2026, 6, 23, 10);
     const accountId = 'account-1';
@@ -1643,9 +1639,10 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, 'Reconnect'));
     await tester.pumpAndSettle();
 
-    expect(calDavService.validations, hasLength(1));
-    expect(calDavService.validations.single.username, 'demo');
-    expect(calDavService.validations.single.password, 'wrong-password');
+    expect(
+      credentials.values['$accountId:${CredentialKind.username.name}'],
+      'demo',
+    );
     expect(
       credentials.values['$accountId:${CredentialKind.password.name}'],
       'old-password',
@@ -1656,10 +1653,52 @@ void main() {
             .value
             .single;
     expect(storedAccount.principalUrl, account.principalUrl);
-    expect(
-      find.text('Check your CalDAV username or password.'),
-      findsOneWidget,
+    expect(storedAccount.homeSetUrl, account.homeSetUrl);
+    expect(find.text(expectedError), findsOneWidget);
+  }
+
+  testWidgets('reconnect validation failure leaves credentials unchanged', (
+    tester,
+  ) async {
+    const error = AppError(
+      code: AppErrorCode.authenticationFailed,
+      message: 'Check your CalDAV username or password.',
     );
+    final service = _ReconnectCalDavService(
+      validationResult: const Failure(error),
+    );
+    await expectReconnectFailure(tester, service, error.message);
+    expect(service.validations, hasLength(1));
+    expect(service.validations.single.username, 'demo');
+    expect(service.validations.single.password, 'wrong-password');
+  });
+
+  testWidgets('reconnect rejects a DAV unauthenticated principal', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final client = MockClient((request) async {
+      requests.add(request);
+      return http.Response('''
+<d:multistatus xmlns:d="DAV:">
+  <d:response><d:href>/</d:href>
+    <d:propstat>
+      <d:prop>
+        <d:current-user-principal><d:unauthenticated/></d:current-user-principal>
+      </d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>''', 207);
+    });
+    addTearDown(client.close);
+    await expectReconnectFailure(
+      tester,
+      HttpCalDavDiscoveryService(client: client),
+      'The CalDAV username or password was not accepted.',
+    );
+    expect(requests.single.method, 'PROPFIND');
+    expect(requests.single.url, Uri.parse('https://caldav.example.com'));
   });
 
   testWidgets('appearance settings can set dark mode', (tester) async {
@@ -2793,6 +2832,91 @@ void main() {
 
     expect(find.text('Retry sync'), findsNothing);
     expect(syncService.syncCount, 0);
+  });
+
+  testWidgets('compare versions keeps the draft until the user chooses', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final now = DateTime.now();
+    final database = AppDatabase.inMemory();
+    addTearDown(database.close);
+    final repository = SqliteTaskRepository(database: database);
+    final account = CalDavAccount(
+      accountId: 'a',
+      displayName: 'Personal',
+      serverUrl: Uri.parse('https://caldav.example.com'),
+      createdAt: now,
+      updatedAt: now,
+    );
+    final collection = TaskCollection(
+      collectionId: 'list',
+      accountId: account.accountId,
+      displayName: 'Tasks',
+      collectionUrl: account.serverUrl.resolve('/tasks/'),
+    );
+    await SqliteAccountRepository(database: database).saveAccount(account);
+    await repository.saveTaskCollection(collection);
+    final draft = Task(
+      localId: 'local',
+      accountId: account.accountId,
+      collectionId: collection.collectionId,
+      uid: 'one',
+      title: 'Offline draft',
+      description: 'My notes',
+      status: TaskStatus.needsAction,
+      dueAt: now,
+      createdAt: now,
+      updatedAt: now,
+      syncStatus: TaskSyncStatus.pendingUpdate,
+    );
+    await repository.updateTask(draft);
+    await repository.saveRemoteSnapshot(
+      collections: [collection],
+      tasks: [
+        draft.copyWith(
+          title: 'Changed elsewhere',
+          description: 'Their notes',
+          etag: '"new"',
+          conflictDraft: draft,
+          syncStatus: TaskSyncStatus.syncConflict,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWith((ref) async => database),
+          taskRepositoryProvider.overrideWith((ref) async => repository),
+        ],
+        child: MaterialApp(
+          theme: OrlinTheme.light,
+          home: HomeScreen(account: account),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Changed elsewhere').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Compare versions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Offline draft'), findsOneWidget);
+    expect(find.text('My notes'), findsOneWidget);
+    expect(find.text('Their notes'), findsWidgets);
+    await tester.tap(find.text('Decide later'));
+    await tester.pumpAndSettle();
+    expect(find.text('Needs review'), findsOneWidget);
+    await tester.tap(find.text('Compare versions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keep server copy'));
+    await tester.pumpAndSettle();
+    expect(find.text('Needs review'), findsNothing);
+    final saved = (await repository.loadTasks() as Success<List<Task>>).value;
+    expect(saved.single.title, 'Changed elsewhere');
+    expect(saved.single.conflictDraft, isNull);
   });
 
   testWidgets('task rows and detail show conflict review state', (
@@ -14673,6 +14797,7 @@ class _ReconnectCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<List<Task>>> loadTasks({
+    required Uri serverUrl,
     required String accountId,
     required List<TaskCollection> collections,
     required String username,
@@ -14681,6 +14806,7 @@ class _ReconnectCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<Task>> createTask({
+    required Uri serverUrl,
     required Task task,
     required TaskCollection collection,
     required String username,
@@ -14689,6 +14815,7 @@ class _ReconnectCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<Task>> updateTask({
+    required Uri serverUrl,
     required Task task,
     required String username,
     required String password,
@@ -14696,6 +14823,7 @@ class _ReconnectCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<void>> deleteTask({
+    required Uri serverUrl,
     required Task task,
     required String username,
     required String password,
@@ -14703,6 +14831,7 @@ class _ReconnectCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<TaskCollection>> updateTaskCollection({
+    required Uri serverUrl,
     required TaskCollection collection,
     required String username,
     required String password,
@@ -14790,6 +14919,18 @@ class _UnusedTaskRepository implements TaskRepository {
   Future<Result<Task>> createTask(Task task) => _unused();
 
   @override
+  Future<Result<Task>> applyUploadedTask({
+    required Task submitted,
+    required Task uploaded,
+  }) => _unused();
+
+  @override
+  Future<Result<Task>> resolveTaskConflict(
+    Task task, {
+    required bool keepLocal,
+  }) => _unused();
+
+  @override
   Future<Result<Task>> updateTask(Task task) => _unused();
 
   @override
@@ -14820,6 +14961,7 @@ class _UnusedCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<List<Task>>> loadTasks({
+    required Uri serverUrl,
     required String accountId,
     required List<TaskCollection> collections,
     required String username,
@@ -14828,6 +14970,7 @@ class _UnusedCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<Task>> createTask({
+    required Uri serverUrl,
     required Task task,
     required TaskCollection collection,
     required String username,
@@ -14836,6 +14979,7 @@ class _UnusedCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<Task>> updateTask({
+    required Uri serverUrl,
     required Task task,
     required String username,
     required String password,
@@ -14843,6 +14987,7 @@ class _UnusedCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<void>> deleteTask({
+    required Uri serverUrl,
     required Task task,
     required String username,
     required String password,
@@ -14850,6 +14995,7 @@ class _UnusedCalDavService implements CalDavDiscoveryService {
 
   @override
   Future<Result<TaskCollection>> updateTaskCollection({
+    required Uri serverUrl,
     required TaskCollection collection,
     required String username,
     required String password,

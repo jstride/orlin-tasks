@@ -294,6 +294,10 @@ class AccountSetupController extends Notifier<AccountSetupState> {
       return 'Use an HTTPS CalDAV server URL.';
     }
 
+    if (parsedUrl.userInfo.isNotEmpty || parsedUrl.hasFragment) {
+      return 'Enter the CalDAV URL without credentials or a fragment.';
+    }
+
     if (username.isEmpty) {
       return 'Enter your CalDAV username.';
     }

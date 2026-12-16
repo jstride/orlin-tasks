@@ -2375,7 +2375,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         notificationService.clock.now(),
       );
       if (preferences.remindersEnabled) {
-        final prepared = await notificationService.prepareForReminders();
+        final prepared = await notificationService.prepareForReminders(
+          cachedTasks: tasks,
+        );
         if (prepared case Failure()) {
           return;
         }
@@ -4183,12 +4185,14 @@ Task _unknownDetailEdit({
   assert(false, 'Add "$source" to _mergeDetailEdit.');
   return edited.copyWith(
     remoteUri: latest.remoteUri,
+    remoteCollectionId: latest.remoteCollectionId,
     etag: latest.etag,
     clearEtag: latest.etag == null,
     lastSyncedAt: latest.lastSyncedAt,
     clearLastSyncedAt: latest.lastSyncedAt == null,
     syncStatus: latest.syncStatus,
     sourceCalendarData: latest.sourceCalendarData,
+    sourceTodoIndex: latest.sourceTodoIndex,
     clearSourceCalendarData: latest.sourceCalendarData == null,
   );
 }
@@ -17899,7 +17903,9 @@ class _TodayHeaderSummary extends StatelessWidget {
 }
 
 class _TaskSyncReviewPanel extends StatelessWidget {
-  const _TaskSyncReviewPanel();
+  const _TaskSyncReviewPanel({this.onCompare});
+
+  final VoidCallback? onCompare;
 
   @override
   Widget build(BuildContext context) {
@@ -17932,14 +17938,21 @@ class _TaskSyncReviewPanel extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'This task changed on the server while you had changes '
-                    'that had not synced. orlin loaded the server copy so you '
-                    'can review it before editing again.',
+                    onCompare == null
+                        ? 'This task changed before your edits synced. '
+                              'orlin loaded the server copy for review.'
+                        : 'This is the server copy. Your changes are saved '
+                              'on this device until you choose a version.',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: colorScheme.onErrorContainer,
                       height: 1.45,
                     ),
                   ),
+                  if (onCompare != null)
+                    OutlinedButton(
+                      onPressed: onCompare,
+                      child: const Text('Compare versions'),
+                    ),
                 ],
               ),
             ),
@@ -19494,6 +19507,92 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
     super.dispose();
   }
 
+  Future<void> _compareVersions() async {
+    final server = task;
+    final draft = server.conflictDraft;
+    if (draft == null) return;
+    final deleting = draft.syncStatus == TaskSyncStatus.pendingDelete;
+    final keepLocal = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Compare versions'),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _versionSummary('Server copy', server),
+            const Divider(height: 32),
+            if (deleting)
+              const Text(
+                'You asked to delete this task before it changed on the server.',
+              )
+            else
+              _versionSummary('Your changes', draft),
+            const SizedBox(height: 16),
+            Text(
+              deleting
+                  ? 'Deleting will remove the updated task on the next sync.'
+                  : 'Your changes will replace the server copy on the next sync.',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Decide later'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep server copy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(deleting ? 'Delete task' : 'Keep my changes'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || keepLocal == null) return;
+    final repository = await ref.read(taskRepositoryProvider.future);
+    final result = await repository.resolveTaskConflict(
+      server,
+      keepLocal: keepLocal,
+    );
+    if (!mounted) return;
+    if (result case Failure(:final error)) {
+      _showPlainSnackBar(context, error.message);
+      return;
+    }
+    ref.invalidate(cachedHomeDataProvider(server.accountId));
+    ref.invalidate(cachedAccountsHomeDataProvider);
+    if (keepLocal) widget.onRetrySync();
+  }
+
+  Widget _versionSummary(String label, Task version) {
+    final status = switch (version.status) {
+      TaskStatus.needsAction => 'Open',
+      TaskStatus.completed => 'Completed',
+      TaskStatus.inProcess => 'In progress',
+      TaskStatus.cancelled => 'Cancelled',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: Theme.of(context).textTheme.titleSmall),
+        Text(version.title),
+        if (version.description case final notes?) Text(notes),
+        Text(status),
+        if (version.dueAt != null) Text('Due ${_formatDueAt(version)}'),
+        if (version.reminderAt case final reminder?)
+          Text('Reminder ${dateTimeFormatter.formatHumanDateTime(reminder)}'),
+        if (version.priority != null)
+          Text('Priority ${_priorityLabel(version.priority)}'),
+        if (version.recurrenceRule case final rule?)
+          Text(_recurrenceText(rule)),
+      ],
+    );
+  }
+
   void _handleTitleFocusChanged() {
     if (!_titleFocusNode.hasFocus && _isEditingTitle) {
       _queueInlineCommit(_finishTitleEdit);
@@ -19811,7 +19910,9 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
               ],
             ),
             if (task.syncStatus == TaskSyncStatus.syncConflict) ...[
-              const _TaskSyncReviewPanel(),
+              _TaskSyncReviewPanel(
+                onCompare: task.conflictDraft == null ? null : _compareVersions,
+              ),
               const SizedBox(height: 18),
             ] else if (task.syncStatus == TaskSyncStatus.syncError) ...[
               _TaskSyncRetryPanel(

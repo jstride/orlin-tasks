@@ -42,10 +42,9 @@ void main() {
         gateway.scheduled.length,
         TaskNotificationService.defaultMaxScheduledReminders,
       );
-      expect(
-        gateway.scheduled.map((request) => request.taskLocalId).toSet(),
-        {for (var index = 0; index < 60; index++) 'budget-$index'},
-      );
+      expect(gateway.scheduled.map((request) => request.taskLocalId).toSet(), {
+        for (var index = 0; index < 60; index++) 'budget-$index',
+      });
     });
 
     test('completing a task frees its slot for the next reminder', () async {
@@ -486,6 +485,18 @@ class _MemoryTaskRepository implements TaskRepository {
     _tasks[task.localId] = task;
     return Success(task);
   }
+
+  @override
+  Future<Result<Task>> applyUploadedTask({
+    required Task submitted,
+    required Task uploaded,
+  }) => updateTask(uploaded);
+
+  @override
+  Future<Result<Task>> resolveTaskConflict(
+    Task task, {
+    required bool keepLocal,
+  }) => throw UnimplementedError();
 
   @override
   Future<Result<Task>> updateTask(Task task) async {

@@ -143,6 +143,20 @@ Responsibilities:
 
 The CalDAV service must not know about Flutter widgets.
 
+The account's configured HTTPS origin defines where Orlin may send credentials.
+Each request checks the scheme, host and effective port, including requests to
+cached URLs. URLs containing user info or fragments are refused. The HTTP client
+does not follow redirects automatically. During account validation Orlin can
+send a fresh PROPFIND after up to five same-origin redirects. A provider that
+redirects to another host requires the user to enter the destination URL.
+An explicitly unauthenticated principal fails setup and reconnection.
+
+The WebDAV reader decodes the response bytes and checks namespaces, structure,
+resource statuses and property statuses. A missing optional property is allowed.
+An incomplete task REPORT fails the refresh before any new snapshot or tokens
+are stored. A valid empty REPORT still represents an empty result. List edits
+stay queued until PROPPATCH confirms every requested property.
+
 Relative CalDAV reminders use DTSTART by default, or DUE for RELATED=END.
 When DUE is absent, DTSTART plus DURATION supplies the end anchor. Calendar
 days/weeks respect the anchor timezone's daylight-saving changes; hours and
@@ -345,7 +359,22 @@ For version 1:
 
 However, the model must not make local-only mode impossible.
 
-Every task should have both local and remote identity fields where applicable.
+Remote rows use account-scoped local keys. The raw CalDAV URLs stay in
+`collectionUrl` and `remoteUri` for network requests. SQLite upgrades the
+old URL keys, list references and list preferences in one transaction.
+Unsynced draft IDs stay unchanged. During the upgrade session the reminder
+service can replace pending notifications matching the old ID and payload.
+Previously overwritten data cannot be reconstructed from a missing row.
+
+Tasks retain both their desired list and their last confirmed server list.
+Changing the list of a pending create sends its first PUT to the new list.
+For an existing resource, sync issues a same-account MOVE with the source
+ETag and `Overwrite: F`. It checks the destination by GET and saves the new
+identity before uploading any further edits. A failed verification leaves
+the moved task pending without a usable ETag.
+If a retry suggests that a previous MOVE may already have succeeded, Orlin
+checks that the source is gone and that the destination has a strong tag,
+the same UID and equivalent unfolded calendar data before adopting it.
 
 Suggested task identity fields:
 
@@ -477,18 +506,28 @@ Safe default:
 - Never silently overwrite remote changes.
 - Preserve enough metadata to recover.
 
-How conflicts and ETags behave today:
+### Conflicts, ETags and upload acknowledgements
 
-- A push that the server rejects (409 / 412) loads the server's copy over the
-  local one and marks it `syncConflict` ("Needs review"). A conflict-flagged row
-  holds no local changes, so the next refresh re-fetches its collection even when
-  the collection's token is unchanged, and the fresh server copy replaces it,
-  clearing the flag. Rows with real pending changes are never replaced by a
-  snapshot.
-- A successful PUT makes the ETag that was sent stale. If the server does not
-  return the new ETag, the client asks for it (PROPFIND `getetag`); if that also
-  fails the ETag is cleared rather than kept, because a stale `If-Match` would be
-  rejected and look like a server conflict on the next edit.
+- Creation uses `If-None-Match: *`. Updates and deletes require a strong
+  ETag in `If-Match`. A successful PUT with a strong response tag stores
+  that tag and the exact submitted calendar together. A missing or weak tag
+  requires a full GET and a strong tag for that representation. A differing
+  edit or failed verification triggers conflict recovery.
+- A changed ETag replaces a clean cached task even if the server clock is
+  behind. The snapshot protects pending edits and unresolved conflicts.
+- A matching 409 or 412 saves the server version with the unsent local row in
+  `tasks.conflict_data` inside the snapshot transaction. If the refresh or
+  transaction fails, the queued edit survives. **Compare versions** in task
+  details lets the user defer, accept the server copy or retry their changes
+  against its ETag. A pending deletion requires an explicit choice too.
+  A subsequent refresh can update the server version while retaining the
+  local draft. A decision based on an older ETag requires a new review.
+  Legacy review markers without a saved draft can clear on refresh.
+- Upload acknowledgement re-reads the current row in a transaction. A
+  concurrent edit inherits the returned identity, source and ETag and stays
+  queued. If a draft was deleted during creation, the returned server object
+  is queued for conditional deletion. Rekeying the row and saving its new
+  state commit together.
 - A detail edit (title, notes, list, due, repeat, reminder, priority, Undo of a
   due change) is applied to the **latest stored copy** of the task, taking only
   the fields that edit owns (`_mergeDetailEdit`). The UI may hold an older
@@ -680,12 +719,17 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   a `DATE`, or into the end of that day in the task's zone (else the device's)
   expressed in UTC, so other apps show the same last day. Reading a UTC `UNTIL`
   back, the picker shows the day it falls on locally.
-- **Unknown properties and components are kept.** An update re-sends the
-  server's properties Orlin does not model (see `sourceCalendarData`), every
-  `VTIMEZONE` (a kept property may name its `TZID`), and every alarm except the
-  one Orlin shows as the reminder (the last with a `TRIGGER`). An unchanged
-  reminder is re-sent exactly as received; an absolute trigger written earlier
-  with a `TZID` is repaired to UTC.
+- **Select one VTODO and preserve its siblings.** A fresh read selects the
+  master regardless of order, or the first override when there is no master.
+  The cache keeps the selected position in `source_todo_index` alongside
+  `source_calendar_data`. Older rows retain position zero, matching the old
+  parser so an offline override edit cannot be applied to the series by mistake.
+  A malformed component tree or inconsistent UID blocks the write.
+- **Keep task fields separate from children.** Orlin writes task properties
+  before child components and retains unmodelled task properties, embedded
+  time zones, and other VTODOs. It edits only the last direct alarm with a
+  trigger. An unchanged alarm is preserved except for the existing repair
+  of invalid absolute triggers that carry a time zone.
 - **Lines fold on whole characters, at 75 octets** (§3.1). Folding by UTF-16
   units can split an emoji and corrupt the title.
 - **`SEQUENCE` is not changed.** RFC 5545 §3.8.7.4 ties it to an organizer

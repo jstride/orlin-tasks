@@ -24,10 +24,38 @@ abstract interface class TaskRepository {
 
   Future<Result<Task>> updateTask(Task task);
 
+  /// Save the server identity and revision without losing a concurrent edit.
+  Future<Result<Task>> applyUploadedTask({
+    required Task submitted,
+    required Task uploaded,
+  });
+
+  Future<Result<Task>> resolveTaskConflict(
+    Task task, {
+    required bool keepLocal,
+  });
+
   Future<Result<void>> deleteTask(String localId);
 
   Future<Result<void>> removeTask(String localId);
 }
+
+/// Compares the pending operation and its contents independently of sync metadata.
+bool sameTaskEdit(Task a, Task b) =>
+    a.accountId == b.accountId &&
+    a.collectionId == b.collectionId &&
+    a.uid == b.uid &&
+    a.syncStatus == b.syncStatus &&
+    a.title == b.title &&
+    a.description == b.description &&
+    a.status == b.status &&
+    a.dueAt == b.dueAt &&
+    a.dueIsDateOnly == b.dueIsDateOnly &&
+    a.reminderAt == b.reminderAt &&
+    a.recurrenceRule == b.recurrenceRule &&
+    a.priority == b.priority &&
+    a.completedAt == b.completedAt &&
+    a.updatedAt == b.updatedAt;
 
 /// Optional atomic write capability for UI operations that update a selection.
 ///

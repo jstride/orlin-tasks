@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/logging/app_logger.dart';
@@ -36,12 +37,13 @@ INSERT INTO tasks (
   description, status, due_at, due_is_date_only,
   reminder_at, recurrence_rule, priority,
   completed_at, created_at, updated_at, last_synced_at, manual_order,
-  source_calendar_data, sync_status
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  source_calendar_data, source_todo_index, sync_status, remote_collection_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(local_id) DO UPDATE SET
   account_id = excluded.account_id,
   collection_id = excluded.collection_id,
   remote_uri = excluded.remote_uri,
+  remote_collection_id = excluded.remote_collection_id,
   uid = excluded.uid,
   etag = excluded.etag,
   title = excluded.title,
@@ -61,7 +63,12 @@ ON CONFLICT(local_id) DO UPDATE SET
     excluded.source_calendar_data,
     tasks.source_calendar_data
   ),
+  source_todo_index = CASE WHEN excluded.source_calendar_data IS NULL
+    THEN tasks.source_todo_index
+    ELSE excluded.source_todo_index
+  END,
   sync_status = excluded.sync_status
+WHERE tasks.conflict_data IS NULL OR excluded.sync_status = 'syncConflict'
 ''';
 
   SqliteTaskRepository({required this.database});
@@ -92,7 +99,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, sync_status
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id
 FROM tasks
 WHERE sync_status != ?
 ORDER BY completed_at IS NOT NULL, due_at IS NULL, due_at, updated_at DESC
@@ -121,7 +128,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, sync_status
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id
 FROM tasks
 WHERE sync_status IN (?, ?, ?)
 ORDER BY updated_at
@@ -301,7 +308,26 @@ ORDER BY display_name COLLATE NOCASE
         final upsertTaskStatement = database.raw.prepare(_upsertTaskSql);
         try {
           for (final task in tasks) {
+            if (task.conflictDraft case final draft?) {
+              _saveConflict(task, draft);
+              continue;
+            }
             final existingTask = existingTasksByLocalId[task.localId];
+            // Keep the local draft intact, but advance the server side with
+            // the token. Decisions made against an older ETag are rejected.
+            if (existingTask != null &&
+                existingTask.conflictDraft != null &&
+                existingTask.uid == task.uid &&
+                existingTask.accountId == task.accountId &&
+                existingTask.etag != task.etag) {
+              upsertTaskStatement.execute(
+                _taskSqlValues(
+                  task.copyWith(syncStatus: TaskSyncStatus.syncConflict),
+                ),
+              );
+              cachedRemoteTasks += 1;
+              continue;
+            }
             if (_isUnchangedSyncedTask(
               existingTask: existingTask,
               remoteTask: task,
@@ -309,10 +335,7 @@ ORDER BY display_name COLLATE NOCASE
               unchangedTasks += 1;
               continue;
             }
-            if (_shouldKeepExistingTask(
-              existingTask: existingTask,
-              remoteTask: task,
-            )) {
+            if (_shouldKeepExistingTask(existingTask)) {
               keptLocalTasks += 1;
               continue;
             }
@@ -382,6 +405,166 @@ ORDER BY display_name COLLATE NOCASE
   }
 
   @override
+  Future<Result<Task>> applyUploadedTask({
+    required Task submitted,
+    required Task uploaded,
+  }) => _replaceTaskAtomically(submitted.localId, (current) {
+    if (uploaded.accountId != submitted.accountId ||
+        uploaded.uid != submitted.uid ||
+        (current != null &&
+            (current.accountId != submitted.accountId ||
+                current.uid != submitted.uid ||
+                current.conflictDraft != null ||
+                current.remoteUri != submitted.remoteUri ||
+                current.etag != submitted.etag))) {
+      throw StateError('The upload no longer matches the local task.');
+    }
+    if (uploaded.syncStatus == TaskSyncStatus.syncError) {
+      // A rejected upload hasn't changed the server. Only mark the exact
+      // version that was refused, never a newer edit or a deleted draft.
+      if (current == null || !sameTaskEdit(current, submitted)) {
+        throw StateError('The rejected task has changed.');
+      }
+      return current.copyWith(syncStatus: TaskSyncStatus.syncError);
+    }
+    if (current == null) {
+      // Deleting a draft while its create is in flight removes it locally.
+      // Delete the newly created server object on the next guarded push.
+      if (submitted.syncStatus != TaskSyncStatus.pendingCreate) {
+        throw StateError('The uploaded task was removed.');
+      }
+      return uploaded.copyWith(syncStatus: TaskSyncStatus.pendingDelete);
+    }
+    if (sameTaskEdit(current, submitted)) {
+      return uploaded.copyWith(
+        manualOrder: current.manualOrder,
+        clearManualOrder: current.manualOrder == null,
+      );
+    }
+    return _rebaseEdit(current, uploaded);
+  });
+
+  /// Keep the user's changed fields, but use the latest server identity,
+  /// source object and validator for the next conditional write.
+  Task _rebaseEdit(Task edit, Task server) => edit.copyWith(
+    localId: server.localId,
+    remoteUri: server.remoteUri,
+    remoteCollectionId: server.remoteCollectionId,
+    etag: server.etag,
+    clearEtag: server.etag == null,
+    sourceCalendarData: server.sourceCalendarData,
+    sourceTodoIndex: server.sourceTodoIndex,
+    clearSourceCalendarData: server.sourceCalendarData == null,
+    clearConflictDraft: true,
+    clearLastSyncedAt: true,
+    syncStatus: edit.syncStatus == TaskSyncStatus.pendingDelete
+        ? TaskSyncStatus.pendingDelete
+        : TaskSyncStatus.pendingUpdate,
+  );
+
+  @override
+  Future<Result<Task>> resolveTaskConflict(
+    Task task, {
+    required bool keepLocal,
+  }) => _replaceTaskAtomically(task.localId, (current) {
+    final draft = current?.conflictDraft;
+    if (current == null ||
+        draft == null ||
+        current.accountId != task.accountId ||
+        current.etag != task.etag ||
+        current.uid != task.uid ||
+        task.conflictDraft == null ||
+        !sameTaskEdit(draft, task.conflictDraft!)) {
+      throw StateError('The conflict has changed.');
+    }
+    return keepLocal
+        ? _rebaseEdit(draft, current)
+        : current.copyWith(
+            syncStatus: TaskSyncStatus.synced,
+            clearConflictDraft: true,
+          );
+  });
+
+  Future<Result<Task>> _replaceTaskAtomically(
+    String localId,
+    Task Function(Task?) replacement,
+  ) async {
+    try {
+      database.raw.execute('BEGIN IMMEDIATE');
+      final Task saved;
+      try {
+        final row = _taskRow(localId);
+        saved = replacement(row == null ? null : _taskFromRow(row));
+        if (saved.localId != localId && _taskRow(saved.localId) != null) {
+          throw StateError('The destination is already cached.');
+        }
+        if (saved.localId != localId) {
+          database.raw.execute('DELETE FROM tasks WHERE local_id = ?', [
+            localId,
+          ]);
+        } else if (row?['conflict_data'] != null) {
+          database.raw.execute(
+            'UPDATE tasks SET conflict_data = NULL WHERE local_id = ?',
+            [localId],
+          );
+        }
+        _upsertTask(saved);
+        database.raw.execute('COMMIT');
+      } on Object {
+        database.raw.execute('ROLLBACK');
+        rethrow;
+      }
+      await _emitTasks();
+      return Success(saved);
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.localCacheError,
+          message: 'Could not save the task. Check the latest version and try again.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  Map<String, Object?>? _taskRow(String localId) => database.raw.select(
+    'SELECT * FROM tasks WHERE local_id = ?',
+    [localId],
+  ).singleOrNull;
+
+  /// Called inside the snapshot transaction. Re-read the local row so an edit
+  /// made during the REPORT is also retained. Never delete a draft unless both
+  /// versions can be committed together.
+  void _saveConflict(Task server, Task submitted) {
+    final row = _taskRow(submitted.localId);
+    if (row == null) return;
+    final current = _taskFromRow(row);
+    if (current.conflictDraft != null ||
+        current.syncStatus == TaskSyncStatus.synced) {
+      return;
+    }
+    if (current.uid != server.uid ||
+        current.collectionId != server.collectionId ||
+        current.accountId != server.accountId ||
+        current.etag != submitted.etag) {
+      throw StateError('The pending task no longer matches this conflict.');
+    }
+    if (submitted.localId != server.localId) {
+      if (_taskRow(server.localId) != null) {
+        throw StateError('The conflicting server task is already cached.');
+      }
+      database.raw.execute('DELETE FROM tasks WHERE local_id = ?', [
+        submitted.localId,
+      ]);
+    }
+    _upsertTask(server.copyWith(manualOrder: current.manualOrder));
+    database.raw.execute(
+      'UPDATE tasks SET conflict_data = ? WHERE local_id = ?',
+      [jsonEncode(Map<String, Object?>.from(row)), server.localId],
+    );
+  }
+
+  @override
   Future<Result<List<Task>>> updateTasks(List<Task> tasks) async {
     if (tasks.isEmpty) return const Success([]);
     try {
@@ -413,7 +596,7 @@ ORDER BY display_name COLLATE NOCASE
     try {
       final rows = database.raw.select(
         '''
-SELECT sync_status
+SELECT sync_status, conflict_data
 FROM tasks
 WHERE local_id = ?
 LIMIT 1
@@ -425,6 +608,9 @@ LIMIT 1
         return const Success(null);
       }
 
+      if (rows.single['conflict_data'] != null) {
+        return const Failure(_reviewFirst);
+      }
       final syncStatus = _taskSyncStatus(rows.single['sync_status'] as String);
       if (syncStatus == TaskSyncStatus.pendingCreate) {
         database.raw.execute('DELETE FROM tasks WHERE local_id = ?', [localId]);
@@ -509,7 +695,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, sync_status
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id
 FROM tasks
 WHERE collection_id IN ($placeholders)
 ''', ids);
@@ -517,23 +703,11 @@ WHERE collection_id IN ($placeholders)
     return resultSet.map(_taskFromRow).toList(growable: false);
   }
 
-  bool _shouldKeepExistingTask({
-    required Task? existingTask,
-    required Task remoteTask,
-  }) {
-    if (existingTask == null) {
-      return false;
-    }
-    if (existingTask.syncStatus == TaskSyncStatus.syncConflict) {
-      // A conflict-flagged row already is the server copy — there is no local
-      // change to protect — so a fresh server copy replaces it and clears the
-      // flag. Keeping it would leave "Needs review" on the task for good.
-      return false;
-    }
-    if (existingTask.syncStatus != TaskSyncStatus.synced) {
-      return true;
-    }
-    return existingTask.updatedAt.isAfter(remoteTask.updatedAt);
+  bool _shouldKeepExistingTask(Task? task) {
+    if (task == null || task.syncStatus == TaskSyncStatus.synced) return false;
+    // Only legacy review markers have no local version to protect.
+    return task.syncStatus != TaskSyncStatus.syncConflict ||
+        task.conflictDraft != null;
   }
 
   bool _isUnchangedSyncedTask({
@@ -579,6 +753,7 @@ WHERE collection_id IN ($placeholders)
   }
 
   Future<Result<Task>> _saveTask(Task task) async {
+    if (task.conflictDraft != null) return const Failure(_reviewFirst);
     try {
       _upsertTask(task);
       await _emitTasks();
@@ -594,8 +769,14 @@ WHERE collection_id IN ($placeholders)
     }
   }
 
+  static const _reviewFirst = AppError(
+    code: AppErrorCode.syncConflict,
+    message: 'Review both versions of this task before editing it.',
+  );
+
   void _upsertTask(Task task) {
     database.raw.execute(_upsertTaskSql, _taskSqlValues(task));
+    if (database.raw.updatedRows == 0) throw StateError(_reviewFirst.message);
   }
 
   List<Object?> _collectionSqlValues(TaskCollection collection) {
@@ -639,7 +820,9 @@ WHERE collection_id IN ($placeholders)
       _dateToTextOrNull(task.lastSyncedAt),
       task.manualOrder,
       task.sourceCalendarData,
+      task.sourceTodoIndex,
       task.syncStatus.name,
+      task.remoteCollectionId,
     ];
   }
 
@@ -737,11 +920,16 @@ LIMIT 1
   }
 
   Task _taskFromRow(Map<String, Object?> row) {
+    final conflict = row['conflict_data'] as String?;
     return Task(
+      conflictDraft: conflict == null
+          ? null
+          : _taskFromRow(jsonDecode(conflict) as Map<String, Object?>),
       localId: row['local_id'] as String,
       accountId: row['account_id'] as String,
       collectionId: row['collection_id'] as String,
       remoteUri: _uriOrNull(row['remote_uri']),
+      remoteCollectionId: row['remote_collection_id'] as String?,
       uid: row['uid'] as String,
       etag: row['etag'] as String?,
       title: row['title'] as String,
@@ -759,6 +947,7 @@ LIMIT 1
       lastSyncedAt: _dateFromTextOrNull(row['last_synced_at']),
       manualOrder: row['manual_order'] as int?,
       sourceCalendarData: row['source_calendar_data'] as String?,
+      sourceTodoIndex: row['source_todo_index'] as int?,
       syncStatus: _taskSyncStatus(row['sync_status'] as String),
     );
   }

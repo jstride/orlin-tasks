@@ -9,8 +9,8 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 ## CalDAV compliance
 
 - [ ] Work through the [CalDAV compliance checklist](TODO/CALDAV-COMPLIANCE.md).
-      Start with credential handling, partial server responses and protection
-      against lost edits. Track RFC findings and interoperability risks separately.
+      Phase 1 passed local checks. Next up are VTODO properties and recurrence
+      (C06–C08). Keep live server verification separate from automated tests.
 
 ## Open: device checks and store submission
 

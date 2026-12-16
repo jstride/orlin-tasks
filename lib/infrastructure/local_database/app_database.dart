@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -29,6 +30,11 @@ class AppDatabase {
   final Database _database;
 
   Database get raw => _database;
+
+  /// Available only during the upgrade session. A later login may reuse a
+  /// URL, so never infer ownership of old reminders from current URLs alone.
+  Map<String, String> get legacyReminderIds => _legacyReminderIds;
+  Map<String, String> _legacyReminderIds = const {};
 
   void close() {
     _database.close();
@@ -71,6 +77,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   account_id TEXT NOT NULL,
   collection_id TEXT NOT NULL,
   remote_uri TEXT,
+  remote_collection_id TEXT,
   uid TEXT NOT NULL,
   etag TEXT,
   title TEXT NOT NULL,
@@ -86,6 +93,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   last_synced_at TEXT,
   manual_order INTEGER,
   source_calendar_data TEXT,
+  source_todo_index INTEGER DEFAULT 0,
+  conflict_data TEXT,
   sync_status TEXT NOT NULL,
   FOREIGN KEY(account_id) REFERENCES accounts(account_id) ON DELETE CASCADE,
   FOREIGN KEY(collection_id) REFERENCES task_collections(collection_id) ON DELETE CASCADE
@@ -109,6 +118,11 @@ CREATE TABLE IF NOT EXISTS app_preferences (
     _addColumnIfMissing('tasks', 'priority', 'INTEGER');
     _addColumnIfMissing('tasks', 'manual_order', 'INTEGER');
     _addColumnIfMissing('tasks', 'source_calendar_data', 'TEXT');
+    // Earlier versions read the first VTODO. Keep existing edits tied to it.
+    // New writes always bind their own index, including an explicit null.
+    _addColumnIfMissing('tasks', 'source_todo_index', 'INTEGER DEFAULT 0');
+    _addColumnIfMissing('tasks', 'conflict_data', 'TEXT');
+    _addColumnIfMissing('tasks', 'remote_collection_id', 'TEXT');
     _addColumnIfMissing('task_collections', 'calendar_color_hex', 'TEXT');
     _addColumnIfMissing('task_collections', 'color_palette_key', 'TEXT');
     _addColumnIfMissing('task_collections', 'color_custom_hue', 'REAL');
@@ -118,6 +132,108 @@ CREATE TABLE IF NOT EXISTS app_preferences (
       "TEXT NOT NULL DEFAULT 'synced'",
     );
     _addColumnIfMissing('accounts', 'is_enabled', 'INTEGER NOT NULL DEFAULT 1');
+    _scopeRemoteIdsToAccounts();
+  }
+
+  /// Older databases keyed remote rows by href alone. Move all references
+  /// together so an interrupted upgrade cannot strand a pending edit.
+  void _scopeRemoteIdsToAccounts() {
+    if (_database.userVersion >= 1) return;
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      _database.execute('PRAGMA defer_foreign_keys = ON');
+      final lists = _database.select(
+        '''
+SELECT collection_id, account_id || ? || collection_id AS scoped_id
+FROM task_collections
+WHERE collection_id = collection_url
+''',
+        [calDavIdSeparator],
+      );
+      final renamed = {
+        for (final row in lists)
+          row['collection_id'] as String: row['scoped_id'] as String,
+      };
+      final reminders = _database.select(
+        '''
+SELECT account_id || ? || local_id AS scoped_id, local_id FROM tasks
+WHERE local_id = remote_uri AND (reminder_at IS NOT NULL OR due_at IS NOT NULL)
+''',
+        [calDavIdSeparator],
+      );
+      _legacyReminderIds = Map.unmodifiable({
+        for (final row in reminders)
+          row['scoped_id'] as String: row['local_id'] as String,
+      });
+
+      // A previous collision may have overwritten one account's list while
+      // leaving its tasks. Recover a list for those tasks without copying the
+      // other account's private metadata or sync markers.
+      _database
+        ..execute(
+          '''
+INSERT INTO task_collections (collection_id, account_id, display_name, collection_url)
+SELECT DISTINCT t.account_id || ? || c.collection_id, t.account_id, 'Tasks', c.collection_url
+FROM tasks t JOIN task_collections c ON t.collection_id = c.collection_id
+WHERE c.collection_id = c.collection_url AND t.account_id != c.account_id
+''',
+          [calDavIdSeparator],
+        )
+        ..execute(
+          '''
+UPDATE tasks SET collection_id = account_id || ? || collection_id
+WHERE collection_id IN (
+  SELECT collection_id FROM task_collections WHERE collection_id = collection_url
+)
+''',
+          [calDavIdSeparator],
+        )
+        ..execute(
+          '''
+UPDATE task_collections SET collection_id = account_id || ? || collection_id
+WHERE collection_id = collection_url
+''',
+          [calDavIdSeparator],
+        )
+        ..execute(
+          '''
+UPDATE tasks SET local_id = account_id || ? || local_id
+WHERE local_id = remote_uri
+''',
+          [calDavIdSeparator],
+        )
+        // Pending rows may have moved offline. Their old href is still the
+        // best evidence of the original list until a fresh server read.
+        ..execute('''
+UPDATE tasks SET remote_collection_id = collection_id
+WHERE remote_uri IS NOT NULL AND sync_status = 'synced'
+''');
+
+      // Both single-list and multi-list settings use newline-delimited IDs.
+      final preferences = _database.select('''
+SELECT preference_key, preference_value FROM app_preferences
+WHERE preference_key IN (
+  'tasks_default_collection_id', 'tasks_last_used_collection_id',
+  'hidden_task_collection_ids', 'today_view_list_filter'
+)
+''');
+      for (final row in preferences) {
+        final old = row['preference_value'] as String;
+        final next = old.split('\n').map((id) => renamed[id] ?? id).join('\n');
+        if (next != old) {
+          _database.execute(
+            'UPDATE app_preferences SET preference_value = ? WHERE preference_key = ?',
+            [next, row['preference_key']],
+          );
+        }
+      }
+      _database
+        ..userVersion = 1
+        ..execute('COMMIT');
+    } on Object {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
   }
 
   /// Adds `tasks.due_is_date_only` and works out its value for existing rows.

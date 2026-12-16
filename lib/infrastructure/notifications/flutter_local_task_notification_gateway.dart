@@ -12,7 +12,8 @@ import 'package:orlin_tasks/features/tasks/application/notifications/task_notifi
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
-class FlutterLocalTaskNotificationGateway implements TaskNotificationGateway {
+class FlutterLocalTaskNotificationGateway
+    implements TaskNotificationGateway, PendingNotificationReader {
   FlutterLocalTaskNotificationGateway({
     FlutterLocalNotificationsPlugin? plugin,
     this.onActivation,
@@ -64,6 +65,14 @@ class FlutterLocalTaskNotificationGateway implements TaskNotificationGateway {
       _log.info('Windows notification registration prepared');
     }
     return const Success(null);
+  }
+
+  @override
+  Future<Map<int, String>> pendingPayloads() async {
+    final pending = await _plugin.pendingNotificationRequests().timeout(
+      _pluginTimeout,
+    );
+    return {for (final item in pending) item.id: ?item.payload};
   }
 
   @override

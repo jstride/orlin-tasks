@@ -47,6 +47,7 @@ void main() {
       expect(collections, isNotEmpty);
 
       final tasksResult = await service.loadTasks(
+        serverUrl: discovery.serverUrl,
         accountId: live.accountId,
         collections: collections,
         username: live.username,
