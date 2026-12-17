@@ -700,7 +700,9 @@ class TaskSyncService {
         if (error.code == AppErrorCode.taskCollectionNotFound ||
             error.code == AppErrorCode.taskMoveRejected ||
             error == missingRepeatStart ||
-            error == invalidTaskSchedule) {
+            error == invalidTaskSchedule ||
+            error == invalidTaskText ||
+            error == unsafeCalendarEdit) {
           // This change needs attention, e.g. a refused move or missing list. A
           // timeout or a 5xx is different — it may pass, so those still stop the
           // sync and are retried. Setting it aside — kept on the device, shown

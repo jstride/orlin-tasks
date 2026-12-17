@@ -9,9 +9,9 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 ## CalDAV compliance
 
 - [ ] Work through the [CalDAV compliance checklist](TODO/CALDAV-COMPLIANCE.md).
-      Phase 1 and Batch 2A (C06–C08) passed local checks. Next are text
-      escaping and preserving untouched fields (C10 and R08). Track client
-      and live server checks separately.
+      Phase 1 and Batches 2A and 2B passed local checks. Next are task
+      identity and revision timestamps (C11 and C12). Track client and
+      live server checks separately.
 
 ## Open: device checks and store submission
 

@@ -221,6 +221,18 @@ const invalidTaskSchedule = AppError(
       'Check the start, due date and repeat settings before syncing this task.',
 );
 
+const invalidTaskText = AppError(
+  code: AppErrorCode.validationFailed,
+  message: 'Remove unsupported control characters from the task before syncing.',
+);
+
+const unsafeCalendarEdit = AppError(
+  code: AppErrorCode.validationFailed,
+  message:
+      'Your changes are saved here. Check the original calendar data '
+      'before syncing this task.',
+);
+
 typedef _SerializedTask = ({String body, String? rule});
 
 bool _sameEditableFields(Task left, Task right) =>
@@ -300,7 +312,6 @@ Task _parseTaskFromCalendarData({
       syncedAt;
   final updatedAt =
       _parseCalDavICalendarDate(properties['LAST-MODIFIED']) ?? createdAt;
-  final summary = properties['SUMMARY']?.value;
   return Task(
     localId: localId,
     accountId: accountId,
@@ -309,9 +320,7 @@ Task _parseTaskFromCalendarData({
     remoteUri: remoteUri,
     uid: uid,
     etag: etag,
-    title: summary?.trim().isNotEmpty == true
-        ? summary!.trim()
-        : 'Untitled task',
+    title: _displayTitle(properties['SUMMARY']),
     description: recoverBetterbirdDescription(properties['DESCRIPTION']?.value),
     status: _parseCalDavTaskStatus(properties['STATUS']?.value),
     dueAt: _parseCalDavICalendarDate(properties['DUE']),
@@ -333,6 +342,11 @@ Task _parseTaskFromCalendarData({
     sourceTodoIndex: source.todoIndex,
     syncStatus: TaskSyncStatus.synced,
   );
+}
+
+String _displayTitle(ICalContentLine? summary) {
+  final text = summary?.value.trim();
+  return text == null || text.isEmpty ? 'Untitled task' : text;
 }
 
 Map<String, ICalContentLine> _parseTaskProperties(
@@ -1002,6 +1016,30 @@ class HttpCalDavDiscoveryService
       if (etag == null) {
         return const Failure(_missingEtag);
       }
+      // Older rows can have a validator but no source. A PUT reconstructed
+      // from the editable fields alone would discard other clients' data.
+      if (task.sourceCalendarData?.isNotEmpty != true) {
+        final original = await _getTask(
+          session: session,
+          task: task,
+          remoteUri: remoteUri,
+        );
+        if (original case Failure(:final error)) return Failure(error);
+        final verified = (original as Success<Task>).value;
+        if (verified.etag != etag) return const Failure(_missingEtag);
+        // An override shares its master's UID and ETag. Neither tells us
+        // which component an older cached edit targeted.
+        if (task.sourceTodoIndex == null) {
+          final parts = SourceCalendarParts.parse(verified.sourceCalendarData);
+          if (parts.todosBefore.isNotEmpty || parts.todosAfter.isNotEmpty) {
+            return const Failure(_missingEtag);
+          }
+        }
+        task = task.copyWith(
+          sourceCalendarData: verified.sourceCalendarData,
+          sourceTodoIndex: task.sourceTodoIndex ?? verified.sourceTodoIndex,
+        );
+      }
       return await _putTask(
         task: task,
         remoteUri: remoteUri,
@@ -1296,9 +1334,21 @@ class HttpCalDavDiscoveryService
       uid: task.uid,
       todoIndex: task.sourceTodoIndex,
     );
-    final serialized = _serializeTask(
-      correction == null ? task : task.copyWith(description: correction),
-    );
+    final notes = correction ?? task.description;
+    try {
+      task = task.copyWith(
+        title: normalizeICalendarText(task.title),
+        description: notes == null ? null : normalizeICalendarText(notes),
+      );
+    } on FormatException {
+      return const Failure(invalidTaskText);
+    }
+    final Result<_SerializedTask> serialized;
+    try {
+      serialized = _serializeTask(task);
+    } on FormatException {
+      return const Failure(unsafeCalendarEdit);
+    }
     if (serialized case Failure(:final error)) return Failure(error);
     final (:body, :rule) = (serialized as Success<_SerializedTask>).value;
     request.body = body;
@@ -1325,7 +1375,6 @@ class HttpCalDavDiscoveryService
       return Success(
         task.copyWith(
           etag: etag,
-          description: correction,
           recurrenceRule: rule,
           remoteCollectionId: task.collectionId,
           sourceCalendarData: body,
@@ -1767,7 +1816,6 @@ class HttpCalDavDiscoveryService
     }
   }
 
-  // A missing start needs a decision in Repeat before we can send this task.
   Result<_SerializedTask> _serializeTask(Task task) {
     final now = DateTime.now().toUtc();
     final source = SourceCalendarParts.parse(
@@ -1781,6 +1829,13 @@ class HttpCalDavDiscoveryService
           : null,
     );
     final CalendarSchedule schedule;
+    // An unreadable deadline looks empty in the editor. Do not interpret
+    // a title edit as permission to remove that field.
+    if (task.dueAt == null &&
+        sourceProperties.containsKey('DUE') &&
+        _parseCalDavICalendarDate(sourceProperties['DUE']) == null) {
+      return const Failure(invalidTaskSchedule);
+    }
     try {
       schedule = CalendarSchedule.forTask(
         task,
@@ -1795,8 +1850,7 @@ class HttpCalDavDiscoveryService
     }
     final lines = <String>[
       'BEGIN:VCALENDAR',
-      'VERSION:2.0',
-      'PRODID:-//Orlin//Orlin Tasks//EN',
+      ...source.calendarHeader(),
       // A TZID is only valid with its VTIMEZONE in the same object. Keep the
       // server's own (a preserved property may name one) and add ours only if
       // it is not there.
@@ -1810,25 +1864,7 @@ class HttpCalDavDiscoveryService
           ),
       ...source.todosBefore,
       'BEGIN:VTODO',
-      'UID:${_escapeICalendarText(task.uid)}',
-      'DTSTAMP:${_formatICalendarDateTime(now)}',
-      'CREATED:${_formatICalendarDateTime(task.createdAt)}',
-      'LAST-MODIFIED:${_formatICalendarDateTime(task.updatedAt)}',
-      'SUMMARY:${_escapeICalendarText(task.title)}',
-      ?_descriptionLine(task.description, sourceProperties['DESCRIPTION']),
-      'STATUS:${_statusValue(task.status)}',
-      'PERCENT-COMPLETE:${task.isCompleted ? 100 : 0}',
-      ?schedule.start,
-      ?schedule.due,
-      if (task.completedAt != null)
-        'COMPLETED:${_formatICalendarDateTime(task.completedAt!)}',
-      if (schedule.rule != null) 'RRULE:${schedule.rule}',
-      if (task.priority != null) 'PRIORITY:${task.priority}',
-      ..._preservedVtodoProperties(
-        source.properties,
-        // DUE and DURATION must not both appear (RFC 5545 §3.6.2).
-        dropDuration: schedule.due != null,
-      ),
+      ..._taskPropertyLines(task, source, sourceProperties, schedule, now),
       ..._childComponentLines(
         task,
         source,
@@ -1839,12 +1875,15 @@ class HttpCalDavDiscoveryService
       'END:VCALENDAR',
     ];
 
+    // Validate preserved lines too. Folding itself inserts legitimate CRLF.
+    if (lines.any(hasInvalidCalendarControls)) {
+      return const Failure(invalidTaskText);
+    }
     return Success((
       body: '${lines.map(foldContentLine).join('\r\n')}\r\n',
       rule: schedule.rule,
     ));
   }
-
 
   /// The task's child components, in their original order.
   ///
@@ -1888,7 +1927,7 @@ class HttpCalDavDiscoveryService
     return [
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
-      'DESCRIPTION:${_escapeICalendarText(task.title)}',
+      'DESCRIPTION:${escapeICalendarText(task.title)}',
       _reminderTrigger(task, reminder),
       'END:VALARM',
     ];
@@ -1952,55 +1991,102 @@ class HttpCalDavDiscoveryService
     return isAbsolute && date.kind != ICalDateKind.utc;
   }
 
-  String? _descriptionLine(String? notes, ICalContentLine? source) {
-    if (source != null && notes == source.value) return source.line;
-    if (notes == null || notes.isEmpty) return null;
-    // A plain-text edit invalidates the old HTML but leaves other metadata
-    // such as LANGUAGE intact.
-    final header = source?.headerWithout('ALTREP') ?? 'DESCRIPTION';
-    return '$header:${_escapeICalendarText(notes)}';
-  }
+  /// Edit only the selected VTODO. An absent entry in `changes` means
+  /// retain the original property verbatim. A null value removes it.
+  List<String> _taskPropertyLines(
+    Task task,
+    SourceCalendarParts source,
+    Map<String, ICalContentLine> fields,
+    CalendarSchedule schedule,
+    DateTime now,
+  ) {
+    final creating = source.properties.isEmpty;
+    final status = _parseCalDavTaskStatus(fields['STATUS']?.value);
+    final completionChanged =
+        (status == TaskStatus.completed) != task.isCompleted;
 
-  List<String> _preservedVtodoProperties(
-    List<String> properties, {
-    required bool dropDuration,
-  }) {
-    const managedProperties = <String>{
-      'UID',
-      'DTSTAMP',
-      'CREATED',
-      'LAST-MODIFIED',
-      'SUMMARY',
-      'DESCRIPTION',
-      'STATUS',
-      'PERCENT-COMPLETE',
-      'DUE',
-      // Written separately (kept only while consistent with the due).
-      'DTSTART',
-      'COMPLETED',
-      'RRULE',
-      'PRIORITY',
-    };
-    final preserved = <String>[];
-    for (final line in properties) {
-      final propertyName = parseContentLine(line)?.name;
-      if (propertyName == null) continue;
-      if (dropDuration && propertyName == 'DURATION') {
-        continue;
-      }
-      if (!managedProperties.contains(propertyName)) {
-        preserved.add(line);
-      }
+    String scalar(String name, String value) =>
+        fields[name]?.withRawValue(value) ?? '$name:$value';
+
+    String text(String name, String value) {
+      // A plain-text edit invalidates any alternate representation. Keep
+      // LANGUAGE and other parameters with their original encoding.
+      final header = fields[name]?.headerWithout('ALTREP') ?? name;
+      return '$header:${escapeICalendarText(value)}';
     }
-    return preserved;
-  }
 
-  String _escapeICalendarText(String value) {
-    return value
-        .replaceAll(r'\', r'\\')
-        .replaceAll('\n', r'\n')
-        .replaceAll(',', r'\,')
-        .replaceAll(';', r'\;');
+    final notes = task.description;
+    final changes = <String, String?>{
+      if (creating) 'UID': 'UID:${escapeICalendarText(task.uid)}',
+      'DTSTAMP': scalar('DTSTAMP', _formatICalendarDateTime(now)),
+      if (creating)
+        'CREATED': 'CREATED:${_formatICalendarDateTime(task.createdAt)}',
+      if (creating || fields.containsKey('LAST-MODIFIED'))
+        'LAST-MODIFIED': scalar(
+          'LAST-MODIFIED',
+          _formatICalendarDateTime(task.updatedAt),
+        ),
+      if (creating || task.title != _displayTitle(fields['SUMMARY']))
+        'SUMMARY': text('SUMMARY', task.title),
+      if (notes != fields['DESCRIPTION']?.value)
+        'DESCRIPTION': notes == null || notes.isEmpty
+            ? null
+            : text('DESCRIPTION', notes),
+      if (creating || status != task.status)
+        'STATUS': scalar('STATUS', _statusValue(task.status)),
+      if (creating || completionChanged)
+        'PERCENT-COMPLETE': scalar(
+          'PERCENT-COMPLETE',
+          task.isCompleted ? '100' : '0',
+        ),
+      'DTSTART': schedule.start,
+      'DUE': schedule.due,
+      if (schedule.due != null) 'DURATION': null,
+      if (completionChanged ||
+          !_sameInstant(
+            task.completedAt,
+            _parseCalDavICalendarDate(fields['COMPLETED']),
+          ))
+        'COMPLETED': task.completedAt == null || !task.isCompleted
+            ? null
+            : scalar('COMPLETED', _formatICalendarDateTime(task.completedAt!)),
+      'RRULE': schedule.rule == null ? null : scalar('RRULE', schedule.rule!),
+      if (task.priority != _parseCalDavPriority(fields['PRIORITY']?.value))
+        'PRIORITY': task.priority == null
+            ? null
+            : scalar('PRIORITY', task.priority.toString()),
+    };
+
+    final lines = <String>[];
+    final seen = <String>{};
+    for (final line in source.properties) {
+      final name = parseContentLine(line)?.name;
+      if (name == null) throw const FormatException('Invalid VTODO property.');
+      // Single-value properties cannot be merged without guessing which
+      // version the user edited. Repeated categories and extensions are fine.
+      if (const {
+            'UID',
+            'DTSTAMP',
+            'CREATED',
+            'LAST-MODIFIED',
+            'SUMMARY',
+            'DESCRIPTION',
+            'STATUS',
+            'PERCENT-COMPLETE',
+            'COMPLETED',
+            'PRIORITY',
+            'DURATION',
+          }.contains(name) &&
+          !seen.add(name)) {
+        throw const FormatException('Ambiguous VTODO property.');
+      }
+      final replacement = changes.containsKey(name)
+          ? changes.remove(name)
+          : line;
+      if (replacement != null) lines.add(replacement);
+    }
+    lines.addAll(changes.values.whereType<String>());
+    return lines;
   }
 
   String _escapeXmlText(String value) {

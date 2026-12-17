@@ -63,6 +63,160 @@ SUMMARY:Original
 ${foldContentLine(line)}
 END:VTODO''';
 
+  test(
+    'retains original text and property headers on a priority edit',
+    () async {
+      const fields = '''SUMMARY;LANGUAGE=de;ALTREP="cid:old":  Straße
+DESCRIPTION;X-LABEL="a^'b^^c^nline":Notizen
+STATUS;X-ID=2:IN-PROCESS
+PERCENT-COMPLETE;X-ID=3:48
+PRIORITY;X-ID=4:2''';
+      final (:task, :body) = await _editTitle('''BEGIN:VTODO
+UID;X-CLIENT=app:notes
+DTSTAMP:20261201T000000Z
+$fields
+END:VTODO''', edit: (task) => task.copyWith(priority: 1));
+      expect(task.title, 'Straße');
+      expect(body, contains('UID;X-CLIENT=app:notes'));
+      expect(body, contains(fields.replaceFirst('X-ID=4:2', 'X-ID=4:1')));
+      expect(body, isNot(contains('CREATED:')));
+    },
+  );
+
+  test(
+    'a rename keeps LANGUAGE and drops only the stale title ALTREP',
+    () async {
+      final (:body, task: _) = await _editTitle('''BEGIN:VTODO
+UID:notes
+DTSTAMP:20261201T000000Z
+SUMMARY;LANGUAGE=en;ALTREP="cid:a;b";X-NAME="t^'e^^st":Original
+END:VTODO''');
+      expect(body, contains('SUMMARY;LANGUAGE=en;X-NAME="t^\'e^^st":Edited'));
+      expect(body, isNot(contains('ALTREP')));
+      expect(body, isNot(contains('PERCENT-COMPLETE')));
+      expect(body, isNot(contains('STATUS:')));
+    },
+  );
+
+  test('keeps a blank summary distinct from a missing one', () async {
+    final (:task, :body) = await _editTitle(
+      'BEGIN:VTODO\nUID:notes\nSUMMARY;LANGUAGE=it:\nEND:VTODO',
+      edit: (task) => task.copyWith(priority: 4),
+    );
+    expect(task.title, 'Untitled task');
+    expect(body, contains('SUMMARY;LANGUAGE=it:\n'));
+    expect(body, isNot(contains('Untitled task')));
+  });
+
+  test('a reopened task clears completion and resets progress', () async {
+    final (:body, task: _) = await _editTitle(
+      '''BEGIN:VTODO
+UID:notes
+STATUS;X-CLIENT=a:COMPLETED
+PERCENT-COMPLETE;X-CLIENT=b:100
+COMPLETED:20261201T000000Z
+END:VTODO''',
+      edit: (task) =>
+          task.copyWith(status: TaskStatus.needsAction, clearCompletedAt: true),
+    );
+    expect(body, contains('STATUS;X-CLIENT=a:NEEDS-ACTION'));
+    expect(body, contains('PERCENT-COMPLETE;X-CLIENT=b:0'));
+    expect(body, isNot(contains('COMPLETED:')));
+  });
+
+  test(
+    'normalizes pasted line endings and stores exactly one TEXT value',
+    () async {
+      final (:body, task: _) = await _editTitle(
+        withNotes(description),
+        edit: (task) => task.copyWith(
+          title: 'Line 1\r\nLine 2',
+          description: 'A\rB\r\nSUMMARY:extra\nC\\notes; 42, 🎨',
+        ),
+        checkSaved: (saved) {
+          expect(saved.title, 'Line 1\nLine 2');
+          expect(saved.description, 'A\nB\nSUMMARY:extra\nC\\notes; 42, 🎨');
+        },
+      );
+      expect(body, contains(r'SUMMARY:Line 1\nLine 2'));
+      expect(
+        body,
+        contains(r'DESCRIPTION:A\nB\nSUMMARY:extra\nC\\notes\; 42\, 🎨'),
+      );
+      expect(
+        body.split('\n').where((line) => line.startsWith('SUMMARY:')),
+        hasLength(1),
+      );
+    },
+  );
+
+  test('ambiguous properties and mixed calendar types prevent a PUT', () async {
+    for (final fields in [
+      'SUMMARY:One\nSUMMARY:Two',
+      'DESCRIPTION:One\nDESCRIPTION:Two',
+      'DUE:unreadable',
+      'X-INFO:bad\u0000data',
+      'STATUS:NEEDS-ACTION\nEND:VTODO\nBEGIN:VEVENT\nUID:extra\nEND:VEVENT\nBEGIN:VTODO\nUID:notes',
+    ]) {
+      await _expectBlockedUpdate(
+        'notes',
+        'BEGIN:VTODO\nUID:notes\n$fields\nEND:VTODO',
+      );
+    }
+  });
+
+  test('calendar fields stay separate from task fields', () async {
+    final (:body, task: _) = await _editTitle('''UID:calendar-id
+DESCRIPTION:Calendar description
+NAME;LANGUAGE=en:Example
+X-OTHER:First
+X-OTHER:Second
+BEGIN:VTODO
+UID:notes
+SUMMARY:Old
+X-OTHER:Task
+END:VTODO''');
+    final [header, task] = body.split('BEGIN:VTODO');
+    expect(
+      header,
+      contains('UID:calendar-id\nDESCRIPTION:Calendar description'),
+    );
+    expect(
+      header,
+      contains('NAME;LANGUAGE=en:Example\nX-OTHER:First\nX-OTHER:Second'),
+    );
+    expect(header, contains('PRODID:-//Example//Tests//EN'));
+    expect('PRODID:'.allMatches(body), hasLength(1));
+    expect('VERSION:'.allMatches(body), hasLength(1));
+    expect(task, contains('UID:notes\nSUMMARY:Edited\nX-OTHER:Task'));
+    expect(task, isNot(contains('DESCRIPTION:')));
+  });
+
+  for (final due in [
+    'DUE;X-KEEP=1;VALUE=DATE:20270104',
+    'DUE;X-KEEP=2:20270104T120000',
+    'DUE;X-KEEP=3:20270104T120000Z',
+    'DUE;X-KEEP=4;TZID="Australia/Perth":20270104T120000',
+  ]) {
+    test('a rename leaves $due unchanged', () async {
+      final (:body, task: _) = await _editTitle(
+        'BEGIN:VTODO\nUID:notes\nSUMMARY:Old\n$due\nEND:VTODO',
+      );
+      expect(body, contains('$due\n'));
+      expect(
+        body.split('\n').where((line) => line.startsWith('DUE')),
+        hasLength(1),
+      );
+    });
+  }
+
+  test('a calendar scheduling message is never uploaded as a task', () async {
+    await _expectBlockedUpdate(
+      'notes',
+      'METHOD:REQUEST\nBEGIN:VTODO\nUID:notes\nEND:VTODO',
+    );
+  });
+
   test('reads Betterbird notes and preserves ALTREP on a rename', () async {
     final (:task, :body) = await _editTitle(withNotes(description));
     expect(task.description, 'Notes Added');
@@ -368,7 +522,8 @@ Future<({Task task, String body})> _editTitle(
     localTimeZoneId: 'UTC',
     client: MockClient((request) async {
       if (request.method == 'REPORT') {
-        return http.Response('''
+        return http.Response(
+          '''
 <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   <d:response>
     <d:href>/tasks/task.ics</d:href>
@@ -384,7 +539,10 @@ END:VCALENDAR]]></c:calendar-data>
       <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
   </d:response>
-</d:multistatus>''', 207);
+</d:multistatus>''',
+          207,
+          headers: {'content-type': 'application/xml; charset=utf-8'},
+        );
       }
       expect(request.method, 'PUT');
       expect(request.url, serverUrl.resolve('tasks/task.ics'));

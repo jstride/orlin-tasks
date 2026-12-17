@@ -122,6 +122,7 @@ X-APPLE-CALENDAR-COLOR:#0000FF''')
       _source.replaceFirst(_task, '').replaceFirst(_override, ''),
       _source.replaceFirst(_override, 'BEGIN:VEVENT\nUID:task\nEND:VEVENT'),
       _source.replaceFirst('SUMMARY:Heading', 'BAD-LINE'),
+      _source.replaceFirst('SUMMARY:Heading', 'SUMMARY:Bad\u0000control'),
       _source.replaceFirst('SUMMARY:Heading', 'SUMMARY;BROKEN:Heading'),
       _source.replaceFirst('Text":Text', 'Text"unquoted:Text'),
       _source.replaceFirst('Text":Text', 'Text:Text'),

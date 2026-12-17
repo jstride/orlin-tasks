@@ -9,13 +9,62 @@ import 'dart:convert';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+// RFC 5545 §3.1 allows horizontal tab. CR and LF are permitted in user
+// input only until encoded as TEXT or parameter value escapes.
+final _forbiddenControls = RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]');
+
+/// Checks one logical content line before folding, including preserved data.
+bool hasInvalidCalendarControls(String value) =>
+    value.contains('\r') ||
+    value.contains('\n') ||
+    _forbiddenControls.hasMatch(value);
+
+String _normalizeNewlines(String value) =>
+    value.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+
+/// Keeps cached text consistent with the decoded server representation.
+String normalizeICalendarText(String value) {
+  if (_forbiddenControls.hasMatch(value)) {
+    throw const FormatException('Invalid control character in iCalendar text.');
+  }
+  return _normalizeNewlines(value);
+}
+
+/// Encodes one TEXT value (RFC 5545 §3.3.11), never a structured value.
+String escapeICalendarText(String value) =>
+    normalizeICalendarText(value)
+        .replaceAll(r'\', r'\\')
+        .replaceAll('\n', r'\n')
+        .replaceAll(';', r'\;')
+        .replaceAll(',', r'\,');
+
+/// Encodes one parameter value (RFC 6868 §3). Some parameters, e.g. ALTREP,
+/// require quotes even if their value has no delimiters.
+String encodeICalendarParameter(String value, {bool forceQuotes = false}) {
+  final encoded = normalizeICalendarText(value)
+      .replaceAll('^', '^^')
+      .replaceAll('\n', '^n')
+      .replaceAll('"', "^'");
+  return forceQuotes || encoded.contains(RegExp(r'[:,;]'))
+      ? '"$encoded"'
+      : encoded;
+}
+
+// Only these three sequences are defined. In particular, ^^n means a literal
+// caret followed by n, and ^N is an unknown escape that must stay intact.
+String _decodeICalendarParameter(String value) => value.replaceAllMapped(
+  RegExp(r"\^(['^n])"),
+  (match) => switch (match[1]) {
+    'n' => '\n',
+    "'" => '"',
+    _ => '^',
+  },
+);
+
 /// Splits iCalendar text into logical lines, undoing folding (a CRLF followed by
 /// one space or tab, RFC 5545 §3.1).
 List<String> unfoldContentLines(String data) {
-  final rawLines = data
-      .replaceAll('\r\n', '\n')
-      .replaceAll('\r', '\n')
-      .split('\n');
+  final rawLines = _normalizeNewlines(data).split('\n');
   final lines = <String>[];
   for (final rawLine in rawLines) {
     if (rawLine.startsWith(' ') || rawLine.startsWith('\t')) {
@@ -66,6 +115,10 @@ class ICalContentLine {
   /// Structured values such as RECUR have their own escaping rules.
   String get rawValue => line.substring(_valueStart);
 
+  /// Keep parameters, spelling and quoting when only a scalar value changes.
+  String withRawValue(String value) =>
+      '${line.substring(0, _valueStart)}$value';
+
   // Decode TEXT escapes in one pass so a literal backslash followed by 'n'
   // stays distinct from a newline.
   late final String value = rawValue.replaceAllMapped(
@@ -85,9 +138,9 @@ class ICalContentLine {
       }
       final raw = field.substring(equals + 1);
       if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
-        return raw.substring(1, raw.length - 1);
+        return _decodeICalendarParameter(raw.substring(1, raw.length - 1));
       }
-      return raw;
+      return _decodeICalendarParameter(raw);
     }
     return null;
   }
@@ -213,7 +266,11 @@ String? _moveContent(String data, String uid) {
   final parameter = RegExp(
     r'^[a-zA-Z0-9-]+=(?:"[^"]*"|[^",]*)(?:,(?:"[^"]*"|[^",]*))*$',
   );
-  if (data.startsWith(' ') || data.startsWith('\t')) return null;
+  if (data.startsWith(' ') ||
+      data.startsWith('\t') ||
+      _forbiddenControls.hasMatch(data)) {
+    return null;
+  }
   final lines = unfoldContentLines(data);
   if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
   final result = StringBuffer();
@@ -419,6 +476,8 @@ String _untilFor(String raw, ICalDateKind kind, tz.Location? zone) {
 /// in any order, or just overrides (RFC 4791 §4.1).
 class SourceCalendarParts {
   const SourceCalendarParts._({
+    required this.calendarProperties,
+    required this._unsupportedComponents,
     required this.timezones,
     required this.todoIndex,
     required this.todosBefore,
@@ -434,7 +493,11 @@ class SourceCalendarParts {
   /// a cached copy, retain the exact component originally selected.
   factory SourceCalendarParts.parse(String? calendarData, {int? todoIndex}) {
     final lines = unfoldContentLines(calendarData ?? '');
-    final components = _CalendarComponent.parse(lines);
+    final roots = _CalendarComponent.parse(lines);
+    final calendar = roots.length == 1 && roots.single.name == 'VCALENDAR'
+        ? roots.single
+        : null;
+    final components = calendar?.children ?? roots;
     final todos = components
         .where((component) => component.name == 'VTODO')
         .toList(growable: false);
@@ -485,6 +548,9 @@ class SourceCalendarParts {
     }
 
     return SourceCalendarParts._(
+      calendarProperties: calendar?.properties ?? const [],
+      unsupportedComponents:
+          components.length != todos.length + timezones.length,
       timezones: timezones,
       todoIndex: selectedIndex,
       todosBefore: before,
@@ -495,6 +561,34 @@ class SourceCalendarParts {
       reminderTriggerLine: trigger,
       reminderChildIndex: reminderIndex,
     );
+  }
+
+  final List<String> calendarProperties;
+  final bool _unsupportedComponents;
+
+  /// A calendar has its own UID, DESCRIPTION and extensions. Never merge
+  /// these into the selected VTODO. A mixed resource or scheduling message
+  /// cannot be written back to a CalDAV collection (RFC 4791 §4.1).
+  List<String> calendarHeader() {
+    if (_unsupportedComponents) {
+      throw const FormatException('Unsupported calendar component.');
+    }
+    final singletons = <String>{};
+    for (final line in calendarProperties) {
+      final field = parseContentLine(line);
+      if (field == null ||
+          field.name == 'METHOD' ||
+          (field.name == 'VERSION' && field.value != '2.0') ||
+          (const {'PRODID', 'VERSION', 'CALSCALE'}.contains(field.name) &&
+              !singletons.add(field.name))) {
+        throw const FormatException('Invalid calendar properties.');
+      }
+    }
+    return [
+      if (!singletons.contains('VERSION')) 'VERSION:2.0',
+      if (!singletons.contains('PRODID')) 'PRODID:-//Orlin//Orlin Tasks//EN',
+      ...calendarProperties,
+    ];
   }
 
   final List<({String tzid, List<String> lines})> timezones;
@@ -560,9 +654,6 @@ class _CalendarComponent {
     }
     if (stack.isNotEmpty) {
       throw const FormatException('Incomplete iCalendar component.');
-    }
-    if (roots.length == 1 && roots.single.name == 'VCALENDAR') {
-      return roots.single.children;
     }
     return roots;
   }

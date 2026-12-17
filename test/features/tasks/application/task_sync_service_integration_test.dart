@@ -1101,6 +1101,148 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     },
   );
 
+  group('imported VTODO edits', () {
+    late _AccountFixture fixture;
+
+    Future<Task> importTask(List<String> fields) async {
+      fixture = await demoAccount();
+      fixture.remoteCollection.addTask(
+        objectName: 'imported.ics',
+        calendarData: [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//Example//Tasks//EN',
+          'CALSCALE:GREGORIAN',
+          'X-EXAMPLE-CALENDAR:Archive',
+          'BEGIN:VTODO',
+          'UID:imported',
+          'DTSTAMP:20260624T100000Z',
+          'STATUS:IN-PROCESS',
+          'PERCENT-COMPLETE:45',
+          ...fields,
+          'END:VTODO',
+          'END:VCALENDAR',
+          '',
+        ].join('\r\n'),
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      return _singleTask(await harness.taskRepository.loadTasks());
+    }
+
+    Future<Task> pushEdit(Task edit) async {
+      await harness.taskRepository.updateTask(
+        edit.copyWith(
+          updatedAt: edit.updatedAt.add(const Duration(minutes: 1)),
+          syncStatus: TaskSyncStatus.pendingUpdate,
+          clearLastSyncedAt: true,
+        ),
+      );
+      final result = await harness.syncService.pushAccountChanges(
+        fixture.account,
+      );
+      final summary = (result as Success<TaskSyncSummary>).value;
+      expect(summary.hasWarnings, isFalse);
+      expect(summary.pushedChanges, 1);
+
+      // Check the strong-ETag acknowledgement before a REPORT can repair it.
+      final remote = fixture.remoteCollection.objects['imported.ics']!;
+      final saved = _singleTask(await harness.taskRepository.loadTasks());
+      expect(saved.syncStatus, TaskSyncStatus.synced);
+      expect(saved.etag, remote.etag);
+      expect(saved.sourceCalendarData, remote.calendarData);
+      expect(remote.calendarData.replaceAll('\r\n', ''), isNot(contains('\r')));
+      return saved;
+    }
+
+    test(
+      'renaming then editing notes preserves progress and metadata',
+      () async {
+        const originalNotes =
+            'DESCRIPTION;LANGUAGE=fr;ALTREP="cid:notes@example.org":Notes';
+        final original = await importTask([
+          'SUMMARY;LANGUAGE=fr:Avant',
+          originalNotes,
+          'CLASS:PRIVATE',
+          'PRIORITY:3',
+          'X-EXAMPLE-TASK;X-ID=42:Keep',
+        ]);
+        expect(original.status, TaskStatus.inProcess);
+        expect(original.description, 'Notes');
+
+        void expectPreserved(Task saved, String notes) {
+          final lines = const LineSplitter().convert(saved.sourceCalendarData!);
+          final start = lines.indexOf('BEGIN:VTODO');
+          expect(
+            lines.take(start),
+            containsAll([
+              'PRODID:-//Example//Tasks//EN',
+              'CALSCALE:GREGORIAN',
+              'X-EXAMPLE-CALENDAR:Archive',
+            ]),
+          );
+          final task = lines.sublist(start, lines.indexOf('END:VTODO'));
+          expect(
+            task,
+            containsAll([
+              'SUMMARY;LANGUAGE=fr:Nouveau',
+              notes,
+              'CLASS:PRIVATE',
+              'PRIORITY:3',
+              'X-EXAMPLE-TASK;X-ID=42:Keep',
+              'STATUS:IN-PROCESS',
+              'PERCENT-COMPLETE:45',
+            ]),
+          );
+          for (final name in [
+            'SUMMARY',
+            'DESCRIPTION',
+            'STATUS',
+            'PERCENT-COMPLETE',
+          ]) {
+            expect(task.where((line) => line.startsWith(name)), hasLength(1));
+          }
+        }
+
+        final renamed = await pushEdit(original.copyWith(title: 'Nouveau'));
+        expectPreserved(renamed, originalNotes);
+        final revised = await pushEdit(
+          renamed.copyWith(description: 'Première\r\nDeuxième'),
+        );
+        const revisedNotes = r'DESCRIPTION;LANGUAGE=fr:Première\nDeuxième';
+        expectPreserved(revised, revisedNotes);
+
+        final refresh = await harness.syncService.syncAccount(fixture.account);
+        expect((refresh as Success<TaskSyncSummary>).value.refreshedTasks, 1);
+        final refreshed = _singleTask(await harness.taskRepository.loadTasks());
+        expect(refreshed.title, 'Nouveau');
+        expect(refreshed.description, 'Première\nDeuxième');
+        expectPreserved(refreshed, revisedNotes);
+      },
+    );
+
+    test('completing an untitled import keeps SUMMARY absent', () async {
+      final original = await importTask(const []);
+      expect(original.title, 'Untitled task');
+      final saved = await pushEdit(
+        original.copyWith(
+          status: TaskStatus.completed,
+          completedAt: DateTime.utc(2026, 6, 24, 10, 1),
+        ),
+      );
+      final lines = const LineSplitter().convert(saved.sourceCalendarData!);
+      expect(lines.where((line) => line.startsWith('STATUS:')), [
+        'STATUS:COMPLETED',
+      ]);
+      expect(lines.where((line) => line.startsWith('PERCENT-COMPLETE:')), [
+        'PERCENT-COMPLETE:100',
+      ]);
+      expect(lines, contains('COMPLETED:20260624T100100Z'));
+      for (final name in ['SUMMARY', 'CREATED', 'PRIORITY', 'DUE']) {
+        expect(lines.where((line) => line.startsWith(name)), isEmpty);
+      }
+    });
+  });
+
   test(
     'preserves unknown VTODO properties when completing a remote task',
     () async {

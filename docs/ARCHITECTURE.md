@@ -796,9 +796,30 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   including a change of start that could move a relative alarm or break a
   recurrence exception. The local edit stays available for correction and
   the other queued tasks can sync. Existing data is checked on upload.
-- **Plain notes and alternate representations.** The parser finds separators
-  outside quoted parameters. A title edit retains the original `DESCRIPTION`
-  including `ALTREP`. Changing the note removes the old alternate rendering.
+- **Preserve the source when editing.** An update uses the last confirmed
+  resource and its strong ETag. When a legacy cache row lacks the resource,
+  Orlin fetches it first and verifies both UID and ETag before a conditional
+  PUT. A different version requires review. So does a series with multiple
+  VTODOs if the legacy row lacks the component index needed to identify
+  the intended occurrence. Calendar properties such as
+  `PRODID`, `CALSCALE`, calendar-level `UID` and extensions remain separate
+  from the task. Duplicate managed fields, mixed calendar component types
+  or a scheduling `METHOD` block the upload and leave the draft on device.
+- **Keep unedited properties.** Orlin replaces changed fields in the selected
+  VTODO and appends new ones before its children. The placeholder “Untitled
+  task” is for display. An absent or blank summary survives completing the
+  task. A rename preserves partial progress and the original deadline when
+  it remains compatible with the start. Completing and reopening set progress
+  to 100 and 0 respectively. Revision timestamps and the date and recurrence
+  validation rules above still apply.
+- **Text and parameters use different encodings.** The parser finds
+  delimiters outside quoted parameters and decodes RFC 6868 caret escapes
+  once. TEXT uses RFC 5545 backslash escapes. A pasted CRLF, CR or LF maps
+  to one newline in the cache and an escaped newline in the property.
+  Unsupported control characters block the upload before line folding.
+  A title edit retains the original `DESCRIPTION` including `ALTREP`.
+  Changing a title or note removes its stale alternate rendering and keeps
+  `LANGUAGE` and other parameters.
   Cache version 3 repairs a known Betterbird HTML prefix only on clean rows
   confirmed by the saved component and UID. The original source and ETag
   stay intact and this repair queues no upload.

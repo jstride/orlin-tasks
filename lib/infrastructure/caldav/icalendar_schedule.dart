@@ -28,8 +28,11 @@ class CalendarSchedule {
     required tz.Location? deviceZone,
   }) {
     final seen = <String>{};
+    ICalContentLine? sourceDue;
     for (final line in source.properties) {
-      final name = parseContentLine(line)?.name;
+      final field = parseContentLine(line);
+      final name = field?.name;
+      if (name == 'DUE') sourceDue = field;
       if (name != null &&
           const {'DTSTART', 'DUE', 'RRULE'}.contains(name) &&
           !seen.add(name)) {
@@ -40,7 +43,7 @@ class CalendarSchedule {
     final repeating = rule != null && rule.isNotEmpty;
     final original = source.dtstartLine;
     var start = original;
-    final prior = original == null ? null : _readStart(original);
+    final prior = original == null ? null : _readDate(original);
     final deadline = task.dueAt?.toUtc();
     String? due;
     final zones = <String, tz.Location>{};
@@ -66,22 +69,34 @@ class CalendarSchedule {
               deadline.minute,
               deadline.second,
             );
-      final zone = _dueZone(instant, task.dueIsDateOnly, deviceZone, prior);
-      if (zone != null) zones[zone.name] = zone;
+      final retained = _unchangedDue(
+        sourceDue,
+        instant,
+        task.dueIsDateOnly,
+        prior,
+      );
+      final zone = retained == null
+          ? _dueZone(instant, task.dueIsDateOnly, deviceZone, prior)
+          : retained.tzid == null
+          ? null
+          : resolveCalendarZone(retained.tzid!);
+      final zoneId = retained?.tzid ?? zone?.name;
+      if (zone != null) zones[zoneId!] = zone;
       final floating =
-          !task.dueIsDateOnly && prior?.kind == ICalDateKind.floating;
+          !task.dueIsDateOnly &&
+          (retained?.kind ?? prior?.kind) == ICalDateKind.floating;
       final clock = floating ? _localClock(instant) : instant;
       String property(String name, DateTime value) {
         if (task.dueIsDateOnly) return '$name;VALUE=DATE:${_day(value)}';
         if (zone != null) {
           final wall = wallClockIn(zone, value);
           if (calendarInstant(zone, wall) != value) throw _invalid;
-          return '$name;TZID=${zone.name}:${formatFloatingDateTime(wall)}';
+          return '$name;TZID=${encodeICalendarParameter(zoneId!)}:${formatFloatingDateTime(wall)}';
         }
         return '$name:${formatFloatingDateTime(value)}${floating ? '' : 'Z'}';
       }
 
-      due = property('DUE', clock);
+      due = retained == null ? property('DUE', clock) : sourceDue!.line;
       if (prior == null
           ? repeating
           : !_before(prior, clock, task.dueIsDateOnly)) {
@@ -94,7 +109,7 @@ class CalendarSchedule {
       throw _invalid;
     }
     if (start == null) return CalendarSchedule._(null, due, null, zones);
-    final actual = _readStart(start);
+    final actual = _readDate(start);
     // Accept the legacy bare day on read, but a DATE needs an explicit type.
     if (actual.kind == ICalDateKind.date &&
         parseContentLine(start)!.parameter('VALUE') == null) {
@@ -118,7 +133,7 @@ class CalendarSchedule {
 
 const _invalid = FormatException('Unsafe task schedule.');
 
-ICalDateLine _readStart(String line) {
+ICalDateLine _readDate(String line) {
   final date = parseDateLine(line);
   if (date == null ||
       parseCalendarFields(date.value) == null ||
@@ -132,6 +147,33 @@ ICalDateLine _readStart(String line) {
     throw _invalid;
   }
   return date;
+}
+
+/// Keep parameters and clock form on unrelated edits. A changed value,
+/// missing DATE declaration or incompatible start goes through the writer.
+ICalDateLine? _unchangedDue(
+  ICalContentLine? field,
+  DateTime instant,
+  bool dateOnly,
+  ICalDateLine? start,
+) {
+  if (field == null) return null;
+  final date = _readDate(field.line);
+  if (dateOnly != (date.kind == ICalDateKind.date) ||
+      (dateOnly && field.parameter('VALUE') == null) ||
+      (start != null && start.kind != date.kind)) {
+    return null;
+  }
+  final wall = parseCalendarFields(date.value)!;
+  if (date.kind == ICalDateKind.zoned) {
+    final location = resolveCalendarZone(date.tzid!);
+    if (location == null) throw _invalid;
+    return calendarInstant(location, wall) == instant ? date : null;
+  }
+  final clock = date.kind == ICalDateKind.floating
+      ? _localClock(instant)
+      : instant;
+  return wall == clock ? date : null;
 }
 
 String _day(DateTime value) => formatFloatingDateTime(value).substring(0, 8);

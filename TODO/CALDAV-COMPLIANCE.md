@@ -23,8 +23,8 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
-checks for C06–C08. Next are C10 and R08. Live checks are tracked
-[separately](#verification).
+checks for C06–C08 and Batch 2B covered C10 and R08. Next are C11 and C12.
+Live checks are tracked [separately](#verification).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -108,17 +108,16 @@ at the review baseline unless a different file is named.
       [RFC 5545 §3.6.2](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.6.2).
       **Verified** [Component tests][components] retain categories, sequence and
       extension properties ahead of the first child.
-- [ ] **C10 — Parse quoted parameters and escaped text correctly.** Test
-      `DESCRIPTION;ALTREP="cid:notes@example.org":Notes`, quoted semicolons,
-      caret escapes in parameters, literal backslashes followed by `n`,
-      and CRLF pasted into notes. Decode TEXT escapes once and prevent raw
-      control characters in output. Lines 225–272, 1741–1747.
+- [x] **C10 — Parse quoted parameters and escaped text correctly.**
+      [Text tests](../test/infrastructure/caldav/icalendar_text_test.dart)
+      cover quoted delimiters, caret escapes, literal backslashes followed
+      by `n`, mixed line endings and control characters. [Component tests][components]
+      check the uploaded text and cached values after a Betterbird edit.
+      [Upload tests](../test/infrastructure/caldav/caldav_etag_test.dart)
+      verify that unsupported controls cannot reach the server.
       [RFC 5545 §3.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.1),
       [§3.3.11](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.11)
       and [RFC 6868 §3](https://www.rfc-editor.org/rfc/rfc6868.html#section-3).
-      **Partial** [Component tests][components] cover quoted delimiters,
-      single-pass TEXT decoding and Betterbird note round trips. Parameter
-      caret escapes and control character handling remain open.
 - [ ] **C11 — Separate task identity from resource naming.** New tasks and
       duplicates use account and timestamp values ending in `@local`. Create
       random UUIDs and independently generated opaque filenames. Verify a
@@ -278,19 +277,23 @@ is valid. RFC links here explain the relevant data model or recommendation.
 
 ### P1 — Preserve information and recover safely
 
-- [ ] **R08 — Change only the fields the user edited.** In a title-only
-      [update](../lib/infrastructure/caldav/caldav_discovery_service.dart#L1444),
-      preserve partial progress, `LANGUAGE`, `ALTREP`, calendar metadata and
-      extensions. Completing a task without a summary must leave `SUMMARY`
-      absent instead of storing the UI placeholder.
-      **Partial** An unchanged note retains the original property. Editing
-      the text drops stale HTML and retains language and other parameters.
+- [x] **R08 — Change only the fields the user edited.** [Sync tests][sync]
+      verify that a rename and a later notes edit preserve partial progress,
+      language, calendar metadata and extensions in SQLite and on the fake
+      server. Completing an untitled task leaves `SUMMARY` absent.
+      [Component tests][components] cover blank titles, alternate text,
+      parameter preservation, reopening and ambiguous edits.
+      [Legacy update tests](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
+      check that a missing source is fetched before uploading. The UID and
+      strong ETag must match, and the target VTODO must be unambiguous.
       [Cache tests](../test/infrastructure/local_database/caldav_description_repair_test.dart)
       cover the one-time repair of confirmed damaged descriptions.
 - [ ] **R09 — Preserve time semantics through unrelated edits.** Test a
       floating due time, a different server zone and a UTC series on a Perth
       device. Preserve the original `DTSTART` even when `EXDATE` excludes it.
-      See [date writing](../lib/infrastructure/caldav/caldav_discovery_service.dart#L1447)
+      **Partial** [Component tests][components] cover retaining the original
+      deadline in all four forms on a rename. Check full series and exclusions.
+      See [date writing](../lib/infrastructure/caldav/icalendar_schedule.dart)
       and [RFC 5545 §3.8.5.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.1).
 - [ ] **R10 — Protect advanced repeat rules.** Open and save the
       [repeat picker](../lib/app/startup/startup_content.dart#L5533) with
@@ -403,6 +406,10 @@ the updated build. Use disposable tasks.
 
 - [ ] Enter plain notes in Betterbird, rename in Orlin, then edit the note
       in Orlin. Check the text in both apps after each sync.
+- [ ] Set progress to 45% in Betterbird. Rename the task in Orlin, then
+      paste multiline notes containing commas, semicolons and a literal
+      `C:\notes`. Confirm the progress and text after each sync and restart.
+      Complete and reopen the task to check the progress changes to 100% and 0%.
 - [ ] Save a daily repeat with **Starts Today** and no deadline. Check
       **Starts Yesterday**, **Starts Tomorrow** and a later date. Confirm the first
       instance and repeat in Betterbird and iOS Reminders. Reopen and save

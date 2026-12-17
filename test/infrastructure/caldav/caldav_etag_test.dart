@@ -193,6 +193,17 @@ END:VCALENDAR</c:calendar-data>
     }
   });
 
+  test('unsupported controls in local text block the PUT', () async {
+    for (final task in [
+      edit.copyWith(title: 'Title\u0000here'),
+      edit.copyWith(description: 'Bad\u007fnotes'),
+    ]) {
+      final result = await update(task);
+      expect(requests, isEmpty);
+      expect((result as Failure<Task>).error, invalidTaskText);
+    }
+  });
+
   test('strong PUT ETags are stored with the exact submitted body', () async {
     respond = (_) => http.Response('', 201, headers: {'etag': '"new"'});
     final created = (await create() as Success<Task>).value;
@@ -255,7 +266,7 @@ END:VCALENDAR</c:calendar-data>
       for (final (original, changedLine) in [
         ('SUMMARY:${edit.title}', 'SUMMARY:Changed'),
         ('UID:task', 'UID:different'),
-        ('PERCENT-COMPLETE:0', 'PRIORITY:1'),
+        ('END:VTODO', 'PRIORITY:1\r\nEND:VTODO'),
       ]) {
         requests.clear();
         respond = (request) {

@@ -900,47 +900,18 @@ ${todo('no-due', 'PRIORITY:5')}
     },
   );
 
-  test('updates vtodo tasks with etag precondition', () async {
-    late http.Request capturedRequest;
-    final service = HttpCalDavDiscoveryService(
-      client: MockClient((request) async {
-        capturedRequest = request;
-        return http.Response('', 204, headers: {'etag': '"etag-2"'});
-      }),
-    );
-    final now = DateTime.utc(2026, 6, 23, 10);
-
-    final result = await service.updateTask(
-      serverUrl: Uri.parse('https://example.com/caldav/'),
-      task: Task(
-        localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
-        accountId: 'account-1',
-        collectionId: 'collection-1',
-        remoteUri: Uri.parse(
-          'https://example.com/calendars/demo/tasks/task-1.ics',
-        ),
-        uid: 'task-1',
-        etag: '"etag-1"',
-        title: 'Updated roadmap',
-        status: TaskStatus.completed,
-        completedAt: DateTime.utc(2026, 6, 23, 11),
-        createdAt: now,
-        updatedAt: now,
-        syncStatus: TaskSyncStatus.pendingUpdate,
-      ),
-      username: 'demo',
-      password: 'secret',
-    );
-
-    expect(capturedRequest.method, 'PUT');
-    expect(capturedRequest.headers['if-match'], '"etag-1"');
-    expect(capturedRequest.body, contains('STATUS:COMPLETED'));
-    expect(capturedRequest.body, contains('COMPLETED:20260623T110000Z'));
-
-    final success = result as Success<Task>;
-    expect(success.value.syncStatus, TaskSyncStatus.synced);
-    expect(success.value.etag, '"etag-2"');
-  });
+  const etagSource = '''BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Example//Tasks//EN
+BEGIN:VTODO
+UID:task-1
+DTSTAMP:20260623T100000Z
+SUMMARY:Original roadmap
+STATUS:NEEDS-ACTION
+X-CLIENT;X-ID=42:Keep this
+END:VTODO
+END:VCALENDAR
+''';
 
   Task etagTestTask(DateTime now) => Task(
     localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
@@ -951,10 +922,85 @@ ${todo('no-due', 'PRIORITY:5')}
     etag: '"etag-1"',
     title: 'Updated roadmap',
     status: TaskStatus.needsAction,
+    sourceCalendarData: etagSource,
     createdAt: now,
     updatedAt: now,
     syncStatus: TaskSyncStatus.pendingUpdate,
   );
+
+  test('updates a legacy VTODO only after verifying the source ETag', () async {
+    final requests = <http.Request>[];
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        requests.add(request);
+        if (request.method == 'GET') {
+          return http.Response(etagSource, 200, headers: {'etag': '"etag-1"'});
+        }
+        return http.Response('', 204, headers: {'etag': '"etag-2"'});
+      }),
+    );
+    final edit = etagTestTask(DateTime.utc(2026, 6, 23, 10)).copyWith(
+      clearSourceCalendarData: true,
+      status: TaskStatus.completed,
+      completedAt: DateTime.utc(2026, 6, 23, 11),
+    );
+    final result = await service.updateTask(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
+      task: edit,
+      username: 'demo',
+      password: 'secret',
+    );
+
+    expect(requests.map((r) => r.method), ['GET', 'PUT']);
+    expect(requests.map((r) => r.url), everyElement(edit.remoteUri));
+    final put = requests.last;
+    expect(put.headers['if-match'], edit.etag);
+    expect(put.body, contains('SUMMARY:Updated roadmap'));
+    expect(put.body, contains('STATUS:COMPLETED'));
+    expect(put.body, contains('COMPLETED:20260623T110000Z'));
+    expect(put.body, contains('X-CLIENT;X-ID=42:Keep this'));
+    final saved = (result as Success<Task>).value;
+    expect(saved.syncStatus, TaskSyncStatus.synced);
+    expect(saved.etag, '"etag-2"');
+    expect(saved.sourceCalendarData, put.body);
+  });
+
+  for (final (reason, tag, body) in [
+    ('changed ETag', '"newer"', etagSource),
+    ('weak ETag', 'W/"etag-1"', etagSource),
+    ('different UID', '"etag-1"', etagSource.replaceFirst('task-1', 'other')),
+    (
+      'series without a cached component index',
+      '"etag-1"',
+      etagSource.replaceFirst('END:VCALENDAR', '''BEGIN:VTODO
+UID:task-1
+DTSTAMP:20260623T100000Z
+RECURRENCE-ID:20260625T100000Z
+SUMMARY:Override
+END:VTODO
+END:VCALENDAR'''),
+    ),
+  ]) {
+    test('no PUT for a legacy VTODO after a GET with a $reason', () async {
+      final methods = <String>[];
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          methods.add(request.method);
+          return http.Response(body, 200, headers: {'etag': tag});
+        }),
+      );
+      final result = await service.updateTask(
+        serverUrl: Uri.parse('https://example.com/caldav/'),
+        task: etagTestTask(
+          DateTime.utc(2026, 6, 23, 10),
+        ).copyWith(clearSourceCalendarData: true),
+        username: 'demo',
+        password: 'secret',
+      );
+      expect(methods, ['GET']);
+      expect((result as Failure<Task>).error.code, AppErrorCode.syncConflict);
+    });
+  }
 
   test(
     'loads the complete server copy when a PUT does not return an ETag',
@@ -1013,6 +1059,8 @@ ${todo('no-due', 'PRIORITY:5')}
     () async {
       final service = HttpCalDavDiscoveryService(
         client: MockClient((request) async {
+          expect(request.method, 'PUT');
+          expect(request.headers['if-match'], '"etag-1"');
           return http.Response('', 412);
         }),
       );
@@ -1020,21 +1068,7 @@ ${todo('no-due', 'PRIORITY:5')}
 
       final result = await service.updateTask(
         serverUrl: Uri.parse('https://example.com/caldav/'),
-        task: Task(
-          localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
-          accountId: 'account-1',
-          collectionId: 'collection-1',
-          remoteUri: Uri.parse(
-            'https://example.com/calendars/demo/tasks/task-1.ics',
-          ),
-          uid: 'task-1',
-          etag: '"etag-1"',
-          title: 'Updated roadmap',
-          status: TaskStatus.needsAction,
-          createdAt: now,
-          updatedAt: now,
-          syncStatus: TaskSyncStatus.pendingUpdate,
-        ),
+        task: etagTestTask(now),
         username: 'demo',
         password: 'secret',
       );
