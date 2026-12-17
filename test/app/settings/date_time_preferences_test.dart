@@ -103,6 +103,44 @@ void main() {
     expect(formatter.formatNumericDate(DateTime.utc(2026, 6, 24)), 'system 24');
   });
 
+  for (final zone in AppTimeZonePreference.values) {
+    test('repeat starts use nearby calendar days in ${zone.name} time', () {
+      final formatter = AppDateTimeFormatter(
+        AppDateTimePreferences(
+          timeZone: zone,
+          dateFormat: AppDateFormatPreference.iso,
+        ),
+      );
+      final now = zone == AppTimeZonePreference.utc
+          ? DateTime.utc(2026, 12, 31, 23, 55)
+          : DateTime(2026, 12, 31, 23, 55);
+      String label(int offset) => formatter.formatRepeatStart(
+        DateTime.utc(2026, 12, 31 + offset),
+        relativeTo: now,
+      );
+
+      expect(label(-2), '2026-12-29');
+      expect(label(-1), 'Yesterday');
+      expect(label(0), 'Today');
+      expect(label(1), 'Tomorrow');
+      expect(label(2), '2027-01-02');
+    });
+  }
+
+  test('repeat starts outside nearby days use the system date format', () {
+    final formatter = AppDateTimeFormatter(
+      const AppDateTimePreferences(timeZone: AppTimeZonePreference.utc),
+      systemDateFormatter: (value) => 'system ${value.day}',
+    );
+    expect(
+      formatter.formatRepeatStart(
+        DateTime.utc(2026, 12, 20),
+        relativeTo: DateTime.utc(2026, 12, 17),
+      ),
+      'system 20',
+    );
+  });
+
   test('uses system 24 hour format when requested', () {
     const formatter = AppDateTimeFormatter(
       AppDateTimePreferences(

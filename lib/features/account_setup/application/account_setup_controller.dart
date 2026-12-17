@@ -439,12 +439,13 @@ class AccountSetupController extends Notifier<AccountSetupState> {
       AppErrorCode.authenticationFailed =>
         "Couldn't sign in — check your password or app-specific password.",
       AppErrorCode.localCacheError ||
+      AppErrorCode.taskMoveRejected ||
       AppErrorCode.secureStorageUnavailable ||
       AppErrorCode.validationFailed => error.message,
       AppErrorCode.taskCollectionNotFound =>
         'Connected, but no task lists were found.',
-      AppErrorCode.serverUnavailable || AppErrorCode.unsupportedServer =>
-        "Couldn't reach that server. Check the URL.",
+      AppErrorCode.serverUnavailable => error.message,
+      AppErrorCode.unsupportedServer ||
       AppErrorCode.syncConflict ||
       AppErrorCode.unknown => "Couldn't reach that server. Check the URL.",
     };

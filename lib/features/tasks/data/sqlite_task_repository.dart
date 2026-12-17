@@ -7,11 +7,17 @@ import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
 import 'package:material_color_utilities/hct/hct.dart';
 
 class SqliteTaskRepository
-    implements TaskRepository, TaskBatchWriter, TaskCollectionRemover {
+    implements
+        TaskRepository,
+        TaskBatchWriter,
+        TaskCollectionRemover,
+        TaskMoveJournal {
   static const _missingRemoteGracePeriod = Duration(minutes: 2);
   static const _upsertCollectionSql = '''
 INSERT INTO task_collections (
@@ -37,8 +43,8 @@ INSERT INTO tasks (
   description, status, due_at, due_is_date_only,
   reminder_at, recurrence_rule, priority,
   completed_at, created_at, updated_at, last_synced_at, manual_order,
-  source_calendar_data, source_todo_index, sync_status, remote_collection_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  source_calendar_data, source_todo_index, sync_status, remote_collection_id, repeat_start_date
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(local_id) DO UPDATE SET
   account_id = excluded.account_id,
   collection_id = excluded.collection_id,
@@ -53,6 +59,7 @@ ON CONFLICT(local_id) DO UPDATE SET
   due_is_date_only = excluded.due_is_date_only,
   reminder_at = excluded.reminder_at,
   recurrence_rule = excluded.recurrence_rule,
+  repeat_start_date = excluded.repeat_start_date,
   priority = excluded.priority,
   completed_at = excluded.completed_at,
   created_at = excluded.created_at,
@@ -99,7 +106,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date
 FROM tasks
 WHERE sync_status != ?
 ORDER BY completed_at IS NOT NULL, due_at IS NULL, due_at, updated_at DESC
@@ -128,7 +135,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date
 FROM tasks
 WHERE sync_status IN (?, ?, ?)
 ORDER BY updated_at
@@ -208,11 +215,52 @@ ORDER BY display_name COLLATE NOCASE
     }
   }
 
+  // A REPORT can see both resources between a successful copy and the
+  // conditional delete. Hide just that intermediate version, never an edit.
+  List<Task> _withoutUnfinishedCopies(List<Task> tasks) {
+    final copies = database.raw.select('''
+SELECT m.account_id, m.collection_id, m.uid, m.target_uri, m.target_etag
+FROM task_move_copies m JOIN tasks t ON t.local_id = m.local_id
+WHERE t.account_id = m.account_id AND t.collection_id = m.collection_id
+  AND t.uid = m.uid AND t.remote_uri = m.source_uri AND t.etag = m.source_etag
+  AND t.sync_status IN ('pendingUpdate', 'syncError') AND t.conflict_data IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM tasks other
+    WHERE other.account_id = m.account_id AND other.remote_uri = m.target_uri
+  )
+''');
+    if (copies.isEmpty) return tasks;
+    final hidden = {
+      for (final row in copies)
+        (
+          row['account_id'],
+          row['collection_id'],
+          row['uid'],
+          row['target_uri'],
+          row['target_etag'],
+        ),
+    };
+    return tasks.where((task) {
+      if (task.syncStatus != TaskSyncStatus.synced ||
+          task.conflictDraft != null) {
+        return true;
+      }
+      return !hidden.contains((
+        task.accountId,
+        task.collectionId,
+        task.uid,
+        task.remoteUri?.toString(),
+        task.etag,
+      ));
+    }).toList(growable: false);
+  }
+
   @override
-  Future<Result<void>> saveRemoteSnapshot({
+  Future<Result<Set<String>>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   }) async {
+    final matchedUpdates = <String>{};
     try {
       _log.info(
         'Saving remote snapshot to local SQLite cache '
@@ -220,6 +268,7 @@ ORDER BY display_name COLLATE NOCASE
       );
       database.raw.execute('BEGIN IMMEDIATE');
       try {
+        tasks = _withoutUnfinishedCopies(tasks);
         final upsertCollectionStatement = database.raw.prepare(
           _upsertCollectionSql,
         );
@@ -309,10 +358,25 @@ ORDER BY display_name COLLATE NOCASE
         try {
           for (final task in tasks) {
             if (task.conflictDraft case final draft?) {
-              _saveConflict(task, draft);
+              if (_saveConflict(task, draft)) matchedUpdates.add(draft.localId);
               continue;
             }
             final existingTask = existingTasksByLocalId[task.localId];
+            // A previously saved review may now agree, even when the ETag
+            // is unchanged. Clear its guard and adopt the fresh copy together.
+            final savedDraft = existingTask?.conflictDraft;
+            if (savedDraft != null &&
+                task.syncStatus == TaskSyncStatus.synced &&
+                serverHasTaskUpdate(task, savedDraft)) {
+              database.raw.execute(
+                'UPDATE tasks SET conflict_data = NULL WHERE local_id = ?',
+                [task.localId],
+              );
+              upsertTaskStatement.execute(_taskSqlValues(task));
+              matchedUpdates.add(savedDraft.localId);
+              cachedRemoteTasks += 1;
+              continue;
+            }
             // Keep the local draft intact, but advance the server side with
             // the token. Decisions made against an older ETag are rejected.
             if (existingTask != null &&
@@ -361,7 +425,7 @@ ORDER BY display_name COLLATE NOCASE
       }
 
       await _emitTasks();
-      return const Success(null);
+      return Success(Set.unmodifiable(matchedUpdates));
     } on Object catch (error) {
       return Failure(
         AppError(
@@ -404,6 +468,162 @@ ORDER BY display_name COLLATE NOCASE
     return _saveTask(task);
   }
 
+  static final _strongTag = RegExp(r'^"[\x21\x23-\x7e\x80-\xff]*"$');
+  static const _copyMismatch = AppError(
+    code: AppErrorCode.localCacheError,
+    message: 'Could not verify this move. Check both lists and retry.',
+  );
+
+  /// Recheck the live row on both recording and resuming. A newer title or
+  /// note can safely follow the move. A new source or destination cannot.
+  String? _moveCopy(Task task, Uri target, {bool recording = false}) {
+    final source = task.remoteUri;
+    if (source == null ||
+        source == target ||
+        source.scheme != 'https' ||
+        target.scheme != 'https' ||
+        source.origin != target.origin ||
+        task.remoteCollectionId == task.collectionId ||
+        task.conflictDraft != null ||
+        (task.syncStatus != TaskSyncStatus.pendingUpdate &&
+            task.syncStatus != TaskSyncStatus.syncError)) {
+      throw StateError('Invalid pending move.');
+    }
+    final row = database.raw.select(
+      '''
+SELECT m.target_etag
+FROM tasks t JOIN task_collections c ON c.collection_id = t.collection_id
+LEFT JOIN task_move_copies m ON m.local_id = t.local_id
+  AND m.account_id = t.account_id AND m.uid = t.uid
+  AND m.source_uri = t.remote_uri AND m.source_etag = t.etag
+  AND m.collection_id = t.collection_id AND m.target_uri = ?
+WHERE t.local_id = ? AND t.account_id = ? AND t.uid = ?
+  AND t.remote_uri = ? AND t.etag IS ? AND t.collection_id = ?
+  AND c.account_id = t.account_id AND t.conflict_data IS NULL
+  AND (t.remote_collection_id IS NULL OR t.remote_collection_id = ?)
+  AND t.sync_status IN ('pendingUpdate', 'syncError')
+''',
+      [
+        target.toString(),
+        task.localId,
+        task.accountId,
+        task.uid,
+        source.toString(),
+        task.etag,
+        task.collectionId,
+        task.remoteCollectionId,
+      ],
+    ).singleOrNull;
+    if (row == null) throw StateError('The pending move has changed.');
+    final saved = row['target_etag'] as String?;
+    if (saved != null && !_strongTag.hasMatch(saved)) {
+      throw StateError('Invalid saved validator.');
+    }
+    final collision = database.raw.select(
+      '''
+SELECT 1 FROM tasks
+WHERE account_id = ? AND local_id != ? AND (
+  ((remote_uri = ? OR local_id = ?) AND
+    (? OR sync_status != 'synced' OR conflict_data IS NOT NULL))
+  OR (uid = ? AND (collection_id = ? OR remote_collection_id = ?)
+    AND (sync_status != 'synced' OR conflict_data IS NOT NULL))
+) LIMIT 1
+''',
+      [
+        task.accountId,
+        task.localId,
+        target.toString(),
+        calDavResourceId(task.accountId, target),
+        recording || saved != null ? 1 : 0,
+        task.uid,
+        task.collectionId,
+        task.collectionId,
+      ],
+    );
+    if (collision.isNotEmpty) {
+      throw const AppError(
+        code: AppErrorCode.taskMoveRejected,
+        message: 'The destination task has changed. Check both lists before retrying.',
+      );
+    }
+    return saved;
+  }
+
+  @override
+  Future<Result<String?>> copiedTaskEtag(Task task, Uri target) async {
+    try {
+      return Success(_moveCopy(task, target));
+    } on AppError catch (error) {
+      return Failure(error);
+    } on Object {
+      return const Failure(_copyMismatch);
+    }
+  }
+
+  @override
+  Future<Result<void>> recordTaskCopy(
+    Task task,
+    Uri target,
+    String targetEtag,
+  ) async {
+    if (!_strongTag.hasMatch(targetEtag) ||
+        !_strongTag.hasMatch(task.etag ?? '')) {
+      return const Failure(_copyMismatch);
+    }
+    try {
+      database.raw.execute('BEGIN IMMEDIATE');
+      try {
+        final saved = _moveCopy(task, target, recording: true);
+        if (saved != null && saved != targetEtag) {
+          throw StateError('The copied task has changed.');
+        }
+        if (saved == null) {
+          // A later 201 can use a different target href. Only replace this
+          // move's stale receipt, after validating the row under the lock.
+          database.raw.execute(
+            'DELETE FROM task_move_copies WHERE local_id = ?',
+            [task.localId],
+          );
+          if (task.sourceCalendarData case final source?) {
+            // Same strong source ETag, refreshed from GET. Preserve all
+            // editable fields, including any edits made during the upload.
+            database.raw.execute(
+              'UPDATE tasks SET source_calendar_data = ? WHERE local_id = ?',
+              [source, task.localId],
+            );
+          }
+          database.raw.execute(
+            '''
+INSERT INTO task_move_copies (
+  local_id, account_id, uid, source_uri, source_etag, collection_id,
+  target_uri, target_etag
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+''',
+            [
+              task.localId,
+              task.accountId,
+              task.uid,
+              task.remoteUri.toString(),
+              task.etag,
+              task.collectionId,
+              target.toString(),
+              targetEtag,
+            ],
+          );
+        }
+        database.raw.execute('COMMIT');
+      } on Object {
+        database.raw.execute('ROLLBACK');
+        rethrow;
+      }
+      return const Success(null);
+    } on AppError catch (error) {
+      return Failure(error);
+    } on Object {
+      return const Failure(_copyMismatch);
+    }
+  }
+
   @override
   Future<Result<Task>> applyUploadedTask({
     required Task submitted,
@@ -425,7 +645,10 @@ ORDER BY display_name COLLATE NOCASE
       if (current == null || !sameTaskEdit(current, submitted)) {
         throw StateError('The rejected task has changed.');
       }
-      return current.copyWith(syncStatus: TaskSyncStatus.syncError);
+      return current.copyWith(
+        syncStatus: TaskSyncStatus.syncError,
+        remoteCollectionId: submitted.remoteCollectionId,
+      );
     }
     if (current == null) {
       // Deleting a draft while its create is in flight removes it locally.
@@ -535,16 +758,24 @@ ORDER BY display_name COLLATE NOCASE
   /// Called inside the snapshot transaction. Re-read the local row so an edit
   /// made during the REPORT is also retained. Never delete a draft unless both
   /// versions can be committed together.
-  void _saveConflict(Task server, Task submitted) {
+  /// Returns true only if the latest local update is already on the server.
+  bool _saveConflict(Task server, Task submitted) {
     final row = _taskRow(submitted.localId);
-    if (row == null) return;
+    if (row == null) return false;
     final current = _taskFromRow(row);
     if (current.conflictDraft != null ||
         current.syncStatus == TaskSyncStatus.synced) {
-      return;
+      return false;
     }
+    // The queued row belongs to the desired list, while the server copy is
+    // still in the source. Keep the chosen destination in the draft.
+    final sourceId =
+        current.remoteCollectionId ??
+        submitted.remoteCollectionId ??
+        current.collectionId;
     if (current.uid != server.uid ||
-        current.collectionId != server.collectionId ||
+        sourceId != server.collectionId ||
+        current.remoteUri != submitted.remoteUri ||
         current.accountId != server.accountId ||
         current.etag != submitted.etag) {
       throw StateError('The pending task no longer matches this conflict.');
@@ -557,21 +788,35 @@ ORDER BY display_name COLLATE NOCASE
         submitted.localId,
       ]);
     }
+    if (serverHasTaskUpdate(server, current)) {
+      _upsertTask(
+        server.copyWith(
+          syncStatus: TaskSyncStatus.synced,
+          clearConflictDraft: true,
+          manualOrder: current.manualOrder,
+        ),
+      );
+      return true;
+    }
     _upsertTask(server.copyWith(manualOrder: current.manualOrder));
     database.raw.execute(
       'UPDATE tasks SET conflict_data = ? WHERE local_id = ?',
       [jsonEncode(Map<String, Object?>.from(row)), server.localId],
     );
+    return false;
   }
 
   @override
   Future<Result<List<Task>>> updateTasks(List<Task> tasks) async {
     if (tasks.isEmpty) return const Success([]);
     try {
+      final saved = <Task>[];
       database.raw.execute('BEGIN IMMEDIATE');
       try {
         for (final task in tasks) {
-          _upsertTask(task);
+          final edit = _restoreRejectedCreate(task);
+          _upsertTask(edit);
+          saved.add(edit);
         }
         database.raw.execute('COMMIT');
       } on Object {
@@ -579,7 +824,7 @@ ORDER BY display_name COLLATE NOCASE
         rethrow;
       }
       await _emitTasks();
-      return Success(List.unmodifiable(tasks));
+      return Success(List.unmodifiable(saved));
     } on Object catch (error) {
       return Failure(
         AppError(
@@ -689,16 +934,22 @@ WHERE local_id = ?
       return const [];
     }
 
+    // A rejected move can point to a destination omitted from discovery.
+    // Include it when refreshing its source so the REPORT cannot erase it.
     final placeholders = List.filled(ids.length, '?').join(', ');
-    final resultSet = database.raw.select('''
+    final resultSet = database.raw.select(
+      '''
 SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date
 FROM tasks
 WHERE collection_id IN ($placeholders)
-''', ids);
+   OR (sync_status != 'synced' AND remote_collection_id IN ($placeholders))
+''',
+      [...ids, ...ids],
+    );
 
     return resultSet.map(_taskFromRow).toList(growable: false);
   }
@@ -728,7 +979,15 @@ WHERE collection_id IN ($placeholders)
         remoteEtag.isEmpty) {
       return false;
     }
-    return existingEtag == remoteEtag;
+    if (existingEtag != remoteEtag) return false;
+    if (remoteTask.sourceCalendarData == null) return true;
+    // An older parser may have selected an override or a nested UID even
+    // when the ETag and the bytes returned by this REPORT are unchanged.
+    return existingTask.sourceCalendarData == remoteTask.sourceCalendarData &&
+        existingTask.sourceTodoIndex == remoteTask.sourceTodoIndex &&
+        existingTask.uid == remoteTask.uid &&
+        existingTask.collectionId == remoteTask.collectionId &&
+        existingTask.remoteCollectionId == remoteTask.remoteCollectionId;
   }
 
   String _remoteTaskIdentity(Task task) {
@@ -752,12 +1011,35 @@ WHERE collection_id IN ($placeholders)
         _missingRemoteGracePeriod;
   }
 
+  // Editing a rejected draft can change the chosen list before Retry.
+  // Only restore a create when the stored row confirms it has no server copy.
+  Task _restoreRejectedCreate(Task edit) {
+    if (edit.syncStatus != TaskSyncStatus.pendingUpdate ||
+        edit.remoteUri != null ||
+        edit.remoteCollectionId != null ||
+        edit.etag != null) {
+      return edit;
+    }
+    final row = _taskRow(edit.localId);
+    if (row != null &&
+        row['sync_status'] == TaskSyncStatus.syncError.name &&
+        row['account_id'] == edit.accountId &&
+        row['uid'] == edit.uid &&
+        row['remote_uri'] == null &&
+        row['remote_collection_id'] == null &&
+        row['etag'] == null) {
+      return edit.copyWith(syncStatus: TaskSyncStatus.pendingCreate);
+    }
+    return edit;
+  }
+
   Future<Result<Task>> _saveTask(Task task) async {
     if (task.conflictDraft != null) return const Failure(_reviewFirst);
     try {
-      _upsertTask(task);
+      final edit = _restoreRejectedCreate(task);
+      _upsertTask(edit);
       await _emitTasks();
-      return Success(task);
+      return Success(edit);
     } on Object catch (error) {
       return Failure(
         AppError(
@@ -823,6 +1105,7 @@ WHERE collection_id IN ($placeholders)
       task.sourceTodoIndex,
       task.syncStatus.name,
       task.remoteCollectionId,
+      _dateToTextOrNull(task.repeatStartDate),
     ];
   }
 
@@ -940,6 +1223,7 @@ LIMIT 1
           row['due_at'] != null && (row['due_is_date_only'] as int? ?? 0) != 0,
       reminderAt: _dateFromTextOrNull(row['reminder_at']),
       recurrenceRule: row['recurrence_rule'] as String?,
+      repeatStartDate: _dateFromTextOrNull(row['repeat_start_date']),
       priority: row['priority'] as int?,
       completedAt: _dateFromTextOrNull(row['completed_at']),
       createdAt: DateTime.parse(row['created_at'] as String).toUtc(),

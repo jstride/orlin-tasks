@@ -6,19 +6,26 @@ import 'package:orlin_tasks/features/tasks/application/notifications/task_notifi
 import 'package:orlin_tasks/features/tasks/data/sqlite_task_repository.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
+import 'package:orlin_tasks/infrastructure/local_database/caldav_identity_repair.dart';
+
+// A second attempt cannot pick between conflicting offline edits.
+Duration? retryCacheOpen(int retryCount, Object error) =>
+    error is CalDavCacheConflict
+    ? null
+    : ProviderContainer.defaultRetry(retryCount, error);
 
 final appDatabaseProvider = FutureProvider<AppDatabase>((ref) async {
   final database = await AppDatabase.openDefault();
   ref.onDispose(database.close);
   return database;
-});
+}, retry: retryCacheOpen);
 
 final accountRepositoryProvider = FutureProvider<AccountRepository>((
   ref,
 ) async {
   final database = await ref.watch(appDatabaseProvider.future);
   return SqliteAccountRepository(database: database);
-});
+}, retry: retryCacheOpen);
 
 // Keep cache change notifications shared by in-flight work and the UI when
 // notification preferences rebuild the repository wrapper.

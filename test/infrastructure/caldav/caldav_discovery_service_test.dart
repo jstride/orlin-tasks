@@ -95,7 +95,9 @@ void main() {
       password: 'secret',
     );
 
-    expect(result, isA<Failure<CalDavDiscoveryResult>>());
+    final error = (result as Failure<CalDavDiscoveryResult>).error;
+    expect(error.code, AppErrorCode.serverUnavailable);
+    expect(error.message, contains('408'));
     expect(
       store.entries.map((entry) => entry.format()).join('\n'),
       contains('PROPFIND example.com/caldav/'),

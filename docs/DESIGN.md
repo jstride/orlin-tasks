@@ -94,15 +94,15 @@ v0 draft.
 
 > **Semantic colours map to standard M3 roles** — overdue → `error`, account →
 > `tertiary`, selected state → `secondaryContainer`, completed → `primary`. The
-> **one** exception is medium-priority **`warning`** (amber): a single-seed green
+> **one** exception is **`warning`** (amber). A single-seed green
 > scheme generates no amber, so it lives in a small `ThemeExtension` (below). It
 > is the only sanctioned colour outside `ColorScheme` — do not add others.
 
 ### warning — semantic extension (amber)
 
-`warning` is **not** an M3 role. It carries a single meaning — *caution, needs
-attention soon, but not blocking* — and is used for **medium task priority** (and
-later, non-blocking sync/validation notices). It is defined once in an
+`warning` is orlin’s role for non-blocking caution. Use it for **medium task
+priority**, queued changes, offline status and saved conflicts awaiting review.
+It is defined once in an
 `OrlinColors extends ThemeExtension<OrlinColors>` and follows the same tonal
 mapping as `error` (accent tone 80, container tone 30), so it reads as a sibling
 of the error role, not a decorative accent.
@@ -1805,6 +1805,14 @@ M3 filled style.
 
 ### pickers (date/time · recurrence · priority · list)
 
+For a repeat without a due date, show **Starts** in the expanded frequency
+options when the first day is editable. Default to today, show the first
+selected weekday for a weekly rule and leave the Due card empty. Changing
+the first day is part of saving Repeat. The picker and version comparison
+show **Starts Today**, **Starts Tomorrow** or **Starts Yesterday** relative
+to the selected display time zone. Other start dates use the preferred
+numeric date format. The start date stays on its own calendar day.
+
 Full-screen `Dialog` on medium/expanded widths, `showModalBottomSheet` on
 compact. Shared anatomy:
 
@@ -2411,15 +2419,15 @@ screen read as smaller or denser than the other.
 
 ### sync & offline status
 
-orlin is **offline-first**: edits apply locally at once and sync to CalDAV in the
-background. A change waiting to sync is the **normal, expected state**, not an
-error — so it must stay **ambient and low-emphasis**. Only a genuine *failure*
-earns prominence. Three states, escalating emphasis:
+orlin is **offline-first**. Edits apply locally at once and sync to CalDAV in
+the background. Keep queued changes visible with a small amber glyph.
+Reserve red for failed syncs.
 
 | state | meaning | emphasis | role | glyph |
 |-------|---------|----------|------|-------|
 | Synced (idle) | everything up to date | none — silence | — | `cloud_done` (Settings only) |
-| Syncing / queued | applied locally, sync in flight or waiting for a connection | lowest, ambient | `onSurfaceVariant` | `sync` (in flight) · `cloud_off` + count (offline) |
+| Syncing | sending or receiving changes | ambient | `onSurfaceVariant` | `sync` (rotating) |
+| Offline / queued | changes waiting to upload | ambient | `warning` | `cloud_off` for sync, `cloud_upload` for each waiting task |
 | Failed | sync couldn't complete; needs the user | prominent — the one loud state | `error` | `sync_problem` |
 
 **One ambient home, two tiers.** Live sync state has a *single* home in the app
@@ -2427,10 +2435,9 @@ chrome — the **`NavigationRail` footer** on medium/expanded, the **top-app-bar
 region on compact — but it shows at two levels of detail, so the chrome stays
 quiet and the full story is one gesture away:
 
-- **Glance (always visible in the chrome).** A **18–20px glyph** (weight **400**,
-  matching the icon family — the ambient read comes from its smaller size + muted
-  `onSurfaceVariant`, **not** a lighter stroke) +
-  **at most one short word or count**, `onSurfaceVariant`, no fill: `sync`
+- **Glance (always visible in the chrome).** Use an **18–20px glyph** (weight
+  **400**) and **at most one short word or count** in the state colour above.
+  Keep the glyph outlined. Examples include `sync`
   “Syncing…”, `cloud_off` “Offline · 3”, `sync_problem` “Sync failed”. The glyph
   is **deliberately smaller than the 22–24px nav-destination icons** (Today /
   Lists / Settings) — it is ambient status, a lower rank than a real destination,
@@ -2570,8 +2577,8 @@ just now”, “Synced · 2 min ago”.
 | offline / queued | `cloud_off` “Offline · N” | “Offline · N changes queued” |
 | failed | `sync_problem` “Sync failed” | “Sync failed. Check your server connection.” |
 
-**Per-task pending is a whisper, not a chip.** A task with a queued change may
-carry a small `sync`/`cloud` outline glyph (14–16px, `onSurfaceVariant`) ranked
+**Queued changes.** A task with a queued change may
+carry a small `cloud_upload` outline glyph (14–16px, `warning`) ranked
 with the **metadata**, like recurrence — **never** a filled "Pending update" pill.
 A tinted chip competes with the priority flag and shouts a routine state; the
 trailing hierarchy (flag 18 / recurrence 14–16 / dot 9) already owns that group.
@@ -2606,14 +2613,18 @@ the user can dismiss immediately. Flutter 3.44 defaults any snackbar with an
 action to persistent, so actionable snackbars must set `persist: false`
 explicitly; setting `duration` alone is not sufficient.
 
-Never block the task list with a full-width error banner for a *background*
-problem — the user keeps working locally. Reserve a detail-pane inline banner only
-for a change that **cannot** be represented locally (e.g. a merge conflict needing
-a choice); that is action-required, not status, and is out of scope for v1.
+Keep the list usable during background failures. When a fresh server copy
+already contains the update, clear the review quietly. For example, completing
+the same task in two apps can give it two different completion times.
+A saved conflict gets a
+**Needs review** label in the row and a warning-container notice in the task
+detail pane. Place **Compare versions** in a filled button with contrasting
+warning colours and clear space below the explanation. **Decide later** keeps
+the draft and the count on the sync icon. **Review task** opens the comparison
+directly. **Review tasks** offers a chooser when several need attention.
 
-**Sync icon set** (Material Symbols Outlined, FILL 0, weight **400** — same as
-the rest of the icon family; it stays *ambient* via its smaller 18–20px size and
-`onSurfaceVariant` colour, not a lighter stroke). Keep
+**Sync icon set** (Material Symbols Outlined, FILL 0, weight **400**). Apply
+the same state colour to the glance, popover status and active account row. Keep
 **never-synced (`cloud_queue`)** distinct from **offline (`cloud_off`)** — they
 mean different things (first sync still pending vs. no connection):
 
@@ -2628,7 +2639,9 @@ mean different things (first sync still pending vs. no connection):
 | Retry (action) | `refresh` | popover primary action, failed |
 | Reconnect account | `link` | popover, persistent/auth failure |
 | Open sync settings | `settings` | popover last row (escape hatch) |
-| per-task pending whisper | `sync` | 14–16px `onSurfaceVariant`, inline before the time |
+| pending task | `cloud_upload` | 14–16px `warning`, inline before the time |
+| rejected task | `error` | Red row icon and an `errorContainer` retry notice in task detail |
+| saved conflict | `warning` | Amber row label and review count on the sync icon |
 | inline failure line | `error` | Settings account row failure notice |
 | success snackbar (optional) | `check` | leading glyph on the user-initiated “Synced.” toast |
 

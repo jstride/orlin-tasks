@@ -53,6 +53,244 @@ String foldContentLine(String line) {
   return buffer.toString();
 }
 
+/// An unfolded property with its original parameter spelling and quoting.
+class ICalContentLine {
+  ICalContentLine._(this.line, this._fields, this._valueStart);
+
+  final String line;
+  final List<String> _fields;
+  final int _valueStart;
+
+  String get name => _fields.first.toUpperCase();
+
+  // Decode TEXT escapes in one pass so a literal backslash followed by 'n'
+  // stays distinct from a newline.
+  late final String value = line
+      .substring(_valueStart)
+      .replaceAllMapped(
+        RegExp(r'\\([nN,;\\])'),
+        (match) => switch (match[1]) {
+          'n' || 'N' => '\n',
+          _ => match[1]!,
+        },
+      );
+
+  String? parameter(String name) {
+    for (final field in _fields.skip(1)) {
+      final equals = field.indexOf('=');
+      if (equals <= 0 ||
+          field.substring(0, equals).toUpperCase() != name.toUpperCase()) {
+        continue;
+      }
+      final raw = field.substring(equals + 1);
+      if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+        return raw.substring(1, raw.length - 1);
+      }
+      return raw;
+    }
+    return null;
+  }
+
+  String headerWithout(String parameter) {
+    final prefix = '${parameter.toUpperCase()}=';
+    return _fields
+        .where((field) => !field.toUpperCase().startsWith(prefix))
+        .join(';');
+  }
+}
+
+/// A quoted parameter can contain colons and semicolons, e.g. an ALTREP
+/// data URI. Only delimiters outside quotes separate fields (RFC 5545 §3.1).
+ICalContentLine? parseContentLine(String line) {
+  final fields = <String>[];
+  var start = 0;
+  var quoted = false;
+  for (var i = 0; i < line.length; i++) {
+    final char = line[i];
+    if (char == '"') quoted = !quoted;
+    if (quoted || (char != ':' && char != ';')) continue;
+    if (i == 0) return null;
+    fields.add(line.substring(start, i));
+    start = i + 1;
+    if (char == ':') return ICalContentLine._(line, fields, start);
+  }
+  if (quoted) throw const FormatException('Unclosed iCalendar parameter.');
+  return null;
+}
+
+/// Earlier builds could write Betterbird's ALTREP URI into the note itself.
+/// Require that exact encoded wrapper. The plain suffix is already text.
+String? recoverBetterbirdDescription(String? description) {
+  const prefix = 'text/html,%3Cbody%20id%3D%22calendar-item-body%22%3E';
+  const suffix = '%3C%2Fbody%3E":';
+  if (description == null || !description.startsWith(prefix)) {
+    return description;
+  }
+  final end = description.indexOf(suffix, prefix.length);
+  if (end < 0) return description;
+  final encoded = description.substring(prefix.length, end);
+  final uriComponent = RegExp(r"^(?:[A-Za-z0-9_.!~*'()-]|%[0-9A-Fa-f]{2})*$");
+  if (!uriComponent.hasMatch(encoded)) return description;
+  return description.substring(end + suffix.length);
+}
+
+/// Return a correction only when the selected VTODO independently confirms
+/// that the cached text came from an earlier misread of its DESCRIPTION.
+String? confirmedBetterbirdCorrection({
+  required String? cached,
+  required String? calendarData,
+  required String uid,
+  required int? todoIndex,
+}) {
+  final recovered = recoverBetterbirdDescription(cached);
+  if (recovered == null || recovered == cached || calendarData == null) {
+    return null;
+  }
+  try {
+    final source = SourceCalendarParts.parse(
+      calendarData,
+      todoIndex: todoIndex,
+    );
+    final properties = source.properties
+        .map(parseContentLine)
+        .whereType<ICalContentLine>()
+        .toList(growable: false);
+    ICalContentLine? unique(String name) =>
+        properties.where((property) => property.name == name).singleOrNull;
+
+    if (unique('UID')?.value != uid) return null;
+    final note = unique('DESCRIPTION');
+    if (note == null) return null;
+
+    // Earlier builds started at the colon in "data:". Some copies still
+    // have the correct ALTREP, others already contain the leaked URI.
+    final alternate = note.parameter('ALTREP');
+    if (alternate == null) return note.value == cached ? recovered : null;
+    if (note.value != recovered) return null;
+    return '$alternate":$recovered' == 'data:$cached' ? recovered : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Before removing a move source, verify the full destination copy, including
+/// every exception, time zone, alarm and extension. Never treat two invalid
+/// objects as a match.
+bool equivalentMoveData(String before, String after, {required String uid}) {
+  if (uid.trim().isEmpty) return false;
+  try {
+    final source = _moveContent(before, uid);
+    return source != null && source == _moveContent(after, uid);
+  } on FormatException {
+    return false;
+  }
+}
+
+String? _moveContent(String data, String uid) {
+  // Some servers rebuild the enclosing VCALENDAR from the list on every GET.
+  const listMetadata = {
+    'UID',
+    'NAME',
+    'PRODID',
+    'DESCRIPTION',
+    'URL',
+    'SOURCE',
+    'COLOR',
+    'X-WR-CALNAME',
+    'X-APPLE-CALENDAR-COLOR',
+  };
+  const scheduled = {'METHOD', 'ORGANIZER', 'ATTENDEE'};
+  const components = {
+    'VCALENDAR',
+    'VTODO',
+    'VTIMEZONE',
+    'VEVENT',
+    'VJOURNAL',
+    'VFREEBUSY',
+  };
+  final token = RegExp(r'^[a-zA-Z0-9-]+$');
+  final parameter = RegExp(
+    r'^[a-zA-Z0-9-]+=(?:"[^"]*"|[^",]*)(?:,(?:"[^"]*"|[^",]*))*$',
+  );
+  if (data.startsWith(' ') || data.startsWith('\t')) return null;
+  final lines = unfoldContentLines(data);
+  if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
+  final result = StringBuffer();
+  final stack = <String>[];
+  final instances = <String?>{};
+  final stamps = <String>{};
+  var hasVersion = false;
+  var hasUid = false;
+  String? recurrenceId;
+
+  for (final (index, line) in lines.indexed) {
+    if (stack.isEmpty && index != 0) return null;
+    if (line.isEmpty) {
+      result.writeln();
+      continue;
+    }
+    final field = parseContentLine(line);
+    if (field == null || !token.hasMatch(field.name)) return null;
+    if (!field._fields.skip(1).every(parameter.hasMatch)) return null;
+    final name = field.name;
+    if (scheduled.contains(name)) return null;
+    if (name == 'BEGIN' || name == 'END') {
+      final component = field.value.toUpperCase();
+      if (field._fields.length != 1 || !token.hasMatch(component)) return null;
+      if (name == 'END') {
+        if (stack.isEmpty || stack.removeLast() != component) return null;
+        if (component == 'VTODO' && (!hasUid || !instances.add(recurrenceId))) {
+          return null;
+        }
+      } else {
+        if (stack.isEmpty && component != 'VCALENDAR') return null;
+        if (stack.length == 1 &&
+            component != 'VTODO' &&
+            component != 'VTIMEZONE') {
+          return null;
+        }
+        if (stack.length > 1 && components.contains(component)) return null;
+        if (component == 'VTODO') {
+          hasUid = false;
+          recurrenceId = null;
+          stamps.clear();
+        }
+        stack.add(component);
+      }
+    } else if (stack.isEmpty) {
+      return null;
+    } else if (stack.length == 1) {
+      if (listMetadata.contains(name)) continue;
+      if (name == 'VERSION') {
+        if (hasVersion || field.value != '2.0') return null;
+        hasVersion = true;
+      }
+    } else if (stack.last == 'VTODO') {
+      if (name == 'UID') {
+        if (hasUid || field.value != uid) return null;
+        hasUid = true;
+      } else if (name == 'RECURRENCE-ID') {
+        if (recurrenceId != null || field.value.isEmpty) return null;
+        recurrenceId = field.value;
+      } else if (name == 'DTSTAMP' || name == 'LAST-MODIFIED') {
+        final time = DateTime.tryParse(field.value);
+        if (!stamps.add(name) ||
+            time == null ||
+            !time.isUtc ||
+            '${formatFloatingDateTime(time)}Z' != field.value) {
+          return null;
+        }
+        // Only the timestamp value may change, not its parameters or position.
+        result.writeln(line.substring(0, field._valueStart));
+        continue;
+      }
+    }
+    result.writeln(line);
+  }
+  if (!hasVersion || stack.isNotEmpty || instances.isEmpty) return null;
+  return result.toString();
+}
+
 /// The four forms an iCalendar date or date-time value takes (RFC 5545 §3.3.4,
 /// §3.3.5). `DUE` and `DTSTART` in one VTODO must be the same form.
 enum ICalDateKind { date, utc, floating, zoned }
@@ -69,25 +307,12 @@ class ICalDateLine {
 }
 
 ICalDateLine? parseDateLine(String line) {
-  final colon = line.indexOf(':');
-  if (colon <= 0) {
-    return null;
-  }
-  final parameters = line.substring(0, colon).split(';').skip(1);
-  final value = line.substring(colon + 1).trim();
-  String? parameter(String name) {
-    for (final entry in parameters) {
-      final equals = entry.indexOf('=');
-      if (equals > 0 && entry.substring(0, equals).toUpperCase() == name) {
-        return entry.substring(equals + 1).replaceAll('"', '');
-      }
-    }
-    return null;
-  }
-
-  final tzid = parameter('TZID');
+  final property = parseContentLine(line);
+  if (property == null) return null;
+  final value = property.value.trim();
+  final tzid = property.parameter('TZID');
   final ICalDateKind kind;
-  if (parameter('VALUE')?.toUpperCase() == 'DATE' ||
+  if (property.parameter('VALUE')?.toUpperCase() == 'DATE' ||
       RegExp(r'^\d{8}$').hasMatch(value)) {
     kind = ICalDateKind.date;
   } else if (value.toUpperCase().endsWith('Z')) {
@@ -143,7 +368,7 @@ String? _untilFor(String raw, ICalDateKind kind, tz.Location? zone) {
     case ICalDateKind.date:
       return raw.substring(0, 8);
     case ICalDateKind.floating:
-      return null;
+      return hasTime ? raw.replaceFirst(RegExp(r'Z$'), '') : '${raw}T235959';
     case ICalDateKind.utc:
     case ICalDateKind.zoned:
       if (isUtc) {
@@ -201,12 +426,10 @@ class SourceCalendarParts {
 
     final timezones = <({String tzid, List<String> lines})>[];
     for (final zone in components.where((c) => c.name == 'VTIMEZONE')) {
-      final tzid = zone.property('TZID');
+      final tzidLine = zone.property('TZID');
+      final tzid = tzidLine == null ? null : parseContentLine(tzidLine)?.value;
       if (tzid != null) {
-        timezones.add((
-          tzid: tzid.substring(tzid.indexOf(':') + 1).trim(),
-          lines: zone.copyLines(lines),
-        ));
+        timezones.add((tzid: tzid.trim(), lines: zone.copyLines(lines)));
       }
     }
 

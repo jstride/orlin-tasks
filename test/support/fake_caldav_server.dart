@@ -13,6 +13,14 @@ class FakeCalDavServer {
   final List<FakeCalDavRequest> requests = [];
   final Map<String, FakeCalDavFailure> _failures = {};
 
+  /// Discover lists with a literal @, but return and require %40 in task URLs.
+  bool escapeTaskAccount = false;
+
+  String allowedMethods = 'OPTIONS, GET, PUT, DELETE, MOVE, PROPFIND, REPORT';
+
+  /// Let tests model concurrent edits and lost responses at request boundaries.
+  void Function(FakeCalDavRequest request)? beforeRequest;
+
   static Future<FakeCalDavServer> start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final fake = FakeCalDavServer._(server);
@@ -90,6 +98,7 @@ class FakeCalDavServer {
         ),
       );
 
+      beforeRequest?.call(requests.last);
       final failure = _failures[_failureKey(request.method, request.uri.path)];
       if (failure != null) {
         await _sendFailure(request.response, failure);
@@ -103,6 +112,9 @@ class FakeCalDavServer {
         }
 
         switch (request.method) {
+          case 'OPTIONS':
+            request.response.headers.set('allow', allowedMethods);
+            await _sendText(request.response, HttpStatus.ok, '');
           case 'PROPFIND':
             await _handlePropfind(request);
           case 'REPORT':
@@ -241,6 +253,10 @@ class FakeCalDavServer {
       await _sendText(request.response, HttpStatus.forbidden, '');
       return;
     }
+    if (escapeTaskAccount && target.path.contains('@')) {
+      await _sendText(request.response, HttpStatus.notFound, '');
+      return;
+    }
     final destination = _collectionForPath(target.path);
     if (destination == null) {
       await _sendText(request.response, HttpStatus.conflict, '');
@@ -288,6 +304,12 @@ class FakeCalDavServer {
       calendarData: requests.last.body,
     );
     request.response.headers.set(HttpHeaders.etagHeader, next.etag);
+    if (escapeTaskAccount && existing == null) {
+      request.response.headers.set(
+        HttpHeaders.locationHeader,
+        request.uri.path.replaceAll('%40', '@'),
+      );
+    }
     await _sendText(
       request.response,
       existing == null ? HttpStatus.created : HttpStatus.noContent,
@@ -358,6 +380,7 @@ class FakeCalDavServer {
   }
 
   FakeCalDavTaskCollection? _collectionForPath(String path) {
+    if (escapeTaskAccount) path = path.replaceAll('%40', '@');
     for (final account in _accounts.values) {
       for (final collection in account.collections.values) {
         if (path == collection.path || path.startsWith(collection.path)) {
@@ -419,10 +442,13 @@ $collectionResponses
   }
 
   String _tasksXml(FakeCalDavTaskCollection collection) {
+    final path = escapeTaskAccount
+        ? collection.path.replaceAll('@', '%40')
+        : collection.path;
     final responses = collection.objects.values.map((object) {
       return '''
   <d:response>
-    <d:href>${collection.path}${object.objectName}</d:href>
+    <d:href>$path${object.objectName}</d:href>
     <d:propstat>
       <d:prop>
         <d:getetag>${object.etag}</d:getetag>

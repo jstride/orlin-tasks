@@ -28,6 +28,7 @@ class Task {
     this.dueIsDateOnly = false,
     this.reminderAt,
     this.recurrenceRule,
+    this.repeatStartDate,
     this.priority,
     this.completedAt,
     this.lastSyncedAt,
@@ -65,6 +66,10 @@ class Task {
   final bool dueIsDateOnly;
   final DateTime? reminderAt;
   final String? recurrenceRule;
+
+  /// First calendar day of a repeat without a deadline. Stored as UTC
+  /// midnight like an all-day due date. Timed starts stay in the source.
+  final DateTime? repeatStartDate;
   final int? priority;
   final DateTime? completedAt;
   final DateTime createdAt;
@@ -89,6 +94,19 @@ class Task {
 
   bool get isCompleted => status == TaskStatus.completed;
 
+  /// A rejected create still has no server resource to update. An edit,
+  /// including choosing a different list, must retry it as a create.
+  TaskSyncStatus get syncStatusAfterEdit {
+    final rejectedCreate =
+        syncStatus == TaskSyncStatus.syncError &&
+        remoteUri == null &&
+        remoteCollectionId == null &&
+        etag == null;
+    return syncStatus == TaskSyncStatus.pendingCreate || rejectedCreate
+        ? TaskSyncStatus.pendingCreate
+        : TaskSyncStatus.pendingUpdate;
+  }
+
   Task copyWith({
     String? localId,
     String? accountId,
@@ -109,6 +127,7 @@ class Task {
     bool clearReminderAt = false,
     String? recurrenceRule,
     bool clearRecurrenceRule = false,
+    DateTime? repeatStartDate,
     int? priority,
     bool clearPriority = false,
     DateTime? completedAt,
@@ -147,6 +166,9 @@ class Task {
       recurrenceRule: clearRecurrenceRule
           ? null
           : recurrenceRule ?? this.recurrenceRule,
+      repeatStartDate: clearRecurrenceRule || dueAt != null
+          ? null
+          : repeatStartDate ?? this.repeatStartDate,
       priority: clearPriority ? null : priority ?? this.priority,
       completedAt: clearCompletedAt ? null : completedAt ?? this.completedAt,
       createdAt: createdAt ?? this.createdAt,

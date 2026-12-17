@@ -266,6 +266,28 @@ class AppDateTimeFormatter {
     return '${formatNumericDate(dateTime)} ${formatTime(dateTime)}';
   }
 
+  /// Count calendar days, including when a clock change shortens a day.
+  String? relativeDayName(DateTime dateTime, {DateTime? relativeTo}) {
+    final day = displayDateTime(dateTime);
+    final today = displayDateTime(relativeTo ?? DateTime.now());
+    final difference = DateTime.utc(day.year, day.month, day.day)
+        .difference(DateTime.utc(today.year, today.month, today.day))
+        .inDays;
+    return switch (difference) {
+      -1 => 'Yesterday',
+      0 => 'Today',
+      1 => 'Tomorrow',
+      _ => null,
+    };
+  }
+
+  /// A repeat's first day is stored as a date-only value at UTC midnight.
+  String formatRepeatStart(DateTime start, {DateTime? relativeTo}) {
+    final day = dueInstant(start, dateOnly: true);
+    return relativeDayName(day, relativeTo: relativeTo) ??
+        formatNumericDate(day);
+  }
+
   String formatHumanDate(DateTime dateTime, {DateTime? relativeTo}) {
     final value = displayDate(dateTime);
     final today = displayDate(relativeTo ?? DateTime.now());

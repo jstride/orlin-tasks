@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +37,85 @@ void main() {
     password: 'secret',
     collectionId: 'tasks',
     collectionName: 'Tasks',
+  );
+
+  test(
+    'a repeat without a deadline keeps its chosen start across sync',
+    () async {
+      final fixture = await demoAccount();
+      final firstDay = DateTime.utc(2026, 12, 17);
+      final draft = _localTask(
+        localId: 'draft',
+        accountId: fixture.account.accountId,
+        collectionId: fixture.collection.collectionId,
+        uid: 'repeat',
+        title: 'Test Recurring',
+        now: DateTime.utc(2026, 12, 13, 18),
+        recurrenceRule: 'FREQ=DAILY',
+      ).copyWith(repeatStartDate: firstDay);
+      await harness.taskRepository.createTask(draft);
+      expect(
+        _singleTask(await harness.taskRepository.loadTasks()).repeatStartDate,
+        firstDay,
+      );
+      final sync = await harness.syncService.syncAccount(fixture.account);
+      expect((sync as Success<TaskSyncSummary>).value.pushedChanges, 1);
+      final remote =
+          fixture.remoteCollection.objects['repeat.ics']!.calendarData;
+      expect(remote, contains('DTSTART;VALUE=DATE:20261217'));
+      expect(remote, contains('RRULE:FREQ=DAILY'));
+      expect(remote, isNot(contains('DUE')));
+      fixture.remoteCollection.putObject(
+        objectName: 'repeat.ics',
+        calendarData: remote.replaceFirst(
+          'Test Recurring',
+          'Renamed elsewhere',
+        ),
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      final read = _singleTask(await harness.taskRepository.loadTasks());
+      expect(read.title, 'Renamed elsewhere');
+      expect(read.dueAt, isNull);
+      expect(read.repeatStartDate, firstDay);
+    },
+  );
+
+  test(
+    'an unanchored legacy repeat cannot block another queued task',
+    () async {
+      final fixture = await demoAccount();
+      for (final uid in ['a', 'b']) {
+        await harness.taskRepository.createTask(
+          _localTask(
+            localId: uid,
+            accountId: fixture.account.accountId,
+            collectionId: fixture.collection.collectionId,
+            uid: uid,
+            title: uid,
+            now: DateTime.utc(2026, 12, 13),
+            recurrenceRule: uid == 'a' ? 'FREQ=DAILY' : null,
+          ),
+        );
+      }
+      final result = await harness.syncService.syncAccount(fixture.account);
+      final summary = (result as Success<TaskSyncSummary>).value;
+      expect(summary.rejected.single.message, contains('start date'));
+      expect(summary.pushedChanges, 1);
+      expect(fixture.remoteCollection.objects.keys, ['b.ics']);
+      final draft = _taskByUid(await harness.taskRepository.loadTasks(), 'a');
+      expect(draft.syncStatus, TaskSyncStatus.syncError);
+      await harness.taskRepository.updateTask(
+        draft.copyWith(
+          syncStatus: draft.syncStatusAfterEdit,
+          repeatStartDate: DateTime.utc(2026, 12, 17),
+        ),
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      expect(
+        fixture.remoteCollection.objects['a.ics']!.calendarData,
+        contains('DTSTART;VALUE=DATE:20261217'),
+      );
+    },
   );
 
   test(
@@ -232,6 +312,163 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     final recovered = _singleTask(await harness.taskRepository.loadTasks());
     expect(recovered.title, 'Queued');
     expect(recovered.remoteUri, isNotNull);
+  });
+
+  group('converging completions', () {
+    late _AccountFixture fixture;
+    late Task original;
+    final completedAt = DateTime.utc(2026, 6, 24, 10);
+
+    setUp(() async {
+      fixture = await demoAccount();
+      fixture.remoteCollection.addTask(
+        objectName: 'shared.ics',
+        calendarData: _vtodo(
+          uid: 'shared',
+          summary: 'Buy groceries',
+          customProperties: ['SEQUENCE:1'],
+        ),
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      original = _singleTask(await harness.taskRepository.loadTasks());
+    });
+
+    FakeCalDavObject completeOnServer({String? notes, int sequence = 2}) {
+      return fixture.remoteCollection.putObject(
+        objectName: 'shared.ics',
+        calendarData: _vtodo(
+          uid: 'shared',
+          summary: original.title,
+          description: notes,
+          status: 'COMPLETED',
+          completedAt: '20260624T100000Z',
+          customProperties: ['SEQUENCE:$sequence', 'X-SERVER:Keep'],
+        ),
+      );
+    }
+
+    Future<TaskSyncSummary> completeLocally(String notes) async {
+      final later = completedAt.add(const Duration(seconds: 28));
+      await harness.taskRepository.updateTask(
+        original.copyWith(
+          description: notes,
+          status: TaskStatus.completed,
+          completedAt: later,
+          updatedAt: later,
+          manualOrder: 7,
+          clearLastSyncedAt: true,
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        ),
+      );
+      final result = await harness.syncService.pushAccountChanges(
+        fixture.account,
+      );
+      return (result as Success<TaskSyncSummary>).value;
+    }
+
+    void expectConverged(Task saved, FakeCalDavObject server) {
+      expect(saved.syncStatus, TaskSyncStatus.synced);
+      expect(saved.conflictDraft, isNull);
+      expect(saved.status, TaskStatus.completed);
+      expect(saved.completedAt, completedAt);
+      expect(saved.etag, server.etag);
+      expect(saved.manualOrder, 7);
+      expect(saved.sourceCalendarData, contains('X-SERVER:Keep'));
+    }
+
+    test('two clients completing the same task need no second PUT', () async {
+      final server = completeOnServer();
+      expect(server.etag, isNot(original.etag));
+      expect((await completeLocally('')).hasWarnings, isFalse);
+      final saved = _singleTask(await harness.taskRepository.loadTasks());
+      expectConverged(saved, server);
+      expect(saved.description, isNull);
+      expect(saved.sourceCalendarData, contains('SEQUENCE:2'));
+      final next = await harness.syncService.syncAccount(fixture.account);
+      expect((next as Success<TaskSyncSummary>).value.hasWarnings, isFalse);
+      final put = harness.server.requests.singleWhere((r) => r.method == 'PUT');
+      expect(put.headers['if-match'], original.etag);
+      expect(fixture.remoteCollection.objects.values.single.etag, server.etag);
+    });
+
+    test('restart clears a matching draft despite an unchanged token', () async {
+      final server = completeOnServer();
+      expect((await completeLocally('Different note')).warnings, hasLength(1));
+      final token = (await harness.cachedCollection(fixture.account)).syncToken;
+      expect(token, fixture.remoteCollection.syncToken);
+      // Reproduce an older build retaining a draft with empty notes.
+      final row = harness.database.raw
+          .select('SELECT conflict_data FROM tasks')
+          .single;
+      final draft =
+          jsonDecode(row['conflict_data'] as String) as Map<String, Object?>;
+      draft['description'] = '';
+      harness.database.raw.execute('UPDATE tasks SET conflict_data = ?', [
+        jsonEncode(draft),
+      ]);
+      final directory = Directory.systemTemp.createTempSync('orlin-completed-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/cache.sqlite';
+      harness.database.raw.execute('VACUUM INTO ?', [path]);
+      final db = AppDatabase.open(path);
+      addTearDown(db.close);
+      final reopened = SqliteTaskRepository(database: db);
+      final sync = TaskSyncService(
+        taskRepository: reopened,
+        credentialStore: harness.credentialStore,
+        calDavService: HttpCalDavDiscoveryService(client: harness.client),
+      );
+      harness.server.requests.clear();
+      final result = await sync.syncAccount(fixture.account);
+      expect((result as Success<TaskSyncSummary>).value.hasWarnings, isFalse);
+      expectConverged(_singleTask(await reopened.loadTasks()), server);
+      expect(fixture.remoteCollection.syncToken, token);
+      expect(harness.server.requests.where((r) => r.method == 'PUT'), isEmpty);
+    });
+
+    test('a newer local edit prevents automatic resolution', () async {
+      completeOnServer();
+      final repository = harness.taskRepository;
+      final draft = original.copyWith(
+        status: TaskStatus.completed,
+        completedAt: completedAt,
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      );
+      await repository.updateTask(draft);
+      final sync = TaskSyncService(
+        taskRepository: repository,
+        credentialStore: harness.credentialStore,
+        calDavService: HttpCalDavDiscoveryService(
+          client: _BeforePutResponse(harness.client, () async {
+            await repository.updateTask(draft.copyWith(description: 'Later'));
+          }),
+        ),
+      );
+      final result = await sync.pushAccountChanges(fixture.account);
+      final summary = (result as Success<TaskSyncSummary>).value;
+      expect(summary.warnings.single.localId, draft.localId);
+      final saved = _singleTask(await repository.loadTasks());
+      expect(saved.syncStatus, TaskSyncStatus.syncConflict);
+      expect(saved.conflictDraft?.description, 'Later');
+    });
+
+    test('a note conflict clears when the server matches the draft', () async {
+      completeOnServer();
+      expect((await completeLocally('Oats')).warnings, hasLength(1));
+      final pair = _singleTask(await harness.taskRepository.loadTasks());
+      expect(pair.syncStatus, TaskSyncStatus.syncConflict);
+      expect(pair.conflictDraft?.description, 'Oats');
+      expect(pair.description, isNull);
+      final server = completeOnServer(notes: 'Oats', sequence: 3);
+      harness.server.requests.clear();
+      final result = await harness.syncService.syncAccount(fixture.account);
+      expect((result as Success<TaskSyncSummary>).value.hasWarnings, isFalse);
+      final saved = _singleTask(await harness.taskRepository.loadTasks());
+      expectConverged(saved, server);
+      expect(saved.description, 'Oats');
+      expect(saved.sourceCalendarData, contains('SEQUENCE:3'));
+      expect(harness.server.requests.where((r) => r.method == 'PUT'), isEmpty);
+    });
   });
 
   for (final keepLocal in [true, false]) {
@@ -907,7 +1144,10 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       );
 
       final failedSync = await harness.syncService.syncAccount(fixture.account);
-      expect(failedSync, isA<Failure<TaskSyncSummary>>());
+      expect(
+        (failedSync as Failure<TaskSyncSummary>).error.code,
+        AppErrorCode.serverUnavailable,
+      );
       expect(
         fixture.remoteCollection.objects,
         isNot(contains('queued-create.ics')),
@@ -972,7 +1212,10 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       final failedUpdateSync = await harness.syncService.syncAccount(
         fixture.account,
       );
-      expect(failedUpdateSync, isA<Failure<TaskSyncSummary>>());
+      expect(
+        (failedUpdateSync as Failure<TaskSyncSummary>).error.code,
+        AppErrorCode.serverUnavailable,
+      );
       var cachedUpdate = _taskByUid(
         await harness.taskRepository.loadTasks(),
         'queued-update',
@@ -1000,7 +1243,10 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       final failedDeleteSync = await harness.syncService.syncAccount(
         fixture.account,
       );
-      expect(failedDeleteSync, isA<Failure<TaskSyncSummary>>());
+      expect(
+        (failedDeleteSync as Failure<TaskSyncSummary>).error.code,
+        AppErrorCode.serverUnavailable,
+      );
       expect(
         _rawSyncStatus(harness, deleteTask.localId),
         TaskSyncStatus.pendingDelete.name,
@@ -1187,6 +1433,74 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
   );
 
   test(
+    'a timed-out list check keeps cached tasks until absence is confirmed',
+    () async {
+      final fixture = await demoAccount();
+      final account = harness.server.account('demo');
+      final omitted = account.addTaskCollection(
+        id: 'extra',
+        displayName: 'Extra',
+      );
+      omitted.addTask(
+        objectName: 'cached.ics',
+        calendarData: _vtodo(uid: 'cached', summary: 'Keep this'),
+      );
+      expect(
+        await harness.syncService.syncAccount(fixture.account),
+        isA<Success<TaskSyncSummary>>(),
+      );
+      final cached = _singleTask(await harness.taskRepository.loadTasks());
+      final originalToken = fixture.remoteCollection.syncToken;
+      fixture.remoteCollection.addTask(
+        objectName: 'new.ics',
+        calendarData: _vtodo(uid: 'new', summary: 'Fetch later'),
+      );
+      account.collections.remove(omitted.id);
+      harness.server.requests.clear();
+      harness.server.fail(
+        method: 'PROPFIND',
+        path: omitted.path,
+        statusCode: 408,
+      );
+
+      final result = await harness.syncService.syncAccount(fixture.account);
+      expect(
+        (result as Failure<TaskSyncSummary>).error.code,
+        AppErrorCode.serverUnavailable,
+      );
+      final probe = harness.server.requests.last;
+      expect(probe.method, 'PROPFIND');
+      expect(probe.path, omitted.path);
+      expect(probe.headers['depth'], '0');
+      expect(
+        _singleTask(await harness.taskRepository.loadTasks()).uid,
+        'cached',
+      );
+      final lists = await harness.taskRepository.loadTaskCollections(
+        cached.accountId,
+      );
+      final saved = (lists as Success<List<TaskCollection>>).value;
+      expect(saved, hasLength(2));
+      final kept = saved.singleWhere(
+        (list) => list.collectionId == fixture.collection.collectionId,
+      );
+      expect(kept.syncToken, originalToken);
+
+      // A later direct 404 confirms the removal. The list still stays local
+      // until the user decides what to do with the cached tasks.
+      harness.server.clearFailures();
+      final retry = await harness.syncService.syncAccount(fixture.account);
+      final summary = (retry as Success<TaskSyncSummary>).value;
+      final removed = summary.removedLists.single;
+      expect(removed.collection.collectionId, cached.collectionId);
+      expect(removed.taskCount, 1);
+      final tasks = await harness.taskRepository.loadTasks();
+      expect(_taskByUid(tasks, 'cached').title, 'Keep this');
+      expect(_taskByUid(tasks, 'new').title, 'Fetch later');
+    },
+  );
+
+  test(
     'logs HTTP 408 details without secrets when sync refresh fails',
     () async {
       hierarchicalLoggingEnabled = true;
@@ -1212,7 +1526,10 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
 
       final result = await harness.syncService.syncAccount(fixture.account);
 
-      expect(result, isA<Failure<TaskSyncSummary>>());
+      expect(
+        (result as Failure<TaskSyncSummary>).error.code,
+        AppErrorCode.serverUnavailable,
+      );
       final logs = logStore.entries.map((entry) => entry.format()).join('\n');
       expect(logs, contains('REPORT 127.0.0.1'));
       expect(logs, contains(fixture.remoteCollection.path));
@@ -1461,6 +1778,600 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       expect(_singleTask(readBack).collectionId, destinationId);
     });
 
+    for (final native in [true, false]) {
+      test('keeps the escaped account path (native MOVE: $native)', () async {
+        const username = 'owner@example.test';
+        harness.server.escapeTaskAccount = true;
+        final owner = await harness.addAccount(
+          accountId: 'owner',
+          username: username,
+          password: 'secret',
+          collectionId: 'tasks',
+          collectionName: 'Tasks',
+        );
+        final archive = harness.server
+            .account(username)
+            .addTaskCollection(id: 'archive', displayName: 'Archive');
+        final archiveUri = archive.collectionUrl(harness.server.origin);
+        final archiveId = calDavResourceId(owner.account.accountId, archiveUri);
+        owner.remoteCollection.addTask(
+          objectName: filename,
+          calendarData: _vtodo(uid: 'series', summary: 'Before'),
+        );
+        final service = harness.syncService;
+        await service.syncAccount(owner.account);
+        final source = _singleTask(await harness.taskRepository.loadTasks());
+        expect(source.remoteUri!.path, contains('owner%40example.test'));
+        expect(archiveUri.path, contains(username));
+        await harness.taskRepository.updateTask(
+          source.copyWith(
+            collectionId: archiveId,
+            title: 'Edited offline',
+            syncStatus: TaskSyncStatus.pendingUpdate,
+          ),
+        );
+        harness.server.requests.clear();
+        if (!native) {
+          harness.server.allowedMethods = 'GET, PUT, DELETE, REPORT';
+          harness.server.fail(
+            method: 'MOVE',
+            path: source.remoteUri!.path,
+            statusCode: 404,
+          );
+        }
+        final result = await service.pushAccountChanges(owner.account);
+        expect((result as Success<TaskSyncSummary>).value.pushedChanges, 1);
+        final moved = source.remoteUri!.resolve('../archive/$filename');
+        final requests = harness.server.requests;
+        if (native) {
+          expect(requests.map((r) => r.method), ['MOVE', 'GET', 'PUT']);
+        } else {
+          expect(
+            requests.singleWhere((r) => r.method == 'DELETE').path,
+            source.remoteUri!.path,
+          );
+          expect(requests.where((r) => r.method == 'PUT').map((r) => r.path), [
+            moved.path,
+            moved.path,
+          ]);
+        }
+        expect(requests.first.headers['destination'], moved.toString());
+        expect(requests.last.path, moved.path);
+        expect(owner.remoteCollection.objects, isEmpty);
+        expect(archive.objects, hasLength(1));
+        expect(
+          await service.syncAccount(owner.account),
+          isA<Success<TaskSyncSummary>>(),
+        );
+        final saved = _singleTask(await harness.taskRepository.loadTasks());
+        expect(saved.remoteUri, moved);
+        expect(saved.collectionId, archiveId);
+        expect(saved.remoteCollectionId, archiveId);
+        expect(saved.title, 'Edited offline');
+        expect(saved.syncStatus, TaskSyncStatus.synced);
+      });
+    }
+
+    group('server without MOVE', () {
+      Future<Task> queueCopy({String? title, int status = 404}) async {
+        final original = await queueMove(title: title);
+        harness.server.allowedMethods = 'OPTIONS, GET, HEAD, POST, PUT, DELETE, PROPFIND, PROPPATCH, REPORT';
+        harness.server.fail(
+          method: 'MOVE',
+          path: original.remoteUri!.path,
+          statusCode: status,
+        );
+        return original;
+      }
+
+      test(
+        'copies, verifies and deletes before uploading an offline rename',
+        () async {
+          final original = await queueCopy(title: 'Offline edit');
+          final data = fixture.remoteCollection.objects[filename]!.calendarData;
+          // A provider may return the destination calendar name and server
+          // timestamps on GET even though the task itself is unchanged.
+          harness.server.beforeRequest = (request) {
+            final copy = destination.objects[filename];
+            if (request.method == 'GET' &&
+                request.path == target.path &&
+                copy != null) {
+              destination.objects[filename] = FakeCalDavObject(
+                objectName: filename,
+                calendarData: copy.calendarData
+                    .replaceFirst('VERSION:2.0', 'VERSION:2.0\nNAME:Archive')
+                    .replaceFirst('20260624T100000Z', '20261217T122359Z'),
+                etag: copy.etag,
+              );
+            }
+          };
+          final summary = (await push() as Success<TaskSyncSummary>).value;
+          expect(summary.pushedChanges, 1);
+          expect(summary.hasWarnings, isFalse);
+          final requests = harness.server.requests;
+          expect(requests.map((r) => r.method), [
+            'MOVE',
+            'GET',
+            'OPTIONS',
+            'REPORT',
+            'GET',
+            'PUT',
+            'GET',
+            'GET',
+            'DELETE',
+            'GET',
+            'PUT',
+          ]);
+          expect(requests[3].path, destination.path);
+          expect(requests[4].path, target.path);
+          expect(requests[5].path, target.path);
+          expect(requests[5].headers['if-none-match'], '*');
+          expect(requests[5].body, data);
+          expect(requests[6].path, target.path);
+          expect(requests[7].path, original.remoteUri!.path);
+          expect(requests[8].path, original.remoteUri!.path);
+          expect(requests[8].headers['if-match'], original.etag);
+          expect(requests[9].path, original.remoteUri!.path);
+          expect(requests.last.path, target.path);
+          expect(requests.last.headers['if-match'], isNot(original.etag));
+          expect(requests.last.body, contains('X-OTHER:Keep'));
+          expect(fixture.remoteCollection.objects, isEmpty);
+          expect(
+            destination.objects.values.single.calendarData,
+            contains('SUMMARY:Offline edit'),
+          );
+          harness.server.beforeRequest = null;
+          harness.server.requests.clear();
+          for (var i = 0; i < 2; i++) {
+            await harness.syncService.syncAccount(fixture.account);
+            final saved = _singleTask(await harness.taskRepository.loadTasks());
+            expect(saved.collectionId, destinationId);
+            expect(saved.remoteUri, target);
+            expect(saved.title, 'Offline edit');
+            expect(saved.syncStatus, TaskSyncStatus.synced);
+          }
+          expect(
+            harness.server.requests.map((r) => r.method),
+            isNot(contains('PUT')),
+          );
+        },
+      );
+
+      test(
+        'manual retry recovers a previously rejected move without rewriting it',
+        () async {
+          final original = await queueCopy(status: 405);
+          harness.server.allowedMethods = 'GET, PUT';
+          final result = (await push() as Success<TaskSyncSummary>).value;
+          expect(result.rejected.single.localId, original.localId);
+          expect(destination.objects, isEmpty);
+          expect(fixture.remoteCollection.objects, hasLength(1));
+          harness.server.allowedMethods = 'OPTIONS, GET, PUT, DELETE, REPORT';
+          harness.server.requests.clear();
+          final retry = await harness.syncService.syncAccount(fixture.account);
+          expect((retry as Success<TaskSyncSummary>).value.pushedChanges, 1);
+          expect(
+            harness.server.requests.where((r) => r.method == 'PUT'),
+            hasLength(1),
+          );
+          expect(fixture.remoteCollection.objects, isEmpty);
+          final saved = _singleTask(await harness.taskRepository.loadTasks());
+          expect(saved.remoteUri, target);
+          expect(saved.syncStatus, TaskSyncStatus.synced);
+        },
+      );
+
+      for (final name in [filename, 'another-name.ics']) {
+        test(
+          'an existing identical task at $name cannot authorise deletion',
+          () async {
+            final original = await queueCopy();
+            final copy = destination.addTask(
+              objectName: name,
+              calendarData: original.sourceCalendarData!,
+            );
+            final summary = (await push() as Success<TaskSyncSummary>).value;
+            expect(summary.rejected.single.localId, original.localId);
+            expect(
+              fixture.remoteCollection.objects[filename]!.etag,
+              original.etag,
+            );
+            expect(destination.objects[name], same(copy));
+            expect(harness.server.requests.last.method, 'REPORT');
+          },
+        );
+      }
+
+      test(
+        'a race on the conditional create never overwrites either task',
+        () async {
+          final original = await queueCopy();
+          harness.server.beforeRequest = (request) {
+            if (request.method == 'PUT') {
+              destination.addTask(
+                objectName: filename,
+                calendarData: _vtodo(uid: 'other', summary: 'Keep me'),
+              );
+            }
+          };
+          final result = (await push() as Success<TaskSyncSummary>).value;
+          expect(result.rejected.single.localId, original.localId);
+          expect(harness.server.requests.last.method, 'PUT');
+          expect(
+            destination.objects[filename]!.calendarData,
+            contains('Keep me'),
+          );
+          expect(
+            fixture.remoteCollection.objects[filename]!.etag,
+            original.etag,
+          );
+        },
+      );
+
+      test(
+        'a changed copy cannot authorise removal even with a matching tag',
+        () async {
+          final original = await queueCopy(title: 'Draft');
+          harness.server.beforeRequest = (request) {
+            final copy = destination.objects[filename];
+            if (copy != null &&
+                request.method == 'GET' &&
+                request.path == target.path) {
+              destination.objects[filename] = FakeCalDavObject(
+                objectName: filename,
+                etag: copy.etag,
+                calendarData: copy.calendarData.replaceFirst(
+                  'X-OTHER:Keep',
+                  'X-OTHER:Lost',
+                ),
+              );
+            }
+          };
+          final summary = (await push() as Success<TaskSyncSummary>).value;
+          expect(summary.rejected.single.localId, original.localId);
+          expect(
+            fixture.remoteCollection.objects[filename]!.etag,
+            original.etag,
+          );
+          expect(
+            harness.server.requests.map((r) => r.method),
+            isNot(contains('DELETE')),
+          );
+          expect(
+            _singleTask(await harness.taskRepository.loadTasks()).title,
+            'Draft',
+          );
+        },
+      );
+
+      for (final beforeDelete in [false, true]) {
+        test(
+          'a source edit during the copy stays reviewable (at DELETE: $beforeDelete)',
+          () async {
+            final original = await queueCopy(title: 'Offline edit');
+            harness.server.beforeRequest = (request) {
+              if (request.method == (beforeDelete ? 'DELETE' : 'PUT')) {
+                fixture.remoteCollection.putObject(
+                  objectName: filename,
+                  calendarData: _vtodo(
+                    uid: original.uid,
+                    summary: 'Newer edit',
+                  ),
+                );
+              }
+            };
+            final summary = (await push() as Success<TaskSyncSummary>).value;
+            expect(summary.warnings.single.localId, original.localId);
+            expect(
+              harness.server.requests.any((r) => r.method == 'DELETE'),
+              beforeDelete,
+            );
+            expect(
+              fixture.remoteCollection.objects[filename]!.calendarData,
+              contains('Newer edit'),
+            );
+            final rows =
+                await harness.taskRepository.loadTasks() as Success<List<Task>>;
+            final pair = rows.value.singleWhere(
+              (t) => t.localId == original.localId,
+            );
+            expect(pair.title, 'Newer edit');
+            expect(pair.conflictDraft?.title, 'Offline edit');
+            expect(pair.conflictDraft?.collectionId, destinationId);
+          },
+        );
+      }
+
+      test(
+        'an interrupted delete resumes without creating another copy',
+        () async {
+          final original = await queueCopy();
+          harness.server.fail(
+            method: 'DELETE',
+            path: original.remoteUri!.path,
+            statusCode: 503,
+          );
+          expect(await push(), isA<Failure<TaskSyncSummary>>());
+          expect(destination.objects, hasLength(1));
+          expect(fixture.remoteCollection.objects, hasLength(1));
+          harness.server.clearFailure(
+            method: 'DELETE',
+            path: original.remoteUri!.path,
+          );
+          harness.server.requests.clear();
+          expect(
+            (await push() as Success<TaskSyncSummary>).value.pushedChanges,
+            1,
+          );
+          expect(harness.server.requests.map((r) => r.method), [
+            'GET',
+            'GET',
+            'DELETE',
+            'GET',
+          ]);
+          expect(fixture.remoteCollection.objects, isEmpty);
+          expect(
+            _singleTask(await harness.taskRepository.loadTasks()).remoteUri,
+            target,
+          );
+        },
+      );
+
+      test(
+        'a missing list or inconclusive REPORT never starts a copy',
+        () async {
+          final original = await queueCopy();
+          harness.server.fail(
+            method: 'REPORT',
+            path: destination.path,
+            statusCode: 404,
+          );
+          final result = (await push() as Success<TaskSyncSummary>).value;
+          expect(result.rejected.single.localId, original.localId);
+          expect(harness.server.requests.last.method, 'REPORT');
+          expect(fixture.remoteCollection.objects, hasLength(1));
+          expect(destination.objects, isEmpty);
+        },
+      );
+
+      test('an unacknowledged copy cannot authorise a later delete', () async {
+        final original = await queueCopy();
+        harness.server.beforeRequest = (request) {
+          if (request.method != 'PUT') return;
+          destination.addTask(objectName: filename, calendarData: request.body);
+          harness.server.fail(
+            method: 'PUT',
+            path: target.path,
+            statusCode: 503,
+          );
+        };
+        expect(await push(), isA<Failure<TaskSyncSummary>>());
+        harness.server.beforeRequest = null;
+        harness.server.requests.clear();
+        final retry = (await push() as Success<TaskSyncSummary>).value;
+        expect(retry.rejected.single.localId, original.localId);
+        expect(harness.server.requests.last.method, 'REPORT');
+        expect(fixture.remoteCollection.objects, hasLength(1));
+        expect(destination.objects, hasLength(1));
+      });
+
+      test(
+        'a successful DELETE response alone cannot mark a move complete',
+        () async {
+          final original = await queueCopy();
+          harness.server.fail(
+            method: 'DELETE',
+            path: original.remoteUri!.path,
+            statusCode: 204,
+          );
+          final result = (await push() as Success<TaskSyncSummary>).value;
+          expect(result.rejected.single.localId, original.localId);
+          expect(fixture.remoteCollection.objects, hasLength(1));
+          expect(destination.objects, hasLength(1));
+          final pending = _singleTask(await harness.taskRepository.loadTasks());
+          expect(pending.syncStatus, TaskSyncStatus.syncError);
+          expect(pending.remoteUri, original.remoteUri);
+        },
+      );
+
+      test(
+        'a changed destination after interruption protects the source',
+        () async {
+          final original = await queueCopy();
+          harness.server.fail(
+            method: 'DELETE',
+            path: original.remoteUri!.path,
+            statusCode: 503,
+          );
+          expect(await push(), isA<Failure<TaskSyncSummary>>());
+          destination.putObject(
+            objectName: filename,
+            calendarData: original.sourceCalendarData!,
+          );
+          harness.server.clearFailure(
+            method: 'DELETE',
+            path: original.remoteUri!.path,
+          );
+          harness.server.requests.clear();
+          final summary = (await push() as Success<TaskSyncSummary>).value;
+          expect(summary.rejected.single.localId, original.localId);
+          expect(harness.server.requests.map((r) => r.method), ['GET']);
+          expect(fixture.remoteCollection.objects, hasLength(1));
+        },
+      );
+
+      test(
+        'a crash after delete recovers the copy before applying edits',
+        () async {
+          await queueCopy(title: 'Draft');
+          // A cached PUT can omit defaults that this server includes on GET.
+          final source = fixture.remoteCollection.objects[filename]!;
+          fixture.remoteCollection.objects[filename] = FakeCalDavObject(
+            objectName: filename,
+            etag: source.etag,
+            calendarData: source.calendarData
+                .replaceFirst('VERSION:2.0', 'VERSION:2.0\nCALSCALE:GREGORIAN')
+                .replaceFirst('SUMMARY:', 'SEQUENCE:0\nSUMMARY:'),
+          );
+          harness.database.raw.execute('''
+CREATE TRIGGER interrupt_copy BEFORE INSERT ON tasks
+BEGIN SELECT RAISE(ABORT, 'interrupted'); END
+''');
+          expect(await push(), isA<Failure<TaskSyncSummary>>());
+          expect(fixture.remoteCollection.objects, isEmpty);
+          expect(destination.objects, hasLength(1));
+          harness.database.raw.execute('DROP TRIGGER interrupt_copy');
+          harness.server.requests.clear();
+          expect(
+            (await push() as Success<TaskSyncSummary>).value.pushedChanges,
+            1,
+          );
+          expect(harness.server.requests.map((r) => r.method), [
+            'GET',
+            'GET',
+            'PUT',
+          ]);
+          final saved = _singleTask(await harness.taskRepository.loadTasks());
+          expect(saved.remoteUri, target);
+          expect(saved.title, 'Draft');
+          expect(saved.syncStatus, TaskSyncStatus.synced);
+        },
+      );
+    });
+
+    test(
+      'a refused MOVE keeps the edit and lets queued creates sync',
+      () async {
+        final original = await queueMove(title: 'Edited offline');
+        harness.server.fail(
+          method: 'MOVE',
+          path: original.remoteUri!.path,
+          statusCode: 404,
+        );
+        await harness.taskRepository.createTask(
+          _localTask(
+            localId: 'queued-create',
+            accountId: original.accountId,
+            collectionId: original.collectionId,
+            uid: 'another',
+            title: 'Other edit',
+            now: DateTime.utc(2026, 12, 17),
+          ),
+        );
+        final summary = (await push() as Success<TaskSyncSummary>).value;
+        expect(summary.rejected.single.localId, original.localId);
+        expect(summary.pushedChanges, 1);
+        expect(harness.server.requests.map((r) => r.method), [
+          'MOVE',
+          'GET',
+          'OPTIONS',
+          'PUT',
+        ]);
+        expect(fixture.remoteCollection.objects[filename]!.etag, original.etag);
+        expect(fixture.remoteCollection.objects, contains('another.ics'));
+        expect(destination.objects, isEmpty);
+        final draft = _taskByUid(
+          await harness.taskRepository.loadTasks(),
+          original.uid,
+        );
+        expect(draft.title, 'Edited offline');
+        expect(draft.remoteUri, original.remoteUri);
+        expect(draft.remoteCollectionId, original.collectionId);
+        expect(draft.collectionId, destinationId);
+        expect(draft.syncStatus, TaskSyncStatus.syncError);
+        harness.server.clearFailures();
+        final retry = await harness.syncService.syncAccount(fixture.account);
+        expect((retry as Success<TaskSyncSummary>).value.pushedChanges, 1);
+        expect(fixture.remoteCollection.objects.keys, ['another.ics']);
+        expect(
+          destination.objects.values.single.calendarData,
+          contains('SUMMARY:Edited offline'),
+        );
+      },
+    );
+
+    test(
+      'a source refresh cannot overwrite a move to an absent list',
+      () async {
+        final original = await queueMove(title: 'Offline edit');
+        harness.server.account('demo').collections.remove(destination.id);
+        fixture.remoteCollection.bumpVersion();
+        final result = await harness.syncService.syncAccount(fixture.account);
+        final summary = (result as Success<TaskSyncSummary>).value;
+        expect(summary.rejected.single.localId, original.localId);
+        expect(summary.refreshedTasks, 1);
+        final draft = _singleTask(await harness.taskRepository.loadTasks());
+        expect(draft.title, 'Offline edit');
+        expect(draft.remoteUri, original.remoteUri);
+        expect(draft.collectionId, destinationId);
+        expect(draft.syncStatus, TaskSyncStatus.syncError);
+      },
+    );
+
+    for (final keepLocal in [true, false]) {
+      test(
+        'a changed MOVE source retains both versions (keep local: $keepLocal)',
+        () async {
+          final original = await queueMove(title: 'Offline edit');
+          final updated = fixture.remoteCollection.putObject(
+            objectName: filename,
+            calendarData: _vtodo(uid: original.uid, summary: 'Server edit'),
+          );
+          // UIDs are scoped to a collection. A task with the same UID in
+          // another list must never become the source of the conflict.
+          if (!keepLocal) {
+            destination.addTask(
+              objectName: 'unrelated.ics',
+              calendarData: _vtodo(uid: original.uid, summary: 'Unrelated'),
+            );
+          }
+          final summary = (await push() as Success<TaskSyncSummary>).value;
+          expect(summary.warnings.single.collectionId, original.collectionId);
+          expect(summary.rejected, isEmpty);
+          final rows = await harness.taskRepository.loadTasks();
+          final tasks = (rows as Success<List<Task>>).value;
+          final pair = tasks.singleWhere((t) => t.localId == original.localId);
+          expect(pair.syncStatus, TaskSyncStatus.syncConflict);
+          expect(pair.title, 'Server edit');
+          expect(pair.etag, updated.etag);
+          expect(pair.collectionId, original.collectionId);
+          expect(pair.conflictDraft?.title, 'Offline edit');
+          expect(pair.conflictDraft?.collectionId, destinationId);
+          expect(pair.conflictDraft?.etag, original.etag);
+          if (!keepLocal) {
+            final other = tasks.singleWhere(
+              (t) => t.collectionId == destinationId,
+            );
+            expect(other.title, 'Unrelated');
+            expect(other.conflictDraft, isNull);
+          }
+          final resolution = await harness.taskRepository.resolveTaskConflict(
+            pair,
+            keepLocal: keepLocal,
+          );
+          expect(resolution, isA<Success<Task>>());
+          harness.server.requests.clear();
+          expect(await push(), isA<Success<TaskSyncSummary>>());
+          if (keepLocal) {
+            final requests = harness.server.requests;
+            expect(requests.map((r) => r.method), ['MOVE', 'GET', 'PUT']);
+            expect(requests.first.headers['if-match'], updated.etag);
+            expect(fixture.remoteCollection.objects, isEmpty);
+            expect(
+              destination.objects.values.single.calendarData,
+              contains('SUMMARY:Offline edit'),
+            );
+          } else {
+            expect(harness.server.requests, isEmpty);
+            expect(
+              fixture.remoteCollection.objects[filename]!.etag,
+              updated.etag,
+            );
+          }
+        },
+      );
+    }
+
     test('a destination collision leaves both resources intact', () async {
       final original = await queueMove();
       final other = destination.addTask(
@@ -1468,17 +2379,16 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         calendarData: _vtodo(uid: 'other', summary: 'Do not replace'),
       );
       final result = await push();
-      expect(
-        (result as Failure<TaskSyncSummary>).error.code,
-        AppErrorCode.validationFailed,
-      );
+      final summary = (result as Success<TaskSyncSummary>).value;
+      expect(summary.rejected.single.localId, original.localId);
+      expect(summary.warnings, isEmpty);
       expect(harness.server.requests.map((r) => r.method), ['MOVE', 'GET']);
       expect(harness.server.requests.last.path, original.remoteUri!.path);
       expect(fixture.remoteCollection.objects[filename]!.etag, original.etag);
       expect(destination.objects[filename], same(other));
       final local = _singleTask(await harness.taskRepository.loadTasks());
       expect(local.localId, original.localId);
-      expect(local.syncStatus, TaskSyncStatus.pendingUpdate);
+      expect(local.syncStatus, TaskSyncStatus.syncError);
     });
 
     test('recovers a MOVE interrupted during the SQLite rekey', () async {
@@ -1603,6 +2513,59 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       expect(queued.title, 'Keep local');
       expect(queued.syncStatus, TaskSyncStatus.pendingUpdate);
     });
+
+    for (final bulk in [false, true]) {
+      test(
+        'moving a rejected local create retries as create (bulk: $bulk)',
+        () async {
+          await harness.syncService.syncAccount(fixture.account);
+          final draft = _localTask(
+            localId: 'draft',
+            accountId: fixture.account.accountId,
+            collectionId: fixture.collection.collectionId,
+            uid: 'retry-create',
+            title: 'Before',
+            now: DateTime.utc(2026, 12, 17),
+          );
+          final repository = harness.taskRepository;
+          await repository.createTask(draft);
+          harness.server.fail(
+            method: 'PUT',
+            path: '${fixture.remoteCollection.path}${draft.uid}.ics',
+            statusCode: 404,
+          );
+          expect(
+            (await push() as Success<TaskSyncSummary>).value.rejected,
+            hasLength(1),
+          );
+          final rejected = _singleTask(await repository.loadTasks());
+          expect(rejected.syncStatus, TaskSyncStatus.syncError);
+          expect(rejected.remoteUri, isNull);
+          final edit = rejected.copyWith(
+            collectionId: destinationId,
+            title: 'Edited offline',
+            syncStatus: TaskSyncStatus.pendingUpdate,
+          );
+          final saved = bulk
+              ? _singleTask(await repository.updateTasks([edit]))
+              : (await repository.updateTask(edit) as Success<Task>).value;
+          expect(saved.syncStatus, TaskSyncStatus.pendingCreate);
+          harness.server.clearFailures();
+          harness.server.requests.clear();
+          expect(
+            (await push() as Success<TaskSyncSummary>).value.pushedChanges,
+            1,
+          );
+          final create = harness.server.requests.single;
+          expect(create.method, 'PUT');
+          expect(create.path, '${destination.path}${draft.uid}.ics');
+          expect(create.headers['if-none-match'], '*');
+          expect(create.body, contains('SUMMARY:Edited offline'));
+          expect(fixture.remoteCollection.objects, isEmpty);
+          expect(destination.objects, hasLength(1));
+        },
+      );
+    }
 
     test(
       'a local create moved offline is created only in its final list',

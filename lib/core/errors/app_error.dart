@@ -3,6 +3,7 @@ enum AppErrorCode {
   serverUnavailable,
   unsupportedServer,
   taskCollectionNotFound,
+  taskMoveRejected,
   syncConflict,
   localCacheError,
   secureStorageUnavailable,

@@ -48,6 +48,119 @@ X-OTHER:Retain
 END:VTODO''';
 
 void main() {
+  const alternate =
+      'data:text/html,%3Cbody%20id%3D%22calendar-item-body%22%3E'
+      'Notes%20Added%3C%2Fbody%3E';
+  const description = 'DESCRIPTION;ALTREP="$alternate":Notes Added';
+  const damaged =
+      r'text/html\,%3Cbody%20id%3D%22calendar-item-body%22%3E'
+      'Notes%20Added%3C%2Fbody%3E":Notes Added';
+  String withNotes(String line) =>
+      '''BEGIN:VTODO
+UID:notes
+DTSTAMP:20261201T000000Z
+SUMMARY:Original
+${foldContentLine(line)}
+END:VTODO''';
+
+  test('reads Betterbird notes and preserves ALTREP on a rename', () async {
+    final (:task, :body) = await _editTitle(withNotes(description));
+    expect(task.description, 'Notes Added');
+    expect(body, contains('SUMMARY:Edited\n$description\n'));
+    expect('DESCRIPTION'.allMatches(body), hasLength(1));
+  });
+
+  test('a rename queued by an older parser keeps the valid ALTREP', () async {
+    final (:body, task: _) = await _editTitle(
+      withNotes(description),
+      edit: (task) => task.copyWith(
+        title: 'Queued rename',
+        description: damaged.replaceFirst(r'\,', ','),
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      ),
+      checkSaved: (task) => expect(task.description, 'Notes Added'),
+    );
+    expect(body, contains('SUMMARY:Queued rename\n$description\n'));
+  });
+
+  test('editing plain notes removes only the stale representation', () async {
+    const line =
+        'DESCRIPTION;LANGUAGE=en;altrep="data:text/html;charset=UTF-8,Old";'
+        'X-OTHER="a:b;c":Old: notes';
+    final (:task, :body) = await _editTitle(
+      withNotes(line),
+      edit: (task) => task.copyWith(description: 'New, note;\nMore: text'),
+    );
+    expect(task.description, 'Old: notes');
+    expect(
+      body,
+      contains(
+        r'DESCRIPTION;LANGUAGE=en;X-OTHER="a:b;c":New\, note\;\nMore: text',
+      ),
+    );
+    expect(body.toUpperCase(), isNot(contains('ALTREP')));
+    expect(body, isNot(contains('Old')));
+  });
+
+  test('clearing notes removes the description and alternate text', () async {
+    final (:body, task: _) = await _editTitle(
+      withNotes(description),
+      edit: (task) => task.copyWith(clearDescription: true),
+    );
+    expect(body, isNot(contains('DESCRIPTION')));
+    expect(body, isNot(contains('ALTREP')));
+  });
+
+  test('recovers the plain suffix from a damaged Betterbird note', () async {
+    final (:task, :body) = await _editTitle(
+      withNotes(
+        'DESCRIPTION:$damaged'
+        r': 50%20done\nMore\, text',
+      ),
+    );
+    expect(task.description, 'Notes Added: 50%20done\nMore, text');
+    expect(body, contains(r'DESCRIPTION:Notes Added: 50%20done\nMore\, text'));
+    expect(body, isNot(contains('text/html')));
+  });
+
+  test('leaves other HTML-like text and incomplete markers unchanged', () {
+    final encoded = alternate.substring('data:'.length);
+    for (final notes in [
+      null,
+      'text/html,%3Cbody%3ENotes%3C%2Fbody%3E":Text',
+      'Quoted $encoded":Notes Added',
+      '$encoded"',
+      '${encoded.replaceFirst('Notes', 'Raw text')}":Text',
+      '${encoded.replaceFirst('body', 'other')}":Text',
+    ]) {
+      expect(recoverBetterbirdDescription(notes), notes);
+    }
+  });
+
+  test('unescapes only the note text, once', () {
+    const line = r'DESCRIPTION;ALTREP="cid:a;b":C:\\notes\nLine 2\; "quoted"';
+    final note = parseContentLine(line)!;
+    expect(note.parameter('ALTREP'), 'cid:a;b');
+    expect(note.value, 'C:\\notes\nLine 2; "quoted"');
+  });
+
+  test('an unterminated quoted parameter blocks a destructive edit', () async {
+    await _expectBlockedUpdate(
+      'notes',
+      withNotes('DESCRIPTION;ALTREP="data:text/html,Open:Notes'),
+    );
+  });
+
+  test('quoted parameter delimiters do not affect date parsing', () {
+    const line =
+        'DTSTART;X-OTHER="data:a;VALUE=DATE";TZID="Australia/Perth":'
+        '20270104T090000';
+    final date = parseDateLine(line)!;
+    expect(date.kind, ICalDateKind.zoned);
+    expect(date.tzid, 'Australia/Perth');
+    expect(date.value, '20270104T090000');
+  });
+
   test('refuses a legacy cache row with a nested component UID', () async {
     await _expectBlockedUpdate('location', '''BEGIN:VTODO
 UID:parent
@@ -246,6 +359,8 @@ END:VCALENDAR''',
 Future<({Task task, String body})> _editTitle(
   String todos, {
   bool legacyFirstOverride = false,
+  Task Function(Task task)? edit,
+  void Function(Task task)? checkSaved,
 }) async {
   final serverUrl = Uri.parse('https://example.com/');
   late String body;
@@ -304,10 +419,11 @@ END:VCALENDAR]]></c:calendar-data>
       : fetched;
   final updated = await service.updateTask(
     serverUrl: serverUrl,
-    task: task.copyWith(title: 'Edited'),
+    task: edit?.call(task) ?? task.copyWith(title: 'Edited'),
     username: 'demo',
     password: 'test',
   );
   expect(updated, isA<Success<Task>>());
+  checkSaved?.call((updated as Success<Task>).value);
   return (task: task, body: body);
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -78,6 +80,165 @@ void main() {
     username: 'demo',
     password: 'secret',
   );
+
+  Future<Result<bool>> isGone(TaskCollection collection) =>
+      service.collectionIsGone(
+        serverUrl: server,
+        collection: collection,
+        username: 'demo',
+        password: 'secret',
+      );
+
+  const collectionType = '<d:resourcetype><d:collection/></d:resourcetype>';
+  test('verifies a list with an authenticated depth-zero PROPFIND', () async {
+    respond = (_) => properties('/home/tasks/', collectionType);
+    expect((await isGone(list) as Success<bool>).value, isFalse);
+    final request = requests.single;
+    expect(request.method, 'PROPFIND');
+    expect(request.url, list.collectionUrl);
+    expect(request.followRedirects, isFalse);
+    expect(request.headers['depth'], '0');
+    expect(request.headers['authorization'], startsWith('Basic '));
+    expect(request.body, contains('resourcetype'));
+  });
+
+  test('only a direct 404 or 410 confirms a missing list', () async {
+    for (final status in [404, 410]) {
+      respond = (_) => http.Response('', status);
+      expect((await isGone(list) as Success<bool>).value, isTrue);
+    }
+    for (final response in [
+      http.Response('', 200),
+      http.Response('', 302, headers: {'location': '/gone/'}),
+      http.Response('', 401),
+      http.Response('', 403),
+      http.Response('', 405),
+      http.Response('<invalid', 207),
+      properties('/home/other/', collectionType),
+      properties('/home/tasks/', '<d:resourcetype/>'),
+      properties('/home/tasks/', collectionType, status: 404),
+    ]) {
+      respond = (_) => response;
+      expect(await isGone(list), isA<Failure<bool>>());
+    }
+  });
+
+  for (final stalled in ['headers', 'body']) {
+    testWidgets('aborts a PUT with stalled $stalled at one deadline', (
+      tester,
+    ) async {
+      final headers = Completer<http.StreamedResponse>();
+      final body = Completer<List<int>>();
+      final response = http.StreamedResponse(body.future.asStream(), 201);
+      final methods = <String>[];
+      var aborted = false;
+      service = HttpCalDavDiscoveryService(
+        requestTimeout: const Duration(milliseconds: 40),
+        client: MockClient.streaming((request, _) async {
+          methods.add(request.method);
+          final abort = (request as http.Abortable).abortTrigger!;
+          unawaited(abort.then((_) => aborted = true));
+          return headers.future;
+        }),
+      );
+
+      final result = create(list);
+      await tester.pump(const Duration(milliseconds: 30));
+      if (stalled == 'body') {
+        headers.complete(response);
+        await tester.pump();
+      }
+      expect(aborted, isFalse);
+      await tester.pump(const Duration(milliseconds: 10));
+      expect(aborted, isTrue);
+      final error = (await result as Failure<Task>).error;
+      expect(error.code, AppErrorCode.serverUnavailable);
+      expect(error.cause, isA<TimeoutException>());
+
+      // Even a client that ignores cancellation and later reports success
+      // cannot trigger a retry or a follow-up GET for a missing ETag.
+      if (!headers.isCompleted) headers.complete(response);
+      body.complete([]);
+      await tester.pump();
+      expect(methods, ['PUT']);
+    });
+  }
+
+  for (final status in [408, 429, 500, 503, null]) {
+    final label = status == null ? 'transport timeout' : 'HTTP $status';
+    test('treats $label as temporary without retry', () async {
+      respond = (_) {
+        if (status == null) throw TimeoutException('Timed out');
+        return http.Response('', status);
+      };
+      final existing = task.copyWith(
+        remoteUri: server.resolve('/home/old/item.ics'),
+        etag: '"v1"',
+        sourceCalendarData:
+            'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:item\r\n'
+            'SUMMARY:Local edit\r\nEND:VTODO\r\nEND:VCALENDAR\r\n',
+      );
+      Future<void> check<T>(Future<Result<T>> operation) async {
+        final error = (await operation as Failure<T>).error;
+        expect(error.code, AppErrorCode.serverUnavailable);
+        if (status == null) {
+          expect(error.cause, isA<TimeoutException>());
+        } else {
+          expect(error.message, contains('$status'));
+        }
+      }
+
+      await check(validate(server));
+      await check(discover(null));
+      await check(isGone(list));
+      await check(load(list));
+      await check(create(list));
+      await check(
+        service.updateTask(
+          serverUrl: server,
+          task: existing,
+          username: 'demo',
+          password: 'secret',
+        ),
+      );
+      await check(
+        service.deleteTask(
+          serverUrl: server,
+          task: existing,
+          username: 'demo',
+          password: 'secret',
+        ),
+      );
+      await check(
+        service.updateTaskCollection(
+          serverUrl: server,
+          collection: list,
+          username: 'demo',
+          password: 'secret',
+        ),
+      );
+      await check(
+        service.moveTask(
+          serverUrl: server,
+          task: existing,
+          destination: list,
+          username: 'demo',
+          password: 'secret',
+        ),
+      );
+      expect(requests.map((r) => r.method), [
+        'PROPFIND',
+        'PROPFIND',
+        'PROPFIND',
+        'REPORT',
+        'PUT',
+        'PUT',
+        'DELETE',
+        'PROPPATCH',
+        'MOVE',
+      ]);
+    });
+  }
 
   for (final status in [301, 302, 303, 307, 308]) {
     test('validates the CalDAV endpoint after a same-origin $status', () async {
@@ -172,6 +333,7 @@ void main() {
         isA<Failure<CalDavTaskCollectionDiscoveryResult>>(),
       );
       expect(await load(cachedList), isA<Failure<List<Task>>>());
+      expect(await isGone(cachedList), isA<Failure<bool>>());
       expect(await create(cachedList), isA<Failure<Task>>());
       expect(
         await service.updateTask(

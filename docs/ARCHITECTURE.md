@@ -366,6 +366,16 @@ Unsynced draft IDs stay unchanged. During the upgrade session the reminder
 service can replace pending notifications matching the old ID and payload.
 Previously overwritten data cannot be reconstructed from a missing row.
 
+Older builds can repopulate an upgraded cache with URL-only keys. On each
+open, SQLite checks for those keys. If both formats exist for one account
+and URL, the upgrade matches tasks by UID, keeps the account-scoped copy
+when both are synced and preserves a single outstanding edit with its own
+ETag. It remaps list references, preferences and conflict drafts and clears
+the affected lists' refresh markers. Incompatible identities or two pending
+copies roll back the transaction and stop startup. This repair sends no
+CalDAV requests. SQLite triggers reject older clients trying to insert the
+same resources again or change the status of an unresolved draft.
+
 Tasks retain both their desired list and their last confirmed server list.
 Changing the list of a pending create sends its first PUT to the new list.
 For an existing resource, sync issues a same-account MOVE with the source
@@ -375,6 +385,43 @@ the moved task pending without a usable ETag.
 If a retry suggests that a previous MOVE may already have succeeded, Orlin
 checks that the source is gone and that the destination has a strong tag,
 the same UID and equivalent unfolded calendar data before adopting it.
+
+When a REPORT encodes the account's `@` as `%40`, the MOVE destination
+uses that spelling for matching path segments shared with the source. A
+refused MOVE followed by a readable source with a changed ETag triggers
+review against the original list. The draft keeps the intended destination.
+A refusal alone does not establish that a list has disappeared. A blocked
+move stays available for retry while other tasks sync. Removed-list recovery
+will not recreate a task with a source in another list or an unresolved draft.
+
+**Servers without MOVE.** Some servers return 404 for an unsupported method.
+The [copy fallback](../lib/infrastructure/caldav/caldav_move_fallback.dart)
+requires a 404 or 405, a readable source in its known list with the expected
+strong ETag, and an OPTIONS response advertising PUT and DELETE while omitting
+MOVE. Only unscheduled tasks in the same account are eligible. A timeout,
+failed precondition or missing capability information cannot start a copy.
+
+1. Query the destination list to check for a UID or URL collision. Require
+   a 404 for the target resource. PUT the complete source GET body with
+   `If-None-Match: *`. Local edits remain queued.
+2. Require 201, a strong ETag and a consistent Location if returned. Save a
+   receipt in SQLite keyed to this task, both URLs, list, UID and versions.
+   A refresh hides only that exact intermediate copy. An existing identical
+   task without a receipt cannot authorise deleting a readable source.
+3. Read the destination and recheck the source. Compare the task, overrides,
+   alarms, time zones and extensions after unfolding. Allow the server to
+   regenerate list metadata and direct VTODO modification timestamps.
+   Recheck the local move and issue DELETE with the original `If-Match`.
+   Confirm that the source is gone before changing the local identity.
+4. A retry with a receipt verifies both resources again and can finish a
+   move interrupted after DELETE. A new local identity clears the receipt.
+   A changed source triggers conflict review. Ambiguous copies are left
+   intact for inspection.
+
+This sequence is non-atomic. A server that ignores DELETE preconditions
+can still lose an edit made between the final source GET and DELETE.
+An interrupted transfer can leave two server resources. Never remove one
+based solely on a matching UID, name or title.
 
 Suggested task identity fields:
 
@@ -515,7 +562,19 @@ Safe default:
   edit or failed verification triggers conflict recovery.
 - A changed ETag replaces a clean cached task even if the server clock is
   behind. The snapshot protects pending edits and unresolved conflicts.
-- A matching 409 or 412 saves the server version with the unsent local row in
+- After a version mismatch, the snapshot transaction compares the latest
+  local update with the fresh server copy. If the account, list, resource,
+  UID, recurrence instance and editable fields agree, it accepts the server
+  version and keeps local ordering. Empty and absent notes are equivalent.
+  Two completed copies retain the server completion time, since each client
+  generates its own timestamp. The transaction returns the matched update IDs
+  so sync can omit those warnings without issuing another PUT. Concurrent
+  edits are checked again inside the transaction.
+- A saved review that already appears to match triggers a fresh read on the
+  next sync even with an unchanged list token. Only a confirmed match clears
+  it. Creates, deletions and moves still awaiting relocation require review
+  if they conflict.
+- A remaining 409 or 412 saves the server version with the unsent local row in
   `tasks.conflict_data` inside the snapshot transaction. If the refresh or
   transaction fails, the queued edit survives. **Compare versions** in task
   details lets the user defer, accept the server copy or retry their changes
@@ -523,6 +582,8 @@ Safe default:
   A subsequent refresh can update the server version while retaining the
   local draft. A decision based on an older ETag requires a new review.
   Legacy review markers without a saved draft can clear on refresh.
+  The sync menu counts drafts in enabled accounts independently of the latest
+  sync result. Task filters, completion and dismissal do not hide that action.
 - Upload acknowledgement re-reads the current row in a transaction. A
   concurrent edit inherits the returned identity, source and ETag and stays
   queued. If a draft was deleted during creation, the returned server object
@@ -542,12 +603,19 @@ Safe default:
   manual sync resets it to pending and tries again, an automatic one does not (or
   it would fail on every pass). Timeouts, 5xx and authentication failures still
   stop the sync, because they may pass.
-- A list the server no longer returns is **never deleted automatically**. The sync
-  summary reports it (with how many tasks it holds and how many have unsynced
-  changes) and the UI asks the person: move its tasks to another list (they are
-  re-created there as pending creates, since the server has nothing to move) or
-  delete the list and its tasks from the device. An empty server answer is ignored
-  rather than read as "every list was removed". Neither choice contacts the server.
+- The CalDAV request itself establishes server availability. A 60-second
+  deadline covers response headers and body. HTTP 408, 429, 5xx and transport
+  failures leave work queued for a later sync. There is no connectivity probe
+  to a third party or immediate replay of a timed-out write.
+- A missing list is **never deleted automatically**. If no known list remains,
+  the IDs disagree with the URLs or any check fails, sync keeps the previous
+  snapshot. Otherwise an authenticated, same-origin depth-zero PROPFIND must
+  return HTTP 404 or 410 for each missing list. A missing property inside a
+  multistatus response cannot establish removal.
+- Only an explicit **Sync now** with successful results for every participating
+  account offers recovery. The dialog shows the task and unsynced change counts.
+  The person can defer, move the tasks to another list as pending creates or
+  remove the local copies. These choices make no immediate server requests.
 - Background: the app log is appended one write at a time; concurrent appends used
   to interleave and cut lines in half, hiding server error bodies.
 
@@ -703,16 +771,23 @@ read. These rules are covered by `test/infrastructure/caldav/`.
 - **The app's time-zone setting is display only.** Choosing System or UTC in
   settings changes how times are shown, never what is written: a UTC instant is
   the same whichever is chosen.
-- **`DUE` must match `DTSTART`.** RFC 5545 §3.8.2.3 requires a VTODO's `DUE` to
-  be the same kind as its `DTSTART` (date or date-time, UTC or local) and not
-  earlier. Orlin keeps the server's `DTSTART` while it is consistent with the
-  due; otherwise it replaces it with the due (a start date from another app
-  never makes Orlin's write invalid). `DURATION` is dropped when a due is
-  written, since the two must not appear together.
-- **A repeating task has a `DTSTART`.** §3.8.2.4 requires one with an `RRULE`.
-  When there is none, Orlin writes it equal to the due (as Apple Reminders
-  does). This is a deliberate small deviation: §3.8.2.3 says `DUE` must be
-  *later* than `DTSTART`, and equal is what clients accept in practice.
+- **A repeating task needs a start.** RFC 5545 §3.8.2.4 requires `DTSTART`
+  with `RRULE`. For a repeat without a deadline, the picker offers a first
+  day, defaulting to today. Weekly repeats start on a selected weekday.
+  SQLite stores this calendar day in `repeat_start_date` as UTC midnight,
+  and the writer emits `DTSTART;VALUE=DATE` without adding `DUE`. Timed
+  starts stay in the source. A missing start blocks that upload until the
+  user saves a start in Repeat. Other queued tasks can still sync.
+- **Deadlines must follow starts.** RFC 5545 §3.8.2.3 requires compatible
+  value types and a strictly later deadline. The existing fallback for a
+  task with a deadline can still write equal values. C07 tracks this gap.
+  Writing `DUE` excludes `DURATION`.
+- **Plain notes and alternate representations.** The parser finds separators
+  outside quoted parameters. A title edit retains the original `DESCRIPTION`
+  including `ALTREP`. Changing the note removes the old alternate rendering.
+  Cache version 3 repairs a known Betterbird HTML prefix only on clean rows
+  confirmed by the saved component and UID. The original source and ETag
+  stay intact and this repair queues no upload.
 - **`UNTIL` matches the start (§3.3.10).** A date-only start takes a `DATE`
   `UNTIL`; a UTC or zoned start takes a UTC one. The repeat picker stores the
   last day the user chose as a bare date (`UNTIL=20261225`). Sync turns it into

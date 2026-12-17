@@ -7,6 +7,7 @@ import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
 import 'package:orlin_tasks/features/tasks/data/sqlite_task_repository.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
 
 const _overrideFirst = '''BEGIN:VCALENDAR
@@ -99,6 +100,190 @@ void main() {
       manualOrder: manualOrder,
     );
   }
+
+  group('unfinished move copies', () {
+    const copiedTag = '"copied"';
+    late TaskCollection destination;
+    late Task pending;
+    late Task copy;
+    late Uri target;
+
+    setUp(() async {
+      await saveAccount();
+      final source = collection();
+      destination = source.copyWith(
+        collectionId: 'archive',
+        collectionUrl: source.collectionUrl.resolve('../archive/'),
+      );
+      final uri = source.collectionUrl.resolve('item.ics');
+      target = destination.collectionUrl.resolve('item.ics');
+      pending = task(
+        localId: uri.toString(),
+        uid: 'item',
+        title: 'Offline edit',
+      ).copyWith(
+        localId: calDavResourceId(source.accountId, uri),
+        collectionId: destination.collectionId,
+        remoteCollectionId: source.collectionId,
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      );
+      copy = pending.copyWith(
+        localId: calDavResourceId(source.accountId, target),
+        remoteUri: target,
+        remoteCollectionId: destination.collectionId,
+        etag: copiedTag,
+        title: 'Original',
+        syncStatus: TaskSyncStatus.synced,
+      );
+      await taskRepository.saveTaskCollection(source);
+      await taskRepository.saveTaskCollection(destination);
+      expect(await taskRepository.updateTask(pending), isA<Success<Task>>());
+    });
+
+    Future<void> record() async {
+      final result = await taskRepository.recordTaskCopy(
+        pending,
+        target,
+        copiedTag,
+      );
+      expect(result, isA<Success<void>>());
+    }
+
+    test('a receipt survives edits, rejection and restart', () async {
+      final before = await taskRepository.copiedTaskEtag(pending, target);
+      expect((before as Success<String?>).value, isNull);
+      for (final invalid in ['*', 'W/"weak"', '"a", "b"', 'unquoted']) {
+        expect(
+          await taskRepository.recordTaskCopy(pending, target, invalid),
+          isA<Failure<void>>(),
+        );
+      }
+      await record();
+      await record();
+      final edit = pending.copyWith(title: 'Edited again');
+      await taskRepository.updateTask(edit);
+      final rejected = edit.copyWith(syncStatus: TaskSyncStatus.syncError);
+      await taskRepository.updateTask(rejected);
+      final directory = Directory.systemTemp.createTempSync('orlin_move');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}${Platform.pathSeparator}tasks.sqlite';
+      database.raw.execute('VACUUM INTO ?', [path]);
+      final reopened = AppDatabase.open(path);
+      addTearDown(reopened.close);
+      final repo = SqliteTaskRepository(database: reopened);
+      final receipt = await repo.copiedTaskEtag(rejected, target);
+      expect((receipt as Success<String?>).value, copiedTag);
+      final other = await repo.copiedTaskEtag(
+        rejected,
+        target.resolve('other.ics'),
+      );
+      expect((other as Success<String?>).value, isNull);
+
+      final source = pending.copyWith(
+        collectionId: collection().collectionId,
+        title: 'Original',
+        syncStatus: TaskSyncStatus.synced,
+      );
+      final refresh = await repo.saveRemoteSnapshot(
+        collections: [collection(), destination],
+        tasks: [source, copy],
+      );
+      expect(refresh, isA<Success<void>>());
+      final rows = await repo.loadTasks() as Success<List<Task>>;
+      final saved = rows.value.single;
+      expect(saved.title, edit.title);
+      expect(saved.syncStatus, TaskSyncStatus.syncError);
+      expect(saved.localId, pending.localId);
+      await repo.updateTask(edit);
+      final result = await repo.applyUploadedTask(
+        submitted: edit,
+        uploaded: copy.copyWith(title: edit.title),
+      );
+      expect((result as Success<Task>).value.localId, copy.localId);
+      expect(reopened.raw.select('SELECT * FROM task_move_copies'), isEmpty);
+    });
+
+    test('a changed target surfaces and blocks automatic completion', () async {
+      await record();
+      final changed = copy.copyWith(title: 'Remote edit', etag: '"changed"');
+      await taskRepository.saveRemoteSnapshot(
+        collections: [destination],
+        tasks: [changed],
+      );
+      final rows = await taskRepository.loadTasks() as Success<List<Task>>;
+      expect(
+        rows.value.map((t) => t.title),
+        unorderedEquals([pending.title, changed.title]),
+      );
+      expect(
+        await taskRepository.copiedTaskEtag(pending, target),
+        isA<Failure<String?>>(),
+      );
+    });
+
+    test('local edits at the target block recording and resuming', () async {
+      final local = copy.copyWith(syncStatus: TaskSyncStatus.pendingUpdate);
+      await taskRepository.updateTask(local);
+      expect(
+        await taskRepository.recordTaskCopy(pending, target, copiedTag),
+        isA<Failure<void>>(),
+      );
+      await taskRepository.removeTask(local.localId);
+      await record();
+      await taskRepository.updateTask(local);
+      expect(
+        await taskRepository.copiedTaskEtag(pending, target),
+        isA<Failure<String?>>(),
+      );
+      await taskRepository.removeTask(pending.localId);
+      expect(database.raw.select('SELECT * FROM task_move_copies'), isEmpty);
+    });
+
+    test('only the current source and destination can record a copy', () async {
+      for (final stale in [
+        pending.copyWith(accountId: 'other'),
+        pending.copyWith(localId: 'other'),
+        pending.copyWith(uid: 'other'),
+        pending.copyWith(remoteUri: pending.remoteUri!.resolve('other.ics')),
+        pending.copyWith(etag: '"other"'),
+        pending.copyWith(collectionId: 'other'),
+      ]) {
+        expect(
+          await taskRepository.recordTaskCopy(stale, target, copiedTag),
+          isA<Failure<void>>(),
+        );
+      }
+      await record();
+      final changed = pending.copyWith(etag: '"new-source"');
+      await taskRepository.updateTask(changed);
+      final fresh = await taskRepository.copiedTaskEtag(changed, target);
+      expect((fresh as Success<String?>).value, isNull);
+      await taskRepository.updateTask(
+        changed.copyWith(syncStatus: TaskSyncStatus.syncConflict),
+      );
+      expect(
+        await taskRepository.recordTaskCopy(changed, target, copiedTag),
+        isA<Failure<void>>(),
+      );
+    });
+
+    test('a new confirmed href replaces only a stale receipt', () async {
+      await record();
+      final next = target.resolve('next.ics');
+      expect(
+        await taskRepository.recordTaskCopy(pending, next, '"next"'),
+        isA<Success<void>>(),
+      );
+      final old = await taskRepository.copiedTaskEtag(pending, target);
+      expect((old as Success<String?>).value, isNull);
+      final active = await taskRepository.copiedTaskEtag(pending, next);
+      expect((active as Success<String?>).value, '"next"');
+      expect(
+        await taskRepository.recordTaskCopy(pending, next, '"other"'),
+        isA<Failure<void>>(),
+      );
+    });
+  });
 
   test('snapshots and pending edits round-trip the source VTODO index', () async {
     await saveAccount();
@@ -763,6 +948,52 @@ void main() {
     expect(tasks.single.completedAt, isNull);
     expect(tasks.single.updatedAt, remoteStaleUpdatedAt);
     expect(tasks.single.etag, '"etag-1"');
+  });
+
+  test('a fresh parse corrects stale identity under the same ETag', () async {
+    await saveAccount();
+    final list = collection();
+    final master = task(
+      localId: 'series.ics',
+      uid: 'series',
+      title: 'Master',
+    ).copyWith(
+      sourceCalendarData: _overrideFirst,
+      sourceTodoIndex: 1,
+      remoteCollectionId: list.collectionId,
+    );
+
+    Future<void> refresh(Task remote) async {
+      final result = await taskRepository.saveRemoteSnapshot(
+        collections: [list],
+        tasks: [remote],
+      );
+      expect(result, isA<Success<void>>());
+    }
+
+    await refresh(master);
+    for (final stale in [
+      master.copyWith(title: 'Override', sourceTodoIndex: 0),
+      master.copyWith(uid: 'nested-uid'),
+      master.copyWith(remoteCollectionId: 'wrong-list'),
+    ]) {
+      expect(await taskRepository.updateTask(stale), isA<Success<Task>>());
+      await refresh(master);
+      final result = await taskRepository.loadTasks();
+      final corrected = (result as Success<List<Task>>).value.single;
+      expect(corrected.title, 'Master');
+      expect(corrected.uid, master.uid);
+      expect(corrected.sourceTodoIndex, 1);
+      expect(corrected.remoteCollectionId, list.collectionId);
+    }
+
+    // A marker-only snapshot has no fresh parse to replace the cached one.
+    await refresh(master.copyWith(clearSourceCalendarData: true, title: 'Stub'));
+    final result = await taskRepository.loadTasks();
+    final kept = (result as Success<List<Task>>).value.single;
+    expect(kept.title, 'Master');
+    expect(kept.sourceTodoIndex, 1);
+    expect(kept.sourceCalendarData, _overrideFirst);
   });
 
   test(

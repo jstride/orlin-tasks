@@ -463,14 +463,14 @@ class _MemoryTaskRepository implements TaskRepository {
   }
 
   @override
-  Future<Result<void>> saveRemoteSnapshot({
+  Future<Result<Set<String>>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   }) async {
     _tasks
       ..clear()
       ..addEntries(tasks.map((task) => MapEntry(task.localId, task)));
-    return const Success(null);
+    return const Success(<String>{});
   }
 
   @override

@@ -51,6 +51,23 @@ class TaskListRemovalService {
         .where((task) => task.collectionId == removed.collectionId)
         .toList(growable: false);
 
+    // A move into the missing list may still have its original on the
+    // server. Recreating it here would duplicate it and lose the validator.
+    if (tasks.any(
+      (task) =>
+          task.conflictDraft != null ||
+          (task.remoteCollectionId != null &&
+              task.remoteCollectionId != removed.collectionId),
+    )) {
+      return const Failure(
+        AppError(
+          code: AppErrorCode.syncConflict,
+          message:
+              'Resolve pending moves and conflicts before moving this list.',
+        ),
+      );
+    }
+
     final now = DateTime.now().toUtc();
     final created = <Task>[];
     for (final (index, task) in tasks.indexed) {
@@ -70,6 +87,7 @@ class TaskListRemovalService {
         dueIsDateOnly: task.dueIsDateOnly,
         reminderAt: task.reminderAt,
         recurrenceRule: task.recurrenceRule,
+        repeatStartDate: task.repeatStartDate,
         priority: task.priority,
         completedAt: task.completedAt,
         createdAt: task.createdAt,

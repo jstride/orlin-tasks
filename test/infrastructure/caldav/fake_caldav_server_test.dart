@@ -362,7 +362,9 @@ END:VCALENDAR
         username: 'demo',
         password: 'secret',
       );
-      expect((timeout as Failure<List<Task>>).error.message, contains('408'));
+      final error = (timeout as Failure<List<Task>>).error;
+      expect(error.code, AppErrorCode.serverUnavailable);
+      expect(error.message, contains('408'));
 
       server.fail(
         method: 'PROPFIND',

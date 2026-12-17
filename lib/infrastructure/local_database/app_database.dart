@@ -1,12 +1,19 @@
 import 'dart:io';
 
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
+import 'package:orlin_tasks/infrastructure/local_database/caldav_description_repair.dart';
+import 'package:orlin_tasks/infrastructure/local_database/caldav_identity_repair.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 class AppDatabase {
   AppDatabase._(this._database) {
-    _migrate();
+    try {
+      _migrate();
+    } on Object {
+      _database.close();
+      rethrow;
+    }
   }
 
   factory AppDatabase.open(String path) {
@@ -86,6 +93,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   due_at TEXT,
   reminder_at TEXT,
   recurrence_rule TEXT,
+  repeat_start_date TEXT,
   priority INTEGER,
   completed_at TEXT,
   created_at TEXT NOT NULL,
@@ -105,6 +113,31 @@ CREATE INDEX IF NOT EXISTS tasks_account_collection_index
 ON tasks(account_id, collection_id)
 ''')
       ..execute('''
+CREATE TABLE IF NOT EXISTS task_move_copies (
+  local_id TEXT PRIMARY KEY REFERENCES tasks(local_id) ON DELETE CASCADE,
+  account_id TEXT NOT NULL,
+  uid TEXT NOT NULL,
+  source_uri TEXT NOT NULL,
+  source_etag TEXT NOT NULL,
+  collection_id TEXT NOT NULL,
+  target_uri TEXT NOT NULL,
+  target_etag TEXT NOT NULL,
+  UNIQUE(account_id, target_uri)
+)
+''')
+      ..execute('''
+CREATE TRIGGER IF NOT EXISTS invalidate_task_move_copy AFTER UPDATE ON tasks
+WHEN OLD.sync_status IN ('pendingUpdate', 'syncError') AND (
+  NEW.sync_status NOT IN ('pendingUpdate', 'syncError') OR
+  NEW.account_id != OLD.account_id OR NEW.uid != OLD.uid OR
+  NEW.collection_id != OLD.collection_id OR NEW.remote_uri IS NOT OLD.remote_uri OR
+  NEW.etag IS NOT OLD.etag
+)
+BEGIN
+  DELETE FROM task_move_copies WHERE local_id = OLD.local_id;
+END
+''')
+      ..execute('''
 CREATE TABLE IF NOT EXISTS app_preferences (
   preference_key TEXT PRIMARY KEY,
   preference_value TEXT NOT NULL,
@@ -115,6 +148,7 @@ CREATE TABLE IF NOT EXISTS app_preferences (
     _addDueIsDateOnlyColumn();
     _addColumnIfMissing('tasks', 'reminder_at', 'TEXT');
     _addColumnIfMissing('tasks', 'recurrence_rule', 'TEXT');
+    _addColumnIfMissing('tasks', 'repeat_start_date', 'TEXT');
     _addColumnIfMissing('tasks', 'priority', 'INTEGER');
     _addColumnIfMissing('tasks', 'manual_order', 'INTEGER');
     _addColumnIfMissing('tasks', 'source_calendar_data', 'TEXT');
@@ -132,13 +166,33 @@ CREATE TABLE IF NOT EXISTS app_preferences (
       "TEXT NOT NULL DEFAULT 'synced'",
     );
     _addColumnIfMissing('accounts', 'is_enabled', 'INTEGER NOT NULL DEFAULT 1');
+    if (_database.userVersion > 3) return;
     _scopeRemoteIdsToAccounts();
+    if (_database.userVersion == 2) {
+      _database.execute('BEGIN IMMEDIATE');
+      try {
+        repairCalDavDescriptions(_database);
+        _database
+          ..userVersion = 3
+          ..execute('COMMIT');
+      } on Object {
+        _database.execute('ROLLBACK');
+        rethrow;
+      }
+    }
   }
 
   /// Older databases keyed remote rows by href alone. Move all references
   /// together so an interrupted upgrade cannot strand a pending edit.
   void _scopeRemoteIdsToAccounts() {
-    if (_database.userVersion >= 1) return;
+    final version = _database.userVersion;
+    if (version >= 2 &&
+        _database.select('''
+SELECT 1 FROM task_collections WHERE collection_id = collection_url
+UNION ALL SELECT 1 FROM tasks WHERE local_id = remote_uri LIMIT 1
+''').isEmpty) {
+      return;
+    }
     _database.execute('BEGIN IMMEDIATE');
     try {
       _database.execute('PRAGMA defer_foreign_keys = ON');
@@ -165,6 +219,7 @@ WHERE local_id = remote_uri AND (reminder_at IS NOT NULL OR due_at IS NOT NULL)
         for (final row in reminders)
           row['scoped_id'] as String: row['local_id'] as String,
       });
+      consolidateTaskAliases(_database);
 
       // A previous collision may have overwritten one account's list while
       // leaving its tasks. Recover a list for those tasks without copying the
@@ -172,7 +227,7 @@ WHERE local_id = remote_uri AND (reminder_at IS NOT NULL OR due_at IS NOT NULL)
       _database
         ..execute(
           '''
-INSERT INTO task_collections (collection_id, account_id, display_name, collection_url)
+INSERT OR IGNORE INTO task_collections (collection_id, account_id, display_name, collection_url)
 SELECT DISTINCT t.account_id || ? || c.collection_id, t.account_id, 'Tasks', c.collection_url
 FROM tasks t JOIN task_collections c ON t.collection_id = c.collection_id
 WHERE c.collection_id = c.collection_url AND t.account_id != c.account_id
@@ -188,6 +243,18 @@ WHERE collection_id IN (
 ''',
           [calDavIdSeparator],
         )
+        ..execute(
+          '''
+UPDATE tasks SET remote_collection_id = account_id || ? || remote_collection_id
+WHERE remote_collection_id IN (
+  SELECT collection_id FROM task_collections WHERE collection_id = collection_url
+)
+''',
+          [calDavIdSeparator],
+        );
+      consolidateListAliases(_database);
+      remapConflictDrafts(_database, renamed);
+      _database
         ..execute(
           '''
 UPDATE task_collections SET collection_id = account_id || ? || collection_id
@@ -206,7 +273,7 @@ WHERE local_id = remote_uri
         // best evidence of the original list until a fresh server read.
         ..execute('''
 UPDATE tasks SET remote_collection_id = collection_id
-WHERE remote_uri IS NOT NULL AND sync_status = 'synced'
+WHERE remote_uri IS NOT NULL AND sync_status = 'synced' AND remote_collection_id IS NULL
 ''');
 
       // Both single-list and multi-list settings use newline-delimited IDs.
@@ -219,7 +286,11 @@ WHERE preference_key IN (
 ''');
       for (final row in preferences) {
         final old = row['preference_value'] as String;
-        final next = old.split('\n').map((id) => renamed[id] ?? id).join('\n');
+        final next = old
+            .split('\n')
+            .map((id) => renamed[id] ?? id)
+            .toSet()
+            .join('\n');
         if (next != old) {
           _database.execute(
             'UPDATE app_preferences SET preference_value = ? WHERE preference_key = ?',
@@ -227,9 +298,9 @@ WHERE preference_key IN (
           );
         }
       }
-      _database
-        ..userVersion = 1
-        ..execute('COMMIT');
+      guardScopedIdentities(_database);
+      if (version < 2) _database.userVersion = 2;
+      _database.execute('COMMIT');
     } on Object {
       _database.execute('ROLLBACK');
       rethrow;

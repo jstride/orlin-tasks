@@ -31,6 +31,7 @@ import 'package:orlin_tasks/features/account_setup/application/account_setup_sta
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_models.dart';
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_service.dart';
+import 'package:orlin_tasks/features/tasks/application/repeat_start.dart';
 import 'package:orlin_tasks/features/tasks/application/task_list_removal_service.dart';
 import 'package:orlin_tasks/features/tasks/application/task_sync_service.dart';
 import 'package:orlin_tasks/features/tasks/domain/quick_add_parser.dart';
@@ -325,7 +326,7 @@ class ContentWidthConstraint extends StatelessWidget {
 }
 
 const Map<int, String> _priorityLabels = {1: 'High', 5: 'Medium', 9: 'Low'};
-const String _dialogCancelledString = '__orlin_cancelled__';
+typedef _RepeatChoice = ({String? rule, DateTime? start});
 const String _dialogClearedString = '__orlin_cleared__';
 const int _dialogCancelledPriority = -1000;
 const int _dialogClearedPriority = -1;
@@ -596,8 +597,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _isSyncing = false;
   bool _syncAgainAfterCurrent = false;
 
-  /// Lists already asked about this session, so a periodic sync does not put
-  /// the same question up again after "Decide later".
+  /// Avoid repeating the question this session after "Decide later".
   final Set<String> _askedAboutRemovedListIds = {};
   bool _notificationsRehydrated = false;
   DateTime? _lastSyncedAt;
@@ -607,6 +607,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Timer? _periodicRefreshTimer;
   bool _initialSyncScheduled = false;
   bool _loggedThemeSnapshot = false;
+
+  FutureProvider<CachedHomeData> get _homeDataProvider =>
+      widget.accounts == null && widget.account != null
+      ? cachedHomeDataProvider(widget.account!.accountId)
+      : cachedAccountsHomeDataProvider(widget.allAccounts);
 
   @override
   void dispose() {
@@ -646,9 +651,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _todayChipSnapshotCollectionIds = null;
     });
 
-    final homeData = widget.accounts == null && widget.account != null
-        ? ref.watch(cachedHomeDataProvider(widget.account!.accountId))
-        : ref.watch(cachedAccountsHomeDataProvider(accounts));
+    final homeData = ref.watch(_homeDataProvider);
     final dateTimePreferences =
         ref.watch(dateTimePreferencesControllerProvider).value ??
         const AppDateTimePreferences();
@@ -708,6 +711,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               _rehydrateNotifications(data.tasks, value, dateTimeFormatter);
             }
             _scheduleSyncStateFromTasks(data.tasks);
+            final reviews = data.tasksToReview(accounts);
             final hiddenCollectionIds =
                 listVisibilityPreferences.hiddenCollectionIds;
             final filteredCollections = data.collections
@@ -897,7 +901,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onTaskNotesEdited: _updateTaskNotes,
               onTaskCompletionToggled: _toggleTaskCompletion,
               onTaskDeleted: _deleteTask,
-              onSync: _syncNow,
+              onSync: () => _syncNow(source: 'task retry'),
               isSyncing: _isSyncing,
               onTodayChipFilterToggled: (collectionId) =>
                   _toggleTodayListFilter(
@@ -1032,7 +1036,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               selectedDestination: _destination,
               onDestinationSelected: _selectDestination,
               syncState: syncState,
-              onSyncNow: () => _syncNow(source: 'manual', showSnackBar: true),
+              review: reviews.isEmpty
+                  ? null
+                  : (
+                      count: reviews.length,
+                      open: () =>
+                          _reviewTasks(reviews, data, dateTimeFormatter),
+                    ),
+              onSyncNow: _syncFromMenu,
               onOpenSyncSettings: _openSyncDetails,
               onAddPressed: openNewTask,
               child: content,
@@ -1043,7 +1054,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             selectedDestination: _destination,
             onDestinationSelected: _selectDestination,
             syncState: syncState,
-            onSyncNow: () => _syncNow(source: 'manual', showSnackBar: true),
+            onSyncNow: _syncFromMenu,
             onOpenSyncSettings: _openSyncDetails,
             onAddPressed: _showAddTaskUnavailable,
             child: const _HomeError(
@@ -1055,7 +1066,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             selectedDestination: _destination,
             onDestinationSelected: _selectDestination,
             syncState: syncState,
-            onSyncNow: () => _syncNow(source: 'manual', showSnackBar: true),
+            onSyncNow: _syncFromMenu,
             onOpenSyncSettings: _openSyncDetails,
             onAddPressed: _showAddTaskUnavailable,
             child: Center(
@@ -1067,6 +1078,58 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         );
       },
+    );
+  }
+
+  Future<void> _reviewTasks(
+    List<Task> tasks,
+    CachedHomeData data,
+    AppDateTimeFormatter formatter,
+  ) async {
+    final selected = tasks.length == 1
+        ? tasks.single
+        : await showDialog<Task>(
+            context: context,
+            builder: (context) => AlertDialog(
+              scrollable: true,
+              title: const Text('Tasks to review'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final task in tasks)
+                    ListTile(
+                      title: Text(task.title),
+                      subtitle: Text([
+                        if (_accountForTask(task) case final account?)
+                          account.displayName,
+                        for (final list in data.collections)
+                          if (list.collectionId == task.collectionId &&
+                              list.accountId == task.accountId)
+                            list.displayName,
+                      ].join(' · ')),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(OrlinRadii.md),
+                      ),
+                      trailing: const Icon(Symbols.chevron_right),
+                      onTap: () => Navigator.pop(context, task),
+                    ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Decide later'),
+                ),
+              ],
+            ),
+          );
+    if (!mounted || selected == null) return;
+    await _compareTaskVersions(
+      context: context,
+      ref: ref,
+      server: selected,
+      dateTimeFormatter: formatter,
+      onRetrySync: () => _syncNow(source: 'task retry'),
     );
   }
 
@@ -1477,6 +1540,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               dueIsDateOnly: result.dueIsDateOnly,
               reminderAt: result.reminderAt,
               recurrenceRule: result.recurrenceRule,
+              repeatStartDate: result.repeatStartDate,
               priority: result.priority,
               createdAt: now,
               updatedAt: now,
@@ -1495,14 +1559,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               reminderAt: result.reminderAt,
               clearReminderAt: result.reminderAt == null,
               recurrenceRule: result.recurrenceRule,
+              repeatStartDate: result.repeatStartDate,
               clearRecurrenceRule: result.recurrenceRule == null,
               priority: result.priority,
               clearPriority: result.priority == null,
               updatedAt: now,
               clearLastSyncedAt: true,
-              syncStatus: task.syncStatus == TaskSyncStatus.pendingCreate
-                  ? TaskSyncStatus.pendingCreate
-                  : TaskSyncStatus.pendingUpdate,
+              syncStatus: task.syncStatusAfterEdit,
             ),
           );
 
@@ -1727,9 +1790,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         transform(task).copyWith(
           updatedAt: now,
           clearLastSyncedAt: true,
-          syncStatus: task.syncStatus == TaskSyncStatus.pendingCreate
-              ? TaskSyncStatus.pendingCreate
-              : TaskSyncStatus.pendingUpdate,
+          syncStatus: task.syncStatusAfterEdit,
         ),
       );
     }
@@ -2006,11 +2067,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 : latest.reminderAt,
             updatedAt: movedGroup ? saveTime : latest.updatedAt,
             clearLastSyncedAt: movedGroup,
-            syncStatus: !movedGroup
-                ? latest.syncStatus
-                : latest.syncStatus == TaskSyncStatus.pendingCreate
-                ? TaskSyncStatus.pendingCreate
-                : TaskSyncStatus.pendingUpdate,
+            syncStatus: movedGroup
+                ? latest.syncStatusAfterEdit
+                : latest.syncStatus,
           )
         else if (candidate.manualOrder != index)
           candidate.copyWith(manualOrder: index),
@@ -2061,23 +2120,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     Task task, {
     required AppDateTimeFormatter dateTimeFormatter,
   }) async {
-    final result = await _showPickerSurface<String?>(
+    final result = await _showPickerSurface<_RepeatChoice>(
       context: context,
       builder: (context) => _RepeatPickerDialog(
         taskTitle: task.title,
         initialValue: task.recurrenceRule,
+        startDate: task.dueAt == null
+            ? editableRepeatStart(
+                task,
+                today: dateTimeFormatter.displayDateTime(DateTime.now()),
+              )
+            : null,
         dueWeekday: _dueSortKey(task)?.weekday,
         dateTimeFormatter: dateTimeFormatter,
       ),
     );
-    if (!mounted || result == _dialogCancelledString) {
+    if (!mounted || result == null) {
       return;
     }
 
     await _updateTaskFromDetail(
       task.copyWith(
-        recurrenceRule: result == _dialogClearedString ? null : result,
-        clearRecurrenceRule: result == _dialogClearedString,
+        recurrenceRule: result.rule,
+        repeatStartDate: result.start,
+        clearRecurrenceRule: result.rule == null,
       ),
       source: 'update-repeat',
     );
@@ -2147,9 +2213,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       taskToSave.copyWith(
         updatedAt: now,
         clearLastSyncedAt: true,
-        syncStatus: taskToSave.syncStatus == TaskSyncStatus.pendingCreate
-            ? TaskSyncStatus.pendingCreate
-            : TaskSyncStatus.pendingUpdate,
+        syncStatus: taskToSave.syncStatusAfterEdit,
       ),
     );
 
@@ -2291,6 +2355,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       dueIsDateOnly: task.dueIsDateOnly,
       reminderAt: task.reminderAt,
       recurrenceRule: task.recurrenceRule,
+      repeatStartDate: task.repeatStartDate,
       priority: task.priority,
       createdAt: now,
       updatedAt: now,
@@ -2700,9 +2765,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         clearCompletedAt: !isCompleting,
         updatedAt: now,
         clearLastSyncedAt: true,
-        syncStatus: task.syncStatus == TaskSyncStatus.pendingCreate
-            ? TaskSyncStatus.pendingCreate
-            : TaskSyncStatus.pendingUpdate,
+        syncStatus: task.syncStatusAfterEdit,
       ),
     );
 
@@ -2786,8 +2849,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  Future<void> _syncFromMenu() {
+    final retry = ref.read(syncStatusProvider) is FailedSyncState;
+    return _syncNow(source: retry ? 'retry' : 'manual');
+  }
+
   Future<void> _syncNow({
-    String source = 'manual',
+    required String source,
     bool showSnackBar = true,
     List<CalDavAccount>? accounts,
   }) async {
@@ -2964,7 +3032,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           );
       if (showSnackBar && !isPersistent) {
-        _showTransientSyncFailureSnackBar();
+        _showTransientSyncFailureSnackBar(switch (firstErrorCode) {
+          AppErrorCode.localCacheError ||
+          AppErrorCode.serverUnavailable => firstErrorMessage,
+          AppErrorCode.taskCollectionNotFound =>
+            'CalDAV returned no task lists. Your saved lists have been kept.',
+          _ => 'Sync failed. Check your server connection.',
+        });
       }
     } else {
       _lastSyncedAt = now;
@@ -2987,6 +3061,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   summaries.firstWhere((summary) => summary.hasWarnings),
                 ),
                 isPersistent: false,
+                conflictsOnly: summaries.every((s) => s.rejected.isEmpty),
                 lastSyncedAt: _lastSyncedAt,
               ),
             );
@@ -2995,10 +3070,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
     }
 
-    for (final item in syncResults) {
-      if (item.result case Success(value: final summary)
-          when summary.removedLists.isNotEmpty && mounted) {
-        await _resolveRemovedLists(item.account, summary.removedLists);
+    // Only an explicit Sync now with a complete result across accounts
+    // should offer to move or discard a confirmed missing list.
+    if (source == 'manual' && failedAccounts.isEmpty) {
+      for (final item in syncResults) {
+        if (item.result case Success(value: final summary)
+            when summary.removedLists.isNotEmpty && mounted) {
+          await _resolveRemovedLists(item.account, summary.removedLists);
+        }
       }
     }
 
@@ -3155,8 +3234,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (summary.warnings.isEmpty) {
       final first = summary.rejected.first;
       final more = summary.rejected.length - 1;
-      return 'Sync completed with warnings. "${first.taskTitle}" could not be '
-          'uploaded: the server no longer accepts changes to its list.'
+      return '"${first.taskTitle}" · ${first.message}'
           '${more <= 0 ? '' : ' +$more more.'}';
     }
     final firstWarning = summary.warnings.first;
@@ -3177,6 +3255,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   void _showSyncSuccessSnackBar() {
+    final home = ref.read(_homeDataProvider).value;
+    final reviewCount = home?.tasksToReview(widget.allAccounts).length ?? 0;
     final colorScheme = Theme.of(context).colorScheme;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -3189,7 +3269,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         showCloseIcon: true,
         closeIconColor: colorScheme.onInverseSurface,
         content: Text(
-          'Synced.',
+          reviewCount == 0 ? 'Synced.' : _reviewCountLabel(reviewCount),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(color: colorScheme.onInverseSurface),
@@ -3198,7 +3278,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  void _showTransientSyncFailureSnackBar() {
+  void _showTransientSyncFailureSnackBar(String message) {
     final colorScheme = Theme.of(context).colorScheme;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -3213,8 +3293,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         showCloseIcon: true,
         closeIconColor: colorScheme.onInverseSurface,
         content: Text(
-          'Sync failed. Check your server connection.',
-          maxLines: 1,
+          message,
+          maxLines: 3,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(color: colorScheme.onInverseSurface),
         ),
@@ -3240,13 +3320,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   bool _isUserInitiatedSyncSource(String source) {
-    return source == 'manual' || source == 'retry';
+    return source == 'manual' || source == 'retry' || source == 'task retry';
   }
 
   bool _isPersistentSyncFailure(AppErrorCode? code) {
     return switch (code) {
       AppErrorCode.authenticationFailed ||
-      AppErrorCode.serverUnavailable ||
       AppErrorCode.unsupportedServer => true,
       _ => false,
     };
@@ -3304,12 +3383,15 @@ class _CompactHeaderSyncScope extends InheritedWidget {
       oldWidget.syncAction != syncAction;
 }
 
+typedef _SyncReview = ({int count, VoidCallback open});
+
 class _HomeScaffold extends StatelessWidget {
   const _HomeScaffold({
     required this.isCompact,
     required this.selectedDestination,
     required this.onDestinationSelected,
     required this.syncState,
+    this.review,
     required this.onSyncNow,
     required this.onOpenSyncSettings,
     required this.onAddPressed,
@@ -3321,6 +3403,7 @@ class _HomeScaffold extends StatelessWidget {
   final _HomeDestination selectedDestination;
   final ValueChanged<_HomeDestination> onDestinationSelected;
   final SyncState syncState;
+  final _SyncReview? review;
   final VoidCallback onSyncNow;
   final VoidCallback onOpenSyncSettings;
   final VoidCallback onAddPressed;
@@ -3340,6 +3423,7 @@ class _HomeScaffold extends StatelessWidget {
                   key: const ValueKey('compact-header-sync-glance'),
                   child: _SyncGlance(
                     syncState: syncState,
+                    review: review,
                     tooltipBelow: true,
                     onSyncNow: onSyncNow,
                     onOpenSyncSettings: onOpenSyncSettings,
@@ -3353,6 +3437,7 @@ class _HomeScaffold extends StatelessWidget {
                     selectedDestination: selectedDestination,
                     onDestinationSelected: onDestinationSelected,
                     syncState: syncState,
+                    review: review,
                     onSyncNow: onSyncNow,
                     onOpenSyncSettings: onOpenSyncSettings,
                     onAddPressed: onAddPressed,
@@ -3437,6 +3522,7 @@ class _TaskEditorResult {
     required this.dueIsDateOnly,
     required this.reminderAt,
     required this.recurrenceRule,
+    required this.repeatStartDate,
     required this.priority,
   });
 
@@ -3447,6 +3533,7 @@ class _TaskEditorResult {
   final bool dueIsDateOnly;
   final DateTime? reminderAt;
   final String? recurrenceRule;
+  final DateTime? repeatStartDate;
   final int? priority;
 }
 
@@ -3482,6 +3569,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   late final TextEditingController _notesController;
   late String _collectionId;
   String? _recurrenceRule;
+  DateTime? _repeatStartDate;
   int? _priority;
   bool _readDueFromTitle = true;
   QuickAddReading? _typedDue;
@@ -3524,6 +3612,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
         _validInitialCollectionId() ??
         widget.collections.first.collectionId;
     _recurrenceRule = task?.recurrenceRule;
+    _repeatStartDate = task?.repeatStartDate;
     _priority = task?.priority;
   }
 
@@ -3878,20 +3967,30 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   }
 
   Future<void> _showRecurrenceMenu() async {
-    final result = await _showPickerSurface<String?>(
+    final result = await _showPickerSurface<_RepeatChoice>(
       context: context,
       builder: (context) => _RepeatPickerDialog(
         taskTitle: _typedDue?.title ?? _titleController.text.trim(),
         initialValue: _recurrenceRule,
+        startDate: _dueAt == null
+            ? _repeatStartDate ??
+                editableRepeatStart(
+                  widget.initialTask,
+                  today: widget.dateTimeFormatter.displayDateTime(
+                    DateTime.now(),
+                  ),
+                )
+            : null,
         dueWeekday: _dueWeekday(),
         dateTimeFormatter: widget.dateTimeFormatter,
       ),
     );
-    if (!mounted || result == _dialogCancelledString) {
+    if (!mounted || result == null) {
       return;
     }
     setState(() {
-      _recurrenceRule = result == _dialogClearedString ? null : result;
+      _recurrenceRule = result.rule;
+      _repeatStartDate = result.start;
     });
   }
 
@@ -3916,7 +4015,9 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
       return;
     }
 
-    final description = _notesController.text.trim();
+    final description = _notesController.text == widget.initialTask?.description
+        ? _notesController.text
+        : _notesController.text.trim();
     Navigator.of(context).pop(
       _TaskEditorResult(
         title: _typedDue?.title ?? _titleController.text.trim(),
@@ -3926,6 +4027,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
         dueIsDateOnly: _dueIsDateOnly,
         reminderAt: _parseDateTime(_reminderController.text),
         recurrenceRule: _recurrenceRule,
+        repeatStartDate: _dueAt == null ? _repeatStartDate : null,
         priority: _priority,
       ),
     );
@@ -4161,6 +4263,7 @@ Task _mergeDetailEdit({
     ),
     'update-repeat' => latest.copyWith(
       recurrenceRule: edited.recurrenceRule,
+      repeatStartDate: edited.repeatStartDate,
       clearRecurrenceRule: edited.recurrenceRule == null,
     ),
     'update-reminder' => latest.copyWith(
@@ -5333,6 +5436,7 @@ class _RepeatPickerDialog extends StatefulWidget {
     required this.dateTimeFormatter,
     this.initialValue,
     this.dueWeekday,
+    this.startDate,
   });
 
   final String taskTitle;
@@ -5345,6 +5449,7 @@ class _RepeatPickerDialog extends StatefulWidget {
   /// no due date. A weekly repeat with no days chosen yet starts on this day, so
   /// "Weekly" on a Friday task repeats on Fridays.
   final int? dueWeekday;
+  final DateTime? startDate;
 
   @override
   State<_RepeatPickerDialog> createState() => _RepeatPickerDialogState();
@@ -5375,6 +5480,13 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
   final Set<String> _weekdays = {};
   _RepeatEnd _repeatEnd = _RepeatEnd.never;
   DateTime? _endDate;
+  late DateTime? _startDate = widget.startDate;
+
+  DateTime? get _firstDay {
+    final day = _startDate;
+    if (day == null || _frequency == null) return null;
+    return _frequency == 'WEEKLY' ? firstRepeatDay(day, _weekdays) : day;
+  }
 
   @override
   void initState() {
@@ -5397,9 +5509,7 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       );
     }
     if (_weekdays.isEmpty) {
-      // With a due date, repeat on its weekday; without one there is no day to
-      // follow, so Monday as before.
-      final dueWeekday = widget.dueWeekday;
+      final dueWeekday = widget.dueWeekday ?? _startDate?.weekday;
       _weekdays.add(
         dueWeekday != null && dueWeekday >= 1 && dueWeekday <= 7
             ? _canonicalWeekdayOrder[dueWeekday - 1]
@@ -5430,14 +5540,16 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
         TextButton(
-          onPressed: () =>
-              Navigator.of(context).pop(_dialogCancelledString),
+          onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
         const SizedBox(width: 8),
         FilledButton(
           onPressed: _isValid
-              ? () => Navigator.of(context).pop(_buildRule())
+              ? () => Navigator.of(context).pop<_RepeatChoice>((
+                  rule: _buildRule(),
+                  start: _firstDay,
+                ))
               : null,
           child: const Text('Save'),
         ),
@@ -5482,6 +5594,8 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
                   occurrenceController: _occurrenceController,
                   selectedWeekdays: _weekdays,
                   repeatEnd: _repeatEnd,
+                  startDate: _firstDay,
+                  onStartDatePressed: _pickStartDate,
                   endDate: _endDate,
                   dateTimeFormatter: widget.dateTimeFormatter,
                   onIntervalChanged: (_) => setState(() {}),
@@ -5507,7 +5621,9 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
     }
     return switch (_repeatEnd) {
       _RepeatEnd.never => true,
-      _RepeatEnd.onDate => _endDate != null,
+      _RepeatEnd.onDate => _endDate != null &&
+          (_firstDay == null ||
+              !DateUtils.dateOnly(_firstDay!).isAfter(_endDate!)),
       _RepeatEnd.after =>
         _positiveRuleNumber(_occurrenceController.text) != null,
     };
@@ -5521,23 +5637,43 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
     });
   }
 
-  Future<void> _pickEndDate() async {
-    final now = DateUtils.dateOnly(DateTime.now());
+  Future<void> _pickStartDate() async {
+    final first = _firstDay!;
     final selected = await showDatePicker(
       context: context,
-      initialDate: _endDate ?? now,
+      initialDate: first,
+      firstDate: DateTime(first.year - 20),
+      lastDate: DateTime(first.year + 20, 12, 31),
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      _startDate = DateTime.utc(selected.year, selected.month, selected.day);
+      if (_weekdays.length == 1) {
+        _weekdays
+          ..clear()
+          ..add(_canonicalWeekdayOrder[selected.weekday - 1]);
+      }
+    });
+  }
+
+  Future<void> _pickEndDate() async {
+    final now = DateUtils.dateOnly(_firstDay ?? DateTime.now());
+    final initial = _endDate ?? now;
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: initial.isBefore(now) ? now : initial,
       firstDate: now,
-      lastDate: DateTime(now.year + 20, 12, 31),
+      lastDate: DateTime(math.max(now.year + 20, initial.year), 12, 31),
     );
     if (selected != null && mounted) {
       setState(() => _endDate = DateUtils.dateOnly(selected));
     }
   }
 
-  String _buildRule() {
+  String? _buildRule() {
     final frequency = _frequency;
     if (frequency == null) {
-      return _dialogClearedString;
+      return null;
     }
     final parts = <String>['FREQ=$frequency'];
     final interval = _positiveRuleNumber(_intervalController.text)!;
@@ -6980,6 +7116,8 @@ class _RepeatDetails extends StatelessWidget {
     required this.occurrenceController,
     required this.selectedWeekdays,
     required this.repeatEnd,
+    required this.startDate,
+    required this.onStartDatePressed,
     required this.endDate,
     required this.dateTimeFormatter,
     required this.onIntervalChanged,
@@ -6994,6 +7132,8 @@ class _RepeatDetails extends StatelessWidget {
   final TextEditingController occurrenceController;
   final Set<String> selectedWeekdays;
   final _RepeatEnd repeatEnd;
+  final DateTime? startDate;
+  final VoidCallback onStartDatePressed;
   final DateTime? endDate;
   final AppDateTimeFormatter dateTimeFormatter;
   final ValueChanged<String> onIntervalChanged;
@@ -7049,6 +7189,17 @@ class _RepeatDetails extends StatelessWidget {
               Text(unit),
             ],
           ),
+          if (startDate case final date?) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const ValueKey('repeat-start-date-button'),
+              icon: const Icon(Symbols.calendar_today),
+              label: Text(
+                'Starts ${dateTimeFormatter.formatRepeatStart(date)}',
+              ),
+              onPressed: onStartDatePressed,
+            ),
+          ],
           if (frequency == 'WEEKLY') ...[
             const SizedBox(height: 16),
             Text(
@@ -14498,15 +14649,14 @@ class _AccountSyncStatusLine extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final isPaused = !account.isEnabled;
-    final isFailed = !isPaused && syncState is FailedSyncState;
     final persistentFailureReason = switch (syncState) {
       FailedSyncState(:final reason, isPersistent: true) when !isPaused =>
         reason,
       _ => null,
     };
-    final contentColor = isFailed
-        ? colorScheme.error
-        : colorScheme.onSurfaceVariant;
+    final contentColor = isPaused
+        ? colorScheme.onSurfaceVariant
+        : _syncStateColor(context, syncState);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -15072,12 +15222,14 @@ class _SettingsPanel extends StatelessWidget {
 class _SyncGlance extends StatefulWidget {
   const _SyncGlance({
     required this.syncState,
+    required this.review,
     required this.tooltipBelow,
     required this.onSyncNow,
     required this.onOpenSyncSettings,
   });
 
   final SyncState syncState;
+  final _SyncReview? review;
   final bool tooltipBelow;
   final VoidCallback onSyncNow;
   final VoidCallback onOpenSyncSettings;
@@ -15104,8 +15256,10 @@ class _SyncGlanceState extends State<_SyncGlance>
   void didUpdateWidget(covariant _SyncGlance oldWidget) {
     super.didUpdateWidget(oldWidget);
     _updateAnimation();
-    if (oldWidget.syncState != widget.syncState) {
+    if (oldWidget.syncState != widget.syncState ||
+        oldWidget.review?.count != widget.review?.count) {
       _hidePopover();
+      _hideTooltip();
     }
   }
 
@@ -15127,11 +15281,10 @@ class _SyncGlanceState extends State<_SyncGlance>
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final isFailed = widget.syncState is FailedSyncState;
-    final iconColor = isFailed
-        ? colorScheme.error
-        : colorScheme.onSurfaceVariant;
-    final icon = _syncStateIcon(widget.syncState);
-    final detail = _syncStateDetailLabel(widget.syncState);
+    final iconColor = _syncStateColor(context, widget.syncState);
+    final review = widget.review;
+    final icon = _syncStateIcon(widget.syncState, review: review);
+    final detail = _syncStateDetailLabel(widget.syncState, review: review);
     final iconWidget = Icon(
       icon,
       size: 20,
@@ -15166,7 +15319,16 @@ class _SyncGlanceState extends State<_SyncGlance>
             _hideTooltip();
             _togglePopover();
           },
-          icon: _syncGlyph(animatedIcon, isFailed, colorScheme),
+          icon: review == null
+              ? _syncGlyph(animatedIcon, isFailed, colorScheme)
+              : Badge.count(
+                  key: const ValueKey('sync-review-count'),
+                  count: review.count,
+                  maxCount: 99,
+                  backgroundColor: _orlinColorsFor(context).warning,
+                  textColor: _orlinColorsFor(context).onWarning,
+                  child: animatedIcon,
+                ),
         ),
       ),
     );
@@ -15263,6 +15425,11 @@ class _SyncGlanceState extends State<_SyncGlance>
                 ),
                 child: _SyncGlancePopover(
                   syncState: widget.syncState,
+                  review: widget.review,
+                  onReview: () {
+                    _hidePopover();
+                    widget.review?.open();
+                  },
                   onSyncNow: () {
                     _hidePopover();
                     widget.onSyncNow();
@@ -15642,12 +15809,16 @@ class _AnchoredPopoverLayout extends SingleChildLayoutDelegate {
 class _SyncGlancePopover extends StatelessWidget {
   const _SyncGlancePopover({
     required this.syncState,
+    required this.review,
+    required this.onReview,
     required this.onSyncNow,
     required this.onReconnect,
     required this.onOpenSyncSettings,
   });
 
   final SyncState syncState;
+  final _SyncReview? review;
+  final VoidCallback onReview;
   final VoidCallback onSyncNow;
   final VoidCallback onReconnect;
   final VoidCallback onOpenSyncSettings;
@@ -15658,6 +15829,7 @@ class _SyncGlancePopover extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final isSyncing = syncState is SyncingSyncState;
     final isOffline = syncState is OfflineSyncState;
+    final statusColor = _syncStateColor(context, syncState);
     final isFailed = syncState is FailedSyncState;
     final isPersistentFailure = switch (syncState) {
       FailedSyncState(isPersistent: true) => true,
@@ -15689,11 +15861,9 @@ class _SyncGlancePopover extends StatelessWidget {
                     height: 20,
                     child: Center(
                       child: Icon(
-                        _syncStateIcon(syncState),
+                        _syncStateIcon(syncState, review: review),
                         size: 20,
-                        color: isFailed
-                            ? colorScheme.error
-                            : colorScheme.onSurfaceVariant,
+                        color: statusColor,
                         weight: 400,
                         opticalSize: 24,
                       ),
@@ -15711,13 +15881,11 @@ class _SyncGlancePopover extends StatelessWidget {
                         // cut to "Sync completed with warnin…".
                         Text(
                           key: const ValueKey('sync-popover-status-label'),
-                          _syncStateDetailLabel(syncState),
+                          _syncStateDetailLabel(syncState, review: review),
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: textTheme.bodyMedium?.copyWith(
-                            color: isFailed
-                                ? colorScheme.error
-                                : colorScheme.onSurfaceVariant,
+                            color: statusColor,
                           ),
                         ),
                         if (isOffline) ...[
@@ -15740,6 +15908,13 @@ class _SyncGlancePopover extends StatelessWidget {
           ),
         ),
         const _AppMenuDivider(),
+        if (review case final action?)
+          _AppMenuActionItem(
+            icon: Symbols.compare_arrows,
+            label: action.count == 1 ? 'Review task' : 'Review tasks',
+            trailingText: '${action.count}',
+            onPressed: onReview,
+          ),
         _AppMenuActionItem(
           icon: primaryIcon,
           label: primaryLabel,
@@ -15768,6 +15943,7 @@ class _NavigationRail extends StatelessWidget {
     required this.selectedDestination,
     required this.onDestinationSelected,
     required this.syncState,
+    required this.review,
     required this.onSyncNow,
     required this.onOpenSyncSettings,
     required this.onAddPressed,
@@ -15777,6 +15953,7 @@ class _NavigationRail extends StatelessWidget {
   final _HomeDestination selectedDestination;
   final ValueChanged<_HomeDestination> onDestinationSelected;
   final SyncState syncState;
+  final _SyncReview? review;
   final VoidCallback onSyncNow;
   final VoidCallback onOpenSyncSettings;
   final VoidCallback onAddPressed;
@@ -15828,6 +16005,7 @@ class _NavigationRail extends StatelessWidget {
                   const Spacer(),
                   _SyncGlance(
                     syncState: syncState,
+                    review: review,
                     tooltipBelow: false,
                     onSyncNow: onSyncNow,
                     onOpenSyncSettings: onOpenSyncSettings,
@@ -17692,14 +17870,40 @@ class _TaskRow extends StatelessWidget {
       children.add(const SizedBox(width: 5));
     }
 
-    if (_hasQueuedSyncChange(task.syncStatus)) {
+    if (task.conflictDraft != null ||
+        task.syncStatus == TaskSyncStatus.syncConflict) {
+      final warning = _orlinColorsFor(context).warning;
+      children.add(
+        Icon(
+          Symbols.warning,
+          size: 16,
+          color: warning,
+          weight: 400,
+          opticalSize: 24,
+        ),
+      );
+      children.add(const SizedBox(width: 4));
+      addText('Needs review', style: textStyle?.copyWith(color: warning));
+      if (task.dueAt != null ||
+          task.reminderAt != null ||
+          (!task.isCompleted && task.recurrenceRule != null)) {
+        addSeparator();
+      }
+    } else if (_hasQueuedSyncChange(task.syncStatus) ||
+        task.syncStatus == TaskSyncStatus.syncError) {
+      final rejected = task.syncStatus == TaskSyncStatus.syncError;
+      final label = _isListMove(task)
+          ? (rejected ? 'Move could not sync' : 'Move waiting to sync')
+          : (rejected ? 'Changes could not sync' : 'Waiting to sync');
       children.add(
         Tooltip(
-          message: 'Waiting to sync',
+          message: label,
           child: Icon(
-            Symbols.sync,
-            size: 15,
-            color: colorScheme.onSurfaceVariant,
+            _taskSyncStatusIcon(task.syncStatus),
+            size: 16,
+            color: rejected
+                ? colorScheme.error
+                : _orlinColorsFor(context).warning,
             weight: 400,
             opticalSize: 24,
           ),
@@ -17801,19 +18005,12 @@ class _TaskRow extends StatelessWidget {
   }
 
   String _formatRelativeDueDate(DateTime dueAt) {
+    final now = DateTime.now();
+    final name = dateTimeFormatter.relativeDayName(dueAt, relativeTo: now);
+    if (name != null) return name;
     final dueDate = dateTimeFormatter.displayDate(dueAt);
-    final today = dateTimeFormatter.displayDate(DateTime.now());
+    final today = dateTimeFormatter.displayDate(now);
     final difference = dueDate.difference(today).inDays;
-
-    if (difference == 0) {
-      return 'Today';
-    }
-    if (difference == 1) {
-      return 'Tomorrow';
-    }
-    if (difference == -1) {
-      return 'Yesterday';
-    }
     if (difference > -7 && difference < 7) {
       return _shortWeekday(dueDate);
     }
@@ -17902,6 +18099,141 @@ class _TodayHeaderSummary extends StatelessWidget {
   }
 }
 
+Future<void> _compareTaskVersions({
+  required BuildContext context,
+  required WidgetRef ref,
+  required Task server,
+  required AppDateTimeFormatter dateTimeFormatter,
+  required VoidCallback onRetrySync,
+}) async {
+  final draft = server.conflictDraft;
+  if (draft == null) return;
+  final deleting = draft.syncStatus == TaskSyncStatus.pendingDelete;
+  final moving = !deleting && draft.collectionId != server.collectionId;
+  final repository = await ref.read(taskRepositoryProvider.future);
+  final listNames = <String, String>{};
+  if (moving) {
+    final result = await repository.loadTaskCollections(server.accountId);
+    if (result case Success(:final value)) {
+      for (final collection in value) {
+        listNames[collection.collectionId] = collection.displayName;
+      }
+    }
+  }
+  if (!context.mounted) return;
+
+  Widget versionSummary(String label, Task version) {
+    final status = switch (version.status) {
+      TaskStatus.needsAction => 'Open',
+      TaskStatus.completed => 'Completed',
+      TaskStatus.inProcess => 'In progress',
+      TaskStatus.cancelled => 'Cancelled',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text(version.title),
+        if (moving)
+          Text('List · ${listNames[version.collectionId] ?? 'Unavailable'}'),
+        if (version.description case final notes?) Text(notes),
+        Text(status),
+        if (version.dueAt != null)
+          Text('Due ${_formatTaskDue(version, dateTimeFormatter)}'),
+        if (version.reminderAt case final reminder?)
+          Text('Reminder ${dateTimeFormatter.formatHumanDateTime(reminder)}'),
+        if (version.priority != null)
+          Text('Priority ${_priorityLabel(version.priority)}'),
+        if (version.recurrenceRule case final rule?)
+          Text(_taskRecurrenceText(rule, dateTimeFormatter)),
+        if (version.repeatStartDate case final start?)
+          Text('Starts ${dateTimeFormatter.formatRepeatStart(start)}'),
+      ],
+    );
+  }
+
+  final keepLocal = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: const Text('Compare versions'),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          versionSummary('Server copy', server),
+          const Divider(height: 32),
+          if (deleting)
+            const Text(
+              'You asked to delete this task before it changed on the server.',
+            )
+          else
+            versionSummary('Your changes', draft),
+          const SizedBox(height: 16),
+          Text(
+            deleting
+                ? 'Deleting will remove the updated task on the next sync.'
+                : moving
+                ? 'Keeping your changes will move this task on the next sync.'
+                : 'Your changes will replace the server copy on the next sync.',
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Decide later'),
+        ),
+        OutlinedButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Keep server copy'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          style: deleting
+              ? FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                  foregroundColor: Theme.of(context).colorScheme.onError,
+                )
+              : null,
+          child: Text(deleting ? 'Delete task' : 'Keep my changes'),
+        ),
+      ],
+    ),
+  );
+  if (!context.mounted || keepLocal == null) return;
+  final result = await repository.resolveTaskConflict(
+    server,
+    keepLocal: keepLocal,
+  );
+  if (!context.mounted) return;
+  if (result case Failure(:final error)) {
+    _showPlainSnackBar(context, error.message);
+    return;
+  }
+  ref.invalidate(cachedHomeDataProvider(server.accountId));
+  ref.invalidate(cachedAccountsHomeDataProvider);
+  if (ref.read(syncStatusProvider) case FailedSyncState(conflictsOnly: true)) {
+    ref.invalidate(syncStatusProvider);
+  }
+  if (keepLocal) onRetrySync();
+}
+
+String _formatTaskDue(Task task, AppDateTimeFormatter formatter) {
+  final due = task.displayDue(formatter)!;
+  return task.dueIsDateOnly
+      ? formatter.formatHumanDate(due)
+      : formatter.formatHumanDateTime(due);
+}
+
+String _taskRecurrenceText(String rule, AppDateTimeFormatter formatter) =>
+    _recurrenceSummary(rule, fallback: 'Repeats', dateTimeFormatter: formatter);
+
+String _priorityLabel(int? priority) {
+  if (priority == null || priority <= 0) return 'None';
+  return _priorityLabels[priority] ?? 'Priority $priority';
+}
+
 class _TaskSyncReviewPanel extends StatelessWidget {
   const _TaskSyncReviewPanel({this.onCompare});
 
@@ -17909,10 +18241,11 @@ class _TaskSyncReviewPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final colors = _orlinColorsFor(context);
+    final foreground = colors.onWarningContainer;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colorScheme.errorContainer,
+        color: colors.warningContainer,
         borderRadius: BorderRadius.circular(OrlinRadii.md),
       ),
       child: Padding(
@@ -17922,7 +18255,7 @@ class _TaskSyncReviewPanel extends StatelessWidget {
           children: [
             Icon(
               Symbols.warning,
-              color: colorScheme.onErrorContainer,
+              color: foreground,
               weight: 400,
               opticalSize: 24,
             ),
@@ -17934,25 +18267,30 @@ class _TaskSyncReviewPanel extends StatelessWidget {
                   Text(
                     'Needs review',
                     style: Theme.of(context).textTheme.titleSmall
-                        ?.copyWith(color: colorScheme.onErrorContainer),
+                        ?.copyWith(color: foreground),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     onCompare == null
                         ? 'This task changed before your edits synced. '
                               'orlin loaded the server copy for review.'
-                        : 'This is the server copy. Your changes are saved '
-                              'on this device until you choose a version.',
+                        : 'You’re viewing the server copy. Your changes are '
+                              'saved on this device until you choose.',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onErrorContainer,
-                      height: 1.45,
+                      color: foreground,
                     ),
                   ),
-                  if (onCompare != null)
-                    OutlinedButton(
+                  if (onCompare != null) ...[
+                    const SizedBox(height: 12),
+                    FilledButton(
                       onPressed: onCompare,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: foreground,
+                        foregroundColor: colors.warningContainer,
+                      ),
                       child: const Text('Compare versions'),
                     ),
+                  ],
                 ],
               ),
             ),
@@ -17965,21 +18303,22 @@ class _TaskSyncReviewPanel extends StatelessWidget {
 
 class _TaskSyncRetryPanel extends StatelessWidget {
   const _TaskSyncRetryPanel({
-    required this.syncStatus,
+    required this.task,
     required this.onRetrySync,
     required this.isSyncing,
   });
 
-  final TaskSyncStatus syncStatus;
+  final Task task;
   final VoidCallback onRetrySync;
   final bool isSyncing;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final foreground = colorScheme.onErrorContainer;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colorScheme.tertiaryContainer,
+        color: colorScheme.errorContainer,
         borderRadius: BorderRadius.circular(OrlinRadii.md),
       ),
       child: Padding(
@@ -17987,23 +18326,29 @@ class _TaskSyncRetryPanel extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              _taskSyncStatusIcon(syncStatus),
-              color: colorScheme.onTertiaryContainer,
+              _taskSyncStatusIcon(task.syncStatus),
+              color: foreground,
               weight: 400,
               opticalSize: 24,
             ),
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                'This task has changes that have not synced yet.',
+                _isListMove(task)
+                    ? 'This move could not sync. Check both lists before retrying.'
+                    : 'This task has changes that have not synced yet.',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onTertiaryContainer,
+                  color: foreground,
                   height: 1.45,
                 ),
               ),
             ),
             const SizedBox(width: 12),
-            OutlinedButton.icon(
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: foreground,
+                foregroundColor: colorScheme.errorContainer,
+              ),
               onPressed: isSyncing ? null : onRetrySync,
               icon: isSyncing
                   ? const SizedBox.square(
@@ -18107,6 +18452,10 @@ Future<void> _openCompactTaskDetail({
   );
 }
 
+bool _isListMove(Task task) =>
+    task.remoteCollectionId != null &&
+    task.collectionId != task.remoteCollectionId;
+
 bool _hasQueuedSyncChange(TaskSyncStatus syncStatus) {
   return switch (syncStatus) {
     TaskSyncStatus.pendingCreate ||
@@ -18130,21 +18479,30 @@ bool _sameSyncState(SyncState left, SyncState right) {
     ) =>
       leftCount == rightCount,
     (
-      FailedSyncState(
-        reason: final leftReason,
-        isPersistent: final leftPersistent,
-      ),
-      FailedSyncState(
-        reason: final rightReason,
-        isPersistent: final rightPersistent,
-      ),
+      FailedSyncState leftFailure,
+      FailedSyncState rightFailure,
     ) =>
-      leftReason == rightReason && leftPersistent == rightPersistent,
+      leftFailure.reason == rightFailure.reason &&
+          leftFailure.isPersistent == rightFailure.isPersistent &&
+          leftFailure.conflictsOnly == rightFailure.conflictsOnly,
     _ => true,
   };
 }
 
-IconData _syncStateIcon(SyncState state) {
+Color _syncStateColor(BuildContext context, SyncState state) {
+  final scheme = Theme.of(context).colorScheme;
+  return switch (state) {
+    FailedSyncState() => scheme.error,
+    OfflineSyncState() => _orlinColorsFor(context).warning,
+    _ => scheme.onSurfaceVariant,
+  };
+}
+
+IconData _syncStateIcon(SyncState state, {_SyncReview? review}) {
+  if (review != null &&
+      (state is NeverSyncedSyncState || state is SyncedSyncState)) {
+    return Symbols.cloud;
+  }
   return switch (state) {
     NeverSyncedSyncState() => Symbols.cloud_queue,
     SyncedSyncState() => Symbols.cloud_done,
@@ -18154,14 +18512,24 @@ IconData _syncStateIcon(SyncState state) {
   };
 }
 
-String _syncStateDetailLabel(SyncState state) {
-  return switch (state) {
+String _reviewCountLabel(int count) =>
+    count == 1 ? '1 task needs review' : '$count tasks need review';
+
+String _syncStateDetailLabel(SyncState state, {_SyncReview? review}) {
+  final detail = switch (state) {
     NeverSyncedSyncState() => 'Not synced yet',
     SyncedSyncState(:final lastSyncedAt) =>
       'Synced · ${_relativeSyncGlanceTime(lastSyncedAt)}',
     SyncingSyncState() => 'Syncing…',
     OfflineSyncState(:final queuedCount) => _offlineSyncLabel(queuedCount),
     FailedSyncState(:final reason) => reason,
+  };
+  if (review == null) return detail;
+  final label = _reviewCountLabel(review.count);
+  return switch (state) {
+    NeverSyncedSyncState() || SyncedSyncState() ||
+    FailedSyncState(conflictsOnly: true) => label,
+    _ => '$label · $detail',
   };
 }
 
@@ -18201,7 +18569,7 @@ IconData _taskSyncStatusIcon(TaskSyncStatus syncStatus) {
     TaskSyncStatus.synced => Symbols.cloud_done,
     TaskSyncStatus.pendingCreate ||
     TaskSyncStatus.pendingUpdate ||
-    TaskSyncStatus.pendingDelete => Symbols.sync,
+    TaskSyncStatus.pendingDelete => Symbols.cloud_upload,
     TaskSyncStatus.syncConflict => Symbols.warning,
     TaskSyncStatus.syncError => Symbols.error,
   };
@@ -19507,91 +19875,13 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
     super.dispose();
   }
 
-  Future<void> _compareVersions() async {
-    final server = task;
-    final draft = server.conflictDraft;
-    if (draft == null) return;
-    final deleting = draft.syncStatus == TaskSyncStatus.pendingDelete;
-    final keepLocal = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: const Text('Compare versions'),
-        content: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _versionSummary('Server copy', server),
-            const Divider(height: 32),
-            if (deleting)
-              const Text(
-                'You asked to delete this task before it changed on the server.',
-              )
-            else
-              _versionSummary('Your changes', draft),
-            const SizedBox(height: 16),
-            Text(
-              deleting
-                  ? 'Deleting will remove the updated task on the next sync.'
-                  : 'Your changes will replace the server copy on the next sync.',
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Decide later'),
-          ),
-          OutlinedButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Keep server copy'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(deleting ? 'Delete task' : 'Keep my changes'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || keepLocal == null) return;
-    final repository = await ref.read(taskRepositoryProvider.future);
-    final result = await repository.resolveTaskConflict(
-      server,
-      keepLocal: keepLocal,
-    );
-    if (!mounted) return;
-    if (result case Failure(:final error)) {
-      _showPlainSnackBar(context, error.message);
-      return;
-    }
-    ref.invalidate(cachedHomeDataProvider(server.accountId));
-    ref.invalidate(cachedAccountsHomeDataProvider);
-    if (keepLocal) widget.onRetrySync();
-  }
-
-  Widget _versionSummary(String label, Task version) {
-    final status = switch (version.status) {
-      TaskStatus.needsAction => 'Open',
-      TaskStatus.completed => 'Completed',
-      TaskStatus.inProcess => 'In progress',
-      TaskStatus.cancelled => 'Cancelled',
-    };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.titleSmall),
-        Text(version.title),
-        if (version.description case final notes?) Text(notes),
-        Text(status),
-        if (version.dueAt != null) Text('Due ${_formatDueAt(version)}'),
-        if (version.reminderAt case final reminder?)
-          Text('Reminder ${dateTimeFormatter.formatHumanDateTime(reminder)}'),
-        if (version.priority != null)
-          Text('Priority ${_priorityLabel(version.priority)}'),
-        if (version.recurrenceRule case final rule?)
-          Text(_recurrenceText(rule)),
-      ],
-    );
-  }
+  Future<void> _compareVersions() => _compareTaskVersions(
+    context: context,
+    ref: ref,
+    server: task,
+    dateTimeFormatter: dateTimeFormatter,
+    onRetrySync: widget.onRetrySync,
+  );
 
   void _handleTitleFocusChanged() {
     if (!_titleFocusNode.hasFocus && _isEditingTitle) {
@@ -19909,14 +20199,15 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                 ),
               ],
             ),
-            if (task.syncStatus == TaskSyncStatus.syncConflict) ...[
+            if (task.conflictDraft != null ||
+                task.syncStatus == TaskSyncStatus.syncConflict) ...[
               _TaskSyncReviewPanel(
                 onCompare: task.conflictDraft == null ? null : _compareVersions,
               ),
               const SizedBox(height: 18),
             ] else if (task.syncStatus == TaskSyncStatus.syncError) ...[
               _TaskSyncRetryPanel(
-                syncStatus: task.syncStatus,
+                task: task,
                 onRetrySync: widget.onRetrySync,
                 isSyncing: widget.isSyncing,
               ),
@@ -19938,7 +20229,9 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                 _TaskDetailInfoCardData(
                   icon: Symbols.event,
                   label: 'Due',
-                  value: task.dueAt == null ? 'None' : _formatDueAt(task),
+                  value: task.dueAt == null
+                      ? 'None'
+                      : _formatTaskDue(task, dateTimeFormatter),
                   isEmpty: task.dueAt == null,
                   valueColor:
                       !_isCompleted &&
@@ -19960,7 +20253,10 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                   label: 'Repeat',
                   value: task.recurrenceRule == null
                       ? 'Does not repeat'
-                      : _recurrenceText(task.recurrenceRule!),
+                      : _taskRecurrenceText(
+                          task.recurrenceRule!,
+                          dateTimeFormatter,
+                        ),
                   valueMaxLines: 4,
                   isEmpty: task.recurrenceRule == null,
                   onPressed: () async {
@@ -20136,22 +20432,6 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
     );
   }
 
-  String _formatDueAt(Task task) {
-    final due = task.displayDue(dateTimeFormatter)!;
-    if (task.dueIsDateOnly) {
-      return dateTimeFormatter.formatHumanDate(due);
-    }
-    return dateTimeFormatter.formatHumanDateTime(due);
-  }
-
-  String _recurrenceText(String recurrenceRule) {
-    return _recurrenceSummary(
-      recurrenceRule,
-      fallback: 'Repeats',
-      dateTimeFormatter: dateTimeFormatter,
-    );
-  }
-
   String _reminderText(DateTime reminderAt) {
     final lead = reminderLead(
       reminderAt: reminderAt,
@@ -20161,12 +20441,6 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
     return label ?? dateTimeFormatter.formatHumanDateTime(reminderAt);
   }
 
-  String _priorityLabel(int? priority) {
-    if (priority == null || priority <= 0) {
-      return 'None';
-    }
-    return _priorityLabels[priority] ?? 'Priority $priority';
-  }
 }
 
 class _TaskDetailTitleText extends StatelessWidget {

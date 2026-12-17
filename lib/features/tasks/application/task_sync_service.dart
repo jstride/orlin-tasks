@@ -9,6 +9,7 @@ import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
 
 final taskSyncServiceProvider = FutureProvider<TaskSyncService>((ref) async {
@@ -30,6 +31,12 @@ class TaskSyncService {
   final CalDavDiscoveryService calDavService;
   final SecureCredentialStore credentialStore;
   static final _log = appLogger('sync');
+  static const _conflictingLists = AppError(
+    code: AppErrorCode.localCacheError,
+    message:
+        'Could not match the task lists for this account. '
+        'Your saved lists have been kept.',
+  );
 
   Future<Result<TaskSyncSummary>> syncAccount(CalDavAccount account) async {
     return _syncAccount(account, refreshRemoteState: true);
@@ -75,6 +82,9 @@ class TaskSyncService {
     }
     final cachedCollections =
         (collectionsResult as Success<List<TaskCollection>>).value;
+    if (!_consistentLists(account.accountId, cachedCollections)) {
+      return const Failure(_conflictingLists);
+    }
 
     if (refreshRemoteState) {
       await _retryRejectedTasks(account.accountId);
@@ -139,11 +149,18 @@ class TaskSyncService {
         (collectionRefresh as Success<CalDavTaskCollectionDiscoveryResult>)
             .value
             .collections;
-    final removedLists = await _findRemovedLists(
-      accountId: account.accountId,
+    final removedResult = await _findRemovedLists(
+      account: account,
+      credentials: credentials,
       cachedCollections: cachedCollections,
       serverCollections: collections,
     );
+    if (removedResult case Failure(:final error)) {
+      _log.warning('Task list verification failed: ${error.message}');
+      return Failure(error);
+    }
+    final removedLists =
+        (removedResult as Success<List<RemovedTaskList>>).value;
 
     final selectiveRefresh = await _loadSelectiveRemoteTasks(
       serverUrl: account.serverUrl,
@@ -194,7 +211,8 @@ class TaskSyncService {
               .where(
                 (pending) =>
                     pending.accountId == remote.accountId &&
-                    pending.collectionId == remote.collectionId &&
+                    (pending.remoteCollectionId ?? pending.collectionId) ==
+                        remote.collectionId &&
                     pending.uid == remote.uid,
               )
               .firstOrNull;
@@ -219,6 +237,12 @@ class TaskSyncService {
       return Failure(error);
     }
 
+    // Use the transaction's decision, since an edit may have arrived while
+    // REPORT was in flight. A matching update requires no second upload.
+    final matched = (snapshotSave as Success<Set<String>>).value;
+    final warnings = pushSummary.warnings
+        .where((warning) => !matched.contains(warning.localId))
+        .toList(growable: false);
     stopwatch.stop();
     _log.info(
       '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} completed in '
@@ -228,9 +252,9 @@ class TaskSyncService {
       'refreshedTasks=${selectiveResult.refreshedTaskCount} '
       'cachedLists=${selectiveResult.reusedCollectionCount} '
       'cachedTasks=${selectiveResult.reusedTaskCount} '
-      'warnings=${pushSummary.warnings.length}',
+      'matchedUpdates=${matched.length} warnings=${warnings.length}',
     );
-    for (final warning in pushSummary.warnings) {
+    for (final warning in warnings) {
       _log.warning(
         '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} warning: '
         '${warning.message}',
@@ -241,25 +265,52 @@ class TaskSyncService {
         pushedChanges: pushSummary.pushedCount,
         refreshedLists: selectiveResult.refreshedCollectionCount,
         refreshedTasks: selectiveResult.refreshedTaskCount,
-        warnings: pushSummary.warnings,
+        warnings: warnings,
         rejected: pushSummary.rejected,
         removedLists: removedLists,
       ),
     );
   }
 
-  /// Lists cached for the account that the server no longer returns.
-  ///
-  /// Never deletes anything: a list can vanish because it was deleted, or
-  /// because the server answered oddly, and only the person can tell which. An
-  /// empty server answer is ignored for the same reason.
-  Future<List<RemovedTaskList>> _findRemovedLists({
-    required String accountId,
+  // Older versions keyed lists by URL alone. Two IDs for one URL can signal
+  // a mixed cache, so do not infer a removal or save a second copy.
+  bool _consistentLists(String accountId, Iterable<TaskCollection> lists) {
+    final ids = <Uri, String>{};
+    final urls = <String, Uri>{};
+    for (final list in lists) {
+      final uri = list.collectionUrl;
+      final url = uri.path.endsWith('/')
+          ? uri
+          : uri.replace(path: '${uri.path}/');
+      if (list.accountId != accountId ||
+          ids.putIfAbsent(url, () => list.collectionId) != list.collectionId ||
+          urls.putIfAbsent(list.collectionId, () => url) != url) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// Discovery can be incomplete during an outage. Only offer removal after a
+  /// direct check, and abandon the entire refresh if any list is uncertain.
+  Future<Result<List<RemovedTaskList>>> _findRemovedLists({
+    required CalDavAccount account,
+    required _CalDavCredentials credentials,
     required List<TaskCollection> cachedCollections,
     required List<TaskCollection> serverCollections,
   }) async {
-    if (serverCollections.isEmpty) {
-      return const [];
+    const uncertain = Failure<List<RemovedTaskList>>(
+      AppError(
+        code: AppErrorCode.serverUnavailable,
+        message:
+            'Could not confirm all task lists. Your saved lists have been '
+            'kept. Try syncing again later.',
+      ),
+    );
+    final accountId = account.accountId;
+    final lists = cachedCollections.followedBy(serverCollections);
+    if (!_consistentLists(accountId, lists)) {
+      return const Failure(_conflictingLists);
     }
     final serverIds = {
       for (final collection in serverCollections) collection.collectionId,
@@ -269,13 +320,28 @@ class TaskSyncService {
         if (!serverIds.contains(collection.collectionId)) collection,
     ];
     if (missing.isEmpty) {
-      return const [];
+      return const Success([]);
+    }
+    final service = calDavService;
+    if (missing.length == cachedCollections.length ||
+        service is! CalDavCollectionVerifier) {
+      return uncertain;
+    }
+    final verifier = service as CalDavCollectionVerifier;
+    for (final collection in missing) {
+      final result = await verifier.collectionIsGone(
+        serverUrl: account.serverUrl,
+        collection: collection,
+        username: credentials.username,
+        password: credentials.password,
+      );
+      if (result case Failure(:final error)) return Failure(error);
+      if (!(result as Success<bool>).value) return uncertain;
     }
     final tasksResult = await taskRepository.loadTasks();
-    final tasks = tasksResult is Success<List<Task>>
-        ? tasksResult.value
-        : const <Task>[];
-    return [
+    if (tasksResult case Failure(:final error)) return Failure(error);
+    final tasks = (tasksResult as Success<List<Task>>).value;
+    return Success([
       for (final collection in missing)
         RemovedTaskList(
           collection: collection,
@@ -295,7 +361,7 @@ class TaskSyncService {
               )
               .length,
         ),
-    ];
+    ]);
   }
 
   /// A manual sync tries again the changes the server refused earlier (the
@@ -343,12 +409,13 @@ class TaskSyncService {
     };
     final changedCollections = <TaskCollection>[];
     final unchangedCollectionIds = <String>{};
-    // Older conflict markers had no retained draft. A fresh copy can clear
-    // those, but a two-version conflict needs an explicit decision.
+    // Recheck already matching pairs from earlier builds once, even if the
+    // list token has not changed. Never resolve from a stale cached pair.
     final conflictCollectionIds = {
       for (final task in cachedTasks)
         if (task.syncStatus == TaskSyncStatus.syncConflict &&
-            task.conflictDraft == null)
+            (task.conflictDraft == null ||
+                serverHasTaskUpdate(task, task.conflictDraft!)))
           task.collectionId,
     };
     final reminderReparseCollectionIds = {
@@ -574,7 +641,8 @@ class TaskSyncService {
       }
     }
 
-    for (final task in pendingTasks) {
+    for (final pending in pendingTasks) {
+      final task = _withSourceList(pending, collections);
       _log.info(
         'Pushing local SQLite pending task to remote CalDAV '
         'action=${task.syncStatus.name} '
@@ -609,19 +677,18 @@ class TaskSyncService {
       if (result case Failure(:final error)) {
         if (error.code == AppErrorCode.syncConflict) {
           conflicts.add(task);
-          _log.warning(
-            'Pending change skipped after server conflict '
-            'action=${task.syncStatus.name} uid=${task.uid} '
-            'localId=${task.localId} '
-            'remote=${task.remoteUri == null ? '<none>' : safeUriForLog(task.remoteUri!)} '
-            'message=${error.message}',
+          _log.info(
+            'Checking the server copy after a version mismatch '
+            'action=${task.syncStatus.name}',
           );
           warnings.add(
             TaskSyncWarning(
               action: task.syncStatus,
               uid: task.uid,
               localId: task.localId,
-              collectionId: task.collectionId,
+              // Refresh the location that rejected the conditional write.
+              // A queued move still stores its chosen list in collectionId.
+              collectionId: task.remoteCollectionId ?? task.collectionId,
               taskTitle: task.title,
               message:
                   'A task changed on the server before your local change '
@@ -630,8 +697,10 @@ class TaskSyncService {
           );
           continue;
         }
-        if (error.code == AppErrorCode.taskCollectionNotFound) {
-          // The server refuses this one change for good (its list is gone). A
+        if (error.code == AppErrorCode.taskCollectionNotFound ||
+            error.code == AppErrorCode.taskMoveRejected ||
+            error == missingRepeatStart) {
+          // This change needs attention, e.g. a refused move or missing list. A
           // timeout or a 5xx is different — it may pass, so those still stop the
           // sync and are retried. Setting it aside — kept on the device, shown
           // as needing attention — stops one task from blocking every other
@@ -726,6 +795,26 @@ class TaskSyncService {
     return const Success(null);
   }
 
+  // Legacy queued rows may predate remoteCollectionId. Infer the source
+  // once for both MOVE and any subsequent conflict against that source.
+  Task _withSourceList(Task task, List<TaskCollection> collections) {
+    final uri = task.remoteUri;
+    if (uri == null || task.remoteCollectionId != null) return task;
+    final parent = uri.resolve('.').toString().replaceAll('%40', '@');
+    for (final list in collections) {
+      if (list.accountId != task.accountId) continue;
+      final url = list.collectionUrl;
+      final path = url.path.endsWith('/') ? url.path : '${url.path}/';
+      final directory = url.replace(path: path).resolve('.');
+      if (parent == directory.toString().replaceAll('%40', '@')) {
+        return list.collectionId == task.collectionId
+            ? task
+            : task.copyWith(remoteCollectionId: list.collectionId);
+      }
+    }
+    return task;
+  }
+
   Future<Result<void>> _pushUpdate({
     required Uri serverUrl,
     required Task task,
@@ -739,23 +828,9 @@ class TaskSyncService {
         message: 'The task moved, but its changes still need to sync.',
       ),
     );
-    final parent = task.remoteUri?.resolve('.');
-    bool containsSource(TaskCollection list) {
-      final url = list.collectionUrl;
-      final path = url.path.endsWith('/') ? url.path : '${url.path}/';
-      return list.accountId == task.accountId &&
-          parent == url.replace(path: path).resolve('.');
-    }
-
-    // A REPORT can return an alias outside the collection's URL tree. Use
-    // its recorded list and infer from the href only for older queued rows.
     final destination = collections[task.collectionId];
     final sourceId = task.remoteCollectionId;
-    final moving = sourceId != null
-        ? sourceId != task.collectionId
-        : parent != null &&
-              (destination == null || !containsSource(destination)) &&
-              collections.values.any(containsSource);
+    final moving = sourceId != null && sourceId != task.collectionId;
     if (moving) {
       final mover = calDavService;
       if (destination == null ||
@@ -768,10 +843,13 @@ class TaskSyncService {
           ),
         );
       }
+      final Object repository = taskRepository;
       final result = await (mover as CalDavTaskMover).moveTask(
         serverUrl: serverUrl,
         task: task,
         destination: destination,
+        sourceCollection: collections[sourceId],
+        journal: repository is TaskMoveJournal ? repository : null,
         username: username,
         password: password,
       );

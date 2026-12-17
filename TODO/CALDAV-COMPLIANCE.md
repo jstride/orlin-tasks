@@ -81,10 +81,11 @@ at the review baseline unless a different file is named.
 
 ### P1 — VTODO properties and recurrence
 
-- [ ] **C06 — Require a start for a repeat.** The writer logs a warning and
-      sends an `RRULE` when both dates are missing. Stop that upload and let
-      the user supply a start. A repeating task with only `DTSTART` is valid
-      and must remain without a due date. Lines 1521–1528.
+- [x] **C06 — Require a start for a repeat.** An undated repeat offers a
+      first day in the Repeat picker. The writer refuses an unanchored rule,
+      keeps valid start-only tasks without a deadline and lets other tasks sync.
+      [Serialization tests](../test/infrastructure/caldav/caldav_compliance_test.dart),
+      [sync tests][sync] and [picker tests][widget] cover first save and repair.
       [RFC 5545 §3.8.2.4](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.2.4).
 - [ ] **C07 — Require DUE to follow DTSTART strictly.** The writer copies
       `DUE` into `DTSTART` for new repeats and incompatible starts. Preserve
@@ -93,7 +94,7 @@ at the review baseline unless a different file is named.
       values locally even if a server accepts them. Lines 1530–1542.
       [RFC 5545 §3.8.2.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.2.3).
 - [ ] **C08 — Derive recurrence rules from the actual start.** The writer
-      uses the due date for `UNTIL`. Test start-only tasks and all four forms.
+      now uses `DTSTART` for `UNTIL`, including start-only tasks.
       A DATE start needs a DATE end, floating needs floating, and UTC or zoned
       needs UTC. Read any rule-part order, write `FREQ` first and exclude
       `BYHOUR`, `BYMINUTE` and `BYSECOND` for DATE starts. Lines 1546–1556 and
@@ -114,6 +115,9 @@ at the review baseline unless a different file is named.
       [RFC 5545 §3.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.1),
       [§3.3.11](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.11)
       and [RFC 6868 §3](https://www.rfc-editor.org/rfc/rfc6868.html#section-3).
+      **Partial** [Component tests][components] cover quoted delimiters,
+      single-pass TEXT decoding and Betterbird note round trips. Parameter
+      caret escapes and control character handling remain open.
 - [ ] **C11 — Separate task identity from resource naming.** New tasks and
       duplicates use account and timestamp values ending in `@local`. Create
       random UUIDs and independently generated opaque filenames. Verify a
@@ -240,11 +244,17 @@ is valid. RFC links here explain the relevant data model or recommendation.
       **Verified** [Move tests][sync] verify a second client sees the destination,
       check the new ETag and cover collisions, aliases, offline creation,
       failed requests and interruption after the server accepted the move.
+      The same suite now covers persistent MOVE 404/405, conditional copies,
+      concurrent edits and interrupted deletes. [Calendar comparison tests](../test/infrastructure/caldav/icalendar_move_test.dart)
+      and [SQLite tests][cache] cover content verification and resuming a copy.
 - [x] **R05 — Retain both versions of a conflict.** Store the unsent local
       draft and server copy in the same [snapshot transaction](../lib/features/tasks/data/sqlite_task_repository.dart).
-      Retain the draft through subsequent refreshes until the user chooses.
+      Retain the draft through subsequent refreshes until the user chooses
+      or a fresh server copy confirms the full pending update.
       **Verified** [Conflict tests][sync] simulate a failed snapshot, restart and
-      both resolution choices. The [detail test][widget] checks comparison and
+      both resolution choices. [Matching updates](../test/infrastructure/caldav/caldav_task_match_test.dart)
+      cover empty notes, completion timestamps and recurrence identity.
+      The [detail test][widget] checks comparison and
       deferral.
 - [x] **R06 — Keep edits made during an upload.** Pause a create or update,
       edit the same task, then complete the older request. Apply the returned
@@ -261,6 +271,9 @@ is valid. RFC links here explain the relevant data model or recommendation.
       survive the key migration.
       **Verified** [Account tests][scope] cover identical URLs and UIDs,
       independent edits, removal, key migration, pending reminders and offline queues.
+      [Mixed cache tests](../test/infrastructure/local_database/caldav_identity_repair_test.dart)
+      cover older clients repopulating the same cache, recovery of pending work,
+      repeat opens and rollback when the two copies cannot be merged safely.
 
 ### P1 — Preserve information and recover safely
 
@@ -269,6 +282,10 @@ is valid. RFC links here explain the relevant data model or recommendation.
       preserve partial progress, `LANGUAGE`, `ALTREP`, calendar metadata and
       extensions. Completing a task without a summary must leave `SUMMARY`
       absent instead of storing the UI placeholder.
+      **Partial** An unchanged note retains the original property. Editing
+      the text drops stale HTML and retains language and other parameters.
+      [Cache tests](../test/infrastructure/local_database/caldav_description_repair_test.dart)
+      cover the one-time repair of confirmed damaged descriptions.
 - [ ] **R09 — Preserve time semantics through unrelated edits.** Test a
       floating due time, a different server zone and a UTC series on a Perth
       device. Preserve the original `DTSTART` even when `EXDATE` excludes it.
@@ -288,6 +305,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       denied write, invalid calendar data, a UID collision, a size limit and a
       stale ETag. Keep rejected work recoverable and show the appropriate action.
       [CalDAV §5.3.2.1](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.2.1).
+      **Partial** [Request tests][request] cover HTTP 408, 429, 5xx and stalled
+      requests. The write rejection cases above remain open.
 - [ ] **R13 — Keep delete intent through retries.** A rejected delete with
       a URL becomes an update on [retry](../lib/features/tasks/application/task_sync_service.dart#L307).
       Test a rejected delete across restart and a 202 response followed by a
@@ -306,6 +325,9 @@ is valid. RFC links here explain the relevant data model or recommendation.
       home that is a calendar and nested ordinary collections. Avoid cycles,
       duplicate lists and spurious removal prompts.
       [CalDAV §6.2.1](https://www.rfc-editor.org/rfc/rfc4791.html#section-6.2.1).
+      **Partial** [Sync tests](../test/features/tasks/application/task_sync_service_test.dart)
+      and [UI tests][widget] cover inconsistent IDs, missing lists, direct
+      verification and suppression of cleanup during partial or background sync.
 - [ ] **R16 — Preserve updated VTODO values.** The
       [status parser](../lib/infrastructure/caldav/caldav_discovery_service.dart#L538)
       maps `PENDING` and `FAILED` to `NEEDS-ACTION`. Round-trip both through
@@ -370,10 +392,40 @@ and a local WebDAV test server. No live accounts were changed.
       the [architecture notes](../docs/ARCHITECTURE.md#caldav-serialization-rules)
       as behaviour changes and record which live checks remain outstanding.
 
+### Betterbird and Reminders follow-up · 17 December 2026
+
+The earlier manual pass covered creation in both directions, completion
+and reopening, ordinary online moves, Unicode, recurring title edits,
+deletion, restart and repeated sync. Recheck these reported exceptions on
+the updated build. Use disposable tasks.
+
+- [ ] Enter plain notes in Betterbird, rename in Orlin, then edit the note
+      in Orlin. Check the text in both apps after each sync.
+- [ ] Save a daily repeat with **Starts Today** and no deadline. Check
+      **Starts Yesterday**, **Starts Tomorrow** and a later date. Confirm the first
+      instance and repeat in Betterbird and iOS Reminders. Reopen and save
+      Repeat on an older unanchored task and check the same result.
+- [ ] Defer a conflict, restart and sync. Open **Review task** from the
+      cloud, compare both versions, resolve and confirm the count clears.
+- [ ] Complete the same task independently in both apps, then sync. Confirm
+      there is no review prompt or extra upload. Repeat with a different
+      note in one client and confirm both versions remain available.
+- [ ] Create a non-repeating task offline. Check for an amber cloud upload
+      icon, an amber offline indicator and no repeat marker. Rename and move
+      it before reconnecting. A rejected move should show a red error icon.
+- [ ] Move and rename a synced task offline, then reconnect. Confirm the
+      original disappears and the destination has exactly one copy. Repeat
+      with a competing edit at the source and compare both lists in review.
+      Forward Email still returned MOVE 404 and source GET 200 with the
+      revised path on 17 December. The [published routes](https://github.com/forwardemail/caldav-adapter/blob/c757329e0a480daceeffd89bb2ad4e2700f2902f/routes/calendar/calendar.js#L52-L107)
+      omit MOVE. Verify the fallback on the deployed server and check both
+      lists in Betterbird after another sync and restart. The [published DELETE handler](https://github.com/forwardemail/forwardemail.net/blob/972c0bb9076e018c0c42bb2e7cc460493ea51634/caldav-server.js#L4275-L4361)
+      appears to ignore If-Match. Keep concurrent deletion tests on a disposable account.
+
 ## Done
 
 Earlier write-side review, retained as implementation history. The open
-checklists above cover remaining cases, especially C06–C08, C13–C18 and
+checklists above cover remaining cases, especially C07–C08, C13–C18 and
 R09 and R18. The last entry supersedes the earlier UTC-only policy.
 
 - [x] **`DUE;TZID=…` was written with no `VTIMEZONE`** (RFC 5545 §3.2.19

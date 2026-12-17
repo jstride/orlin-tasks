@@ -13,7 +13,8 @@ abstract interface class TaskRepository {
 
   Future<Result<List<TaskCollection>>> loadTaskCollections(String accountId);
 
-  Future<Result<void>> saveRemoteSnapshot({
+  /// Returns the local IDs of updates the server had already applied.
+  Future<Result<Set<String>>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   });
@@ -53,6 +54,7 @@ bool sameTaskEdit(Task a, Task b) =>
     a.dueIsDateOnly == b.dueIsDateOnly &&
     a.reminderAt == b.reminderAt &&
     a.recurrenceRule == b.recurrenceRule &&
+    a.repeatStartDate == b.repeatStartDate &&
     a.priority == b.priority &&
     a.completedAt == b.completedAt &&
     a.updatedAt == b.updatedAt;
@@ -63,6 +65,16 @@ bool sameTaskEdit(Task a, Task b) =>
 /// task has committed, so observers never render a partially-applied batch.
 abstract interface class TaskBatchWriter {
   Future<Result<List<Task>>> updateTasks(List<Task> tasks);
+}
+
+/// Proof that this client created the destination of an unfinished move.
+/// A matching UID or calendar body alone cannot establish that ownership.
+abstract interface class TaskMoveJournal {
+  /// Returns the destination's original strong ETag for this exact move.
+  Future<Result<String?>> copiedTaskEtag(Task task, Uri target);
+
+  /// Called only after a conditional creation returned 201 and a strong ETag.
+  Future<Result<void>> recordTaskCopy(Task task, Uri target, String targetEtag);
 }
 
 /// Optional capability to drop a task list from the local cache once the user

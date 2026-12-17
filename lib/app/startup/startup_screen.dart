@@ -5,6 +5,7 @@ import 'package:orlin_tasks/app/startup/startup_providers.dart';
 import 'package:orlin_tasks/app/theme/app_theme.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/account_setup/presentation/account_setup_screen.dart';
+import 'package:orlin_tasks/infrastructure/local_database/caldav_identity_repair.dart';
 
 export 'startup_providers.dart';
 
@@ -71,6 +72,20 @@ class _StartupScreenState extends ConsumerState<StartupScreen> {
               _isConnecting = true;
             });
           },
+        ),
+      ),
+      AsyncError(error: CalDavCacheConflict()) => const Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'Orlin found two saved copies it could not safely merge. '
+                'Both copies are still on this device. Close other versions '
+                'of Orlin and back up your task data before seeking help.',
+              ),
+            ),
+          ),
         ),
       ),
       AsyncError() => _StartupContent(

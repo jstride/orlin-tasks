@@ -214,7 +214,7 @@ void main() {
     expect((accounts as Success<List<CalDavAccount>>).value, isEmpty);
   });
 
-  test('server discovery failure uses connect verification copy', () async {
+  test('discovery timeout keeps the URL and reports the outage', () async {
     final database = AppDatabase.inMemory();
     addTearDown(database.close);
     final credentials = _FakeCredentialStore();
@@ -244,7 +244,8 @@ void main() {
 
     final state = container.read(accountSetupControllerProvider);
     expect(state.status, AccountSetupStatus.editing);
-    expect(state.errorMessage, "Couldn't reach that server. Check the URL.");
+    expect(state.errorMessage, 'The server timed out.');
+    expect(state.serverUrl, 'https://caldav.example.com');
     expect(credentials.values, isEmpty);
   });
 

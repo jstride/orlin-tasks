@@ -43,6 +43,7 @@ import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
+import 'package:orlin_tasks/infrastructure/local_database/caldav_identity_repair.dart';
 import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
 import 'package:logging/logging.dart';
 
@@ -92,6 +93,25 @@ void main() {
 
     expect(scaffold.backgroundColor, OrlinTheme.dark.colorScheme.surface);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
+  });
+
+  testWidgets('an unsafe cache merge does not prompt for a new account', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWith((ref) async {
+            throw const CalDavCacheConflict();
+          }),
+        ],
+        child: const OrlinApp(),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.textContaining('Both copies are still'), findsOneWidget);
+    expect(find.byType(OnboardingScreen), findsNothing);
   });
 
   testWidgets('app preserves the system regional locale', (tester) async {
@@ -2751,13 +2771,25 @@ void main() {
       find.text('Sync failed. Check your server connection.'),
       findsOneWidget,
     );
+    expect(
+      tester.widget<Icon>(find.byIcon(Symbols.sync_problem)).color,
+      OrlinTheme.light.colorScheme.error,
+    );
+    final failedTask = find.descendant(
+      of: find.byKey(const ValueKey('task-row-card-task-pending')),
+      matching: find.byIcon(Symbols.error),
+    );
+    expect(
+      tester.widget<Icon>(failedTask).color,
+      OrlinTheme.light.colorScheme.error,
+    );
     final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
     expect(snackBar.action?.label, 'Retry');
     expect(snackBar.duration, const Duration(seconds: 4));
     expect(snackBar.persist, isFalse);
   });
 
-  testWidgets('task rows and detail show pending sync state with retry', (
+  testWidgets('queued edits and moves use amber upload icons', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -2807,6 +2839,19 @@ void main() {
                   updatedAt: now,
                   syncStatus: TaskSyncStatus.pendingUpdate,
                 ),
+                Task(
+                  localId: 'task-2',
+                  accountId: accountId,
+                  collectionId: 'collection-1',
+                  remoteCollectionId: 'original',
+                  uid: 'task-2@example.com',
+                  title: 'Queued move',
+                  status: TaskStatus.needsAction,
+                  dueAt: now,
+                  createdAt: now,
+                  updatedAt: now,
+                  syncStatus: TaskSyncStatus.pendingUpdate,
+                ),
               ],
             );
           }),
@@ -2823,13 +2868,36 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Queued edit'), findsWidgets);
+    final uploads = find.byIcon(Symbols.cloud_upload);
+    expect(uploads, findsNWidgets(2));
+    final warning = OrlinTheme.light.extension<OrlinColors>()!.warning;
+    for (final icon in tester.widgetList<Icon>(uploads)) {
+      expect(icon.color, warning);
+    }
+    expect(tester.widget<Icon>(find.byIcon(Symbols.cloud_off)).color, warning);
+    await tester.tap(find.byKey(const ValueKey('sync-glance-button')));
+    await tester.pumpAndSettle();
+    final popover = find.byKey(const ValueKey('sync-popover-status-header'));
+    final statusIcon = find.descendant(
+      of: popover,
+      matching: find.byIcon(Symbols.cloud_off),
+    );
+    expect(tester.widget<Icon>(statusIcon).color, warning);
+    expect(find.text('Offline · 2 changes queued'), findsOneWidget);
+    await tester.tapAt(const Offset(1, 1));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Waiting to sync'), findsOneWidget);
+    expect(find.byTooltip('Move waiting to sync'), findsOneWidget);
+    expect(find.byIcon(Symbols.loop), findsNothing);
     expect(find.text('Pending update'), findsNothing);
     expect(find.byKey(const ValueKey('today-detail-drawer')), findsNothing);
     expect(find.text('Retry sync'), findsNothing);
 
-    await tester.tap(find.text('Queued edit').first);
+    await tester.tap(find.byTooltip('Move waiting to sync'));
     await tester.pumpAndSettle();
 
+    expect(find.byKey(const ValueKey('task-detail-card-grid')), findsOneWidget);
+    expect(find.text('Weekly'), findsNothing);
     expect(find.text('Retry sync'), findsNothing);
     expect(syncService.syncCount, 0);
   });
@@ -2886,21 +2954,37 @@ void main() {
         ),
       ],
     );
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          appDatabaseProvider.overrideWith((ref) async => database),
-          taskRepositoryProvider.overrideWith((ref) async => repository),
-        ],
-        child: MaterialApp(
-          theme: OrlinTheme.light,
-          home: HomeScreen(account: account),
+    Future<void> openHome() async {
+      await tester.pumpWidget(
+        ProviderScope(
+          key: UniqueKey(),
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskRepositoryProvider.overrideWith((ref) async => repository),
+            taskSyncServiceProvider.overrideWith(
+              (ref) async => _SuccessfulTaskSyncService(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: OrlinTheme.light,
+            home: HomeScreen(account: account),
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await openHome();
+    final badge = find.byKey(const ValueKey('sync-review-count'));
+    final cloud = find.byKey(const ValueKey('sync-glance-button'));
+    expect(badge, findsOneWidget);
+    expect(find.text('Needs review'), findsOneWidget);
     await tester.tap(find.text('Changed elsewhere').first);
     await tester.pumpAndSettle();
+    expect(
+      find.widgetWithText(FilledButton, 'Compare versions'),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Compare versions'));
     await tester.pumpAndSettle();
     expect(find.text('Offline draft'), findsOneWidget);
@@ -2908,15 +2992,195 @@ void main() {
     expect(find.text('Their notes'), findsWidgets);
     await tester.tap(find.text('Decide later'));
     await tester.pumpAndSettle();
-    expect(find.text('Needs review'), findsOneWidget);
-    await tester.tap(find.text('Compare versions'));
+    expect(find.text('Needs review'), findsWidgets);
+    expect(badge, findsOneWidget);
+
+    // A fresh provider scope gets the saved draft from SQLite. A subsequent
+    // successful refresh does not mean the two versions have been reconciled.
+    await openHome();
+    await tester.tap(cloud);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Sync now'));
+    await tester.pumpAndSettle();
+    expect(badge, findsOneWidget);
+    expect(find.text('Synced.'), findsNothing);
+    await tester.tap(cloud);
+    await tester.pumpAndSettle();
+    expect(find.text('1 task needs review'), findsWidgets);
+    await tester.tap(find.text('Review task'));
+    await tester.pumpAndSettle();
+    expect(find.text('My notes'), findsOneWidget);
     await tester.tap(find.text('Keep server copy'));
     await tester.pumpAndSettle();
     expect(find.text('Needs review'), findsNothing);
+    expect(badge, findsNothing);
     final saved = (await repository.loadTasks() as Success<List<Task>>).value;
     expect(saved.single.title, 'Changed elsewhere');
     expect(saved.single.conflictDraft, isNull);
+  });
+
+  Future<({
+    AppDatabase database,
+    CalDavAccount account,
+    List<TaskCollection> lists,
+  })> moveCache() async {
+    final database = AppDatabase.inMemory();
+    addTearDown(database.close);
+    final repository = SqliteTaskRepository(database: database);
+    final now = DateTime.now();
+    final account = CalDavAccount(
+      accountId: 'personal',
+      displayName: 'Personal',
+      serverUrl: Uri.parse('https://example.test'),
+      createdAt: now,
+      updatedAt: now,
+    );
+    await SqliteAccountRepository(database: database).saveAccount(account);
+    final lists = [
+      for (final name in ['Inbox', 'Errands'])
+        TaskCollection(
+          collectionId: name,
+          accountId: account.accountId,
+          displayName: name,
+          collectionUrl: account.serverUrl.resolve('/$name/'),
+        ),
+    ];
+    for (final list in lists) {
+      await repository.saveTaskCollection(list);
+    }
+    return (database: database, account: account, lists: lists);
+  }
+
+  testWidgets('moving a rejected new task retries its creation', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final home = await moveCache();
+    final repository = SqliteTaskRepository(database: home.database);
+    final now = DateTime.now();
+    final draft = Task(
+      localId: 'draft',
+      accountId: home.account.accountId,
+      collectionId: 'Inbox',
+      uid: 'draft',
+      title: 'Offline task',
+      status: TaskStatus.needsAction,
+      dueAt: now,
+      createdAt: now,
+      updatedAt: now,
+      syncStatus: TaskSyncStatus.syncError,
+    );
+    await repository.createTask(draft);
+    final sync = _SuccessfulTaskSyncService();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWith((ref) async => home.database),
+          taskSyncServiceProvider.overrideWith((ref) async => sync),
+        ],
+        child: MaterialApp(
+          theme: OrlinTheme.light,
+          home: HomeScreen(account: home.account),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Offline task'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.ancestor(of: find.text('List'), matching: find.byType(InkWell)).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Errands').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
+    await tester.pumpAndSettle();
+    final tasks = (await repository.loadTasks() as Success<List<Task>>).value;
+    expect(tasks.single.collectionId, 'Errands');
+    expect(tasks.single.syncStatus, TaskSyncStatus.pendingCreate);
+    expect(tasks.single.recurrenceRule, isNull);
+    expect(find.byKey(const ValueKey('repeat-dialog-content')), findsNothing);
+    expect(sync.pushCount, 1);
+  });
+
+  testWidgets('review tasks outside Today and compare both lists for a move', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final (:database, :account, :lists) = await moveCache();
+    final now = DateTime.now();
+    final startDate = DateTime.utc(now.year, now.month, now.day + 14);
+    final draft = Task(
+      localId: 'move',
+      accountId: account.accountId,
+      collectionId: 'Errands',
+      remoteCollectionId: 'Inbox',
+      uid: 'move',
+      title: 'My change',
+      status: TaskStatus.needsAction,
+      recurrenceRule: 'FREQ=WEEKLY',
+      repeatStartDate: startDate,
+      createdAt: now,
+      updatedAt: now,
+      syncStatus: TaskSyncStatus.pendingUpdate,
+    );
+    final server = draft.copyWith(
+      collectionId: 'Inbox',
+      title: 'Move pending',
+      clearRecurrenceRule: true,
+      syncStatus: TaskSyncStatus.syncConflict,
+      conflictDraft: draft,
+    );
+    final other = draft.copyWith(localId: 'other', uid: 'other');
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWith((ref) async => database),
+          cachedHomeDataProvider(account.accountId).overrideWith((ref) async {
+            return CachedHomeData(
+              collections: lists,
+              tasks: [
+                server,
+                other.copyWith(
+                  title: 'Already done',
+                  status: TaskStatus.completed,
+                  syncStatus: TaskSyncStatus.syncConflict,
+                  conflictDraft: other,
+                ),
+              ],
+            );
+          }),
+        ],
+        child: MaterialApp(
+          theme: OrlinTheme.dark,
+          home: HomeScreen(account: account),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Move pending'), findsNothing);
+    expect(find.text('Already done'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('sync-glance-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('2 tasks need review'), findsOneWidget);
+    await tester.tap(find.text('Review tasks'));
+    await tester.pumpAndSettle();
+    expect(find.text('Already done'), findsOneWidget);
+    await tester.tap(find.text('Move pending'));
+    await tester.pumpAndSettle();
+    expect(find.text('List · Inbox'), findsOneWidget);
+    expect(find.text('List · Errands'), findsOneWidget);
+    final start = MaterialLocalizations.of(
+      tester.element(find.byType(HomeScreen)),
+    ).formatShortDate(startDate);
+    expect(find.text('Starts $start'), findsOneWidget);
+    expect(find.text('Keep my changes'), findsOneWidget);
   });
 
   testWidgets('task rows and detail show conflict review state', (
@@ -2983,14 +3247,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Server changed task'), findsWidgets);
-    expect(find.text('Needs review'), findsNothing);
+    expect(find.text('Needs review'), findsOneWidget);
+    // A legacy server-only marker has no draft to compare.
+    expect(find.byKey(const ValueKey('sync-review-count')), findsNothing);
     expect(find.byKey(const ValueKey('today-detail-drawer')), findsNothing);
     expect(find.textContaining('orlin loaded the server copy'), findsNothing);
 
     await tester.tap(find.text('Server changed task').first);
     await tester.pumpAndSettle();
 
-    expect(find.text('Needs review'), findsOneWidget);
+    expect(find.text('Needs review'), findsWidgets);
     expect(find.textContaining('orlin loaded the server copy'), findsOneWidget);
     expect(find.text('Retry sync'), findsNothing);
   });
@@ -4439,7 +4705,8 @@ void main() {
       final (targetGroup, targetHour) = switch (now.hour) {
         < 11 => ('morning', 11),
         < 12 => ('later', 17),
-        _ => ('evening', 21),
+        // Keep the target in the future through the 21:00 hour.
+        _ => ('evening', 22),
       };
 
       final database = AppDatabase.inMemory();
@@ -9879,6 +10146,24 @@ void main() {
     await tester.tap(find.text('Weekly'));
     await tester.pumpAndSettle();
     final repeatDialog = find.byType(Dialog).last;
+    final startButton = find.byKey(const ValueKey('repeat-start-date-button'));
+    expect(find.text('Starts Today'), findsOneWidget);
+    final today = DateTime.now().toUtc();
+    for (final (offset, label) in [(1, 'Tomorrow'), (-1, 'Yesterday')]) {
+      await tester.tap(startButton);
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byType(DatePickerDialog))).pop(
+        DateTime(today.year, today.month, today.day + offset),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Starts $label'), findsOneWidget);
+    }
+    // Pick a Monday rather than depending on which day the test runs.
+    await tester.tap(startButton);
+    await tester.pumpAndSettle();
+    final monday = DateTime(2026, 11, 16);
+    Navigator.of(tester.element(find.byType(DatePickerDialog))).pop(monday);
+    await tester.pumpAndSettle();
     expect(
       find.descendant(of: repeatDialog, matching: find.byTooltip('Close')),
       findsNothing,
@@ -9958,6 +10243,10 @@ void main() {
       find.text('Every 2 weeks on Mon, Thu for 3 occurrences'),
       findsOneWidget,
     );
+    final savedRepeat =
+        (await taskRepository.loadTasks() as Success<List<Task>>).value.single;
+    expect(savedRepeat.repeatStartDate, DateTime.utc(2026, 11, 16));
+    expect(savedRepeat.dueAt, isNull);
 
     // With no due date there is nothing to be "before", so the reminder
     // picker explains that and offers only a custom date and time.
@@ -12061,11 +12350,21 @@ void main() {
   });
 
   group('a list the server no longer has', () {
-    Future<({SqliteTaskRepository tasks, AppDatabase database})> pumpRemoved(
+    Future<void> syncNow(WidgetTester tester) async {
+      await tester.tap(find.byKey(const ValueKey('sync-glance-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sync now'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<({SqliteTaskRepository tasks, _RemovedListSyncService sync})>
+    pumpRemoved(
       WidgetTester tester, {
       bool withOtherList = true,
       bool goneIsEmpty = false,
       bool alsoEmptyList = false,
+      bool syncOnStartup = false,
+      bool secondAccountFails = false,
     }) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1;
@@ -12103,7 +12402,21 @@ void main() {
       );
       final gone = list('gone', 'Old list');
       final empty = list('empty', 'Empty list');
-      await SqliteAccountRepository(database: database).saveAccount(account);
+      final accounts = [
+        account,
+        if (secondAccountFails)
+          CalDavAccount(
+            accountId: 'account-2',
+            displayName: 'Work',
+            serverUrl: Uri.parse('https://work.example.com'),
+            createdAt: now,
+            updatedAt: now,
+          ),
+      ];
+      final accountRepository = SqliteAccountRepository(database: database);
+      for (final item in accounts) {
+        await accountRepository.saveAccount(item);
+      }
       await taskRepository.saveRemoteSnapshot(
         collections: [
           gone,
@@ -12119,39 +12432,80 @@ void main() {
         ],
       );
 
+      final sync = _RemovedListSyncService([
+        RemovedTaskList(
+          collection: gone,
+          taskCount: goneIsEmpty ? 0 : 2,
+          unsyncedCount: goneIsEmpty ? 0 : 1,
+        ),
+        if (alsoEmptyList)
+          RemovedTaskList(collection: empty, taskCount: 0, unsyncedCount: 0),
+      ]);
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             appDatabaseProvider.overrideWith((ref) async => database),
-            taskSyncServiceProvider.overrideWith(
-              (ref) async => _RemovedListSyncService([
-                RemovedTaskList(
-                  collection: gone,
-                  taskCount: goneIsEmpty ? 0 : 2,
-                  unsyncedCount: goneIsEmpty ? 0 : 1,
-                ),
-                if (alsoEmptyList)
-                  RemovedTaskList(
-                    collection: empty,
-                    taskCount: 0,
-                    unsyncedCount: 0,
-                  ),
-              ]),
-            ),
+            taskSyncServiceProvider.overrideWith((ref) async => sync),
           ],
           child: MaterialApp(
             theme: OrlinTheme.light,
             darkTheme: OrlinTheme.dark,
-            home: HomeScreen(account: account, syncOnStartup: true),
+            home: HomeScreen(accounts: accounts, syncOnStartup: syncOnStartup),
           ),
         ),
       );
       await tester.pumpAndSettle();
-      return (tasks: taskRepository, database: database);
+      if (!syncOnStartup) await syncNow(tester);
+      return (tasks: taskRepository, sync: sync);
     }
 
     Future<List<Task>> allTasks(SqliteTaskRepository repository) async =>
         (await repository.loadTasks() as Success<List<Task>>).value;
+
+    testWidgets('startup and periodic sync wait for an explicit Sync now', (
+      tester,
+    ) async {
+      final home = await pumpRemoved(tester, syncOnStartup: true);
+      final dialog = find.byKey(const ValueKey('removed-list-dialog'));
+      expect(home.sync.syncCount, 1);
+      expect(dialog, findsNothing);
+
+      await tester.pump(const Duration(minutes: 30));
+      await tester.pumpAndSettle();
+      expect(home.sync.syncCount, 2);
+      expect(dialog, findsNothing);
+      expect(await allTasks(home.tasks), hasLength(3));
+
+      await syncNow(tester);
+      expect(home.sync.syncCount, 3);
+      expect(dialog, findsOneWidget);
+    });
+
+    testWidgets('no cleanup prompts when another account fails to sync', (
+      tester,
+    ) async {
+      final home = await pumpRemoved(tester, secondAccountFails: true);
+      expect(home.sync.syncCount, 2);
+      expect(
+        find.text('The CalDAV request timed out (HTTP 408).'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('removed-list-dialog')), findsNothing);
+      expect(await allTasks(home.tasks), hasLength(3));
+
+      // A successful Retry after the outage still isn't a cleanup request.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sync-glance-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Reconnect account'), findsNothing);
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(home.sync.syncCount, 4);
+      expect(find.byKey(const ValueKey('removed-list-dialog')), findsNothing);
+      await syncNow(tester);
+      expect(find.byKey(const ValueKey('removed-list-dialog')), findsOneWidget);
+    });
 
     testWidgets('is explained, and nothing changes until the person chooses', (
       tester,
@@ -12188,6 +12542,9 @@ void main() {
       final home = await pumpRemoved(tester);
 
       expect(find.byKey(const ValueKey('removed-list-target')), findsOneWidget);
+      // Let the manual sync snackbar clear before checking the move result.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Move tasks'));
       await tester.pumpAndSettle();
 
@@ -12247,6 +12604,8 @@ void main() {
       // With one list asked about there is no "1 of 1".
       expect(find.text('1 of 1'), findsNothing);
 
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Remove list'));
       await tester.pumpAndSettle();
 
@@ -14694,6 +15053,19 @@ class _RemovedListSyncService extends _SuccessfulTaskSyncService {
   @override
   Future<Result<TaskSyncSummary>> syncAccount(CalDavAccount account) async {
     syncCount += 1;
+    if (account.accountId != removed.first.collection.accountId) {
+      if (syncCount > 2) {
+        return const Success(
+          TaskSyncSummary(pushedChanges: 0, refreshedLists: 1, refreshedTasks: 1),
+        );
+      }
+      return const Failure(
+        AppError(
+          code: AppErrorCode.serverUnavailable,
+          message: 'The CalDAV request timed out (HTTP 408).',
+        ),
+      );
+    }
     return Success(
       TaskSyncSummary(
         pushedChanges: 0,
@@ -14905,7 +15277,7 @@ class _UnusedTaskRepository implements TaskRepository {
       _unused();
 
   @override
-  Future<Result<void>> saveRemoteSnapshot({
+  Future<Result<Set<String>>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   }) => _unused();

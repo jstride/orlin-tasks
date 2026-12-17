@@ -379,6 +379,37 @@ void main() {
     });
 
     group('repeating tasks (RFC 5545 §3.8.2.4, §3.3.10)', () {
+      test(
+        'saving Repeat repairs a legacy RRULE with no start or due',
+        () async {
+          final body = await updatedBody(
+            task(rrule: 'FREQ=DAILY')
+                .copyWith(repeatStartDate: DateTime.utc(2026, 12, 17)),
+            source: serverCopy(properties: 'RRULE:FREQ=DAILY\r\n'),
+          );
+          expect(body, contains('DTSTART;VALUE=DATE:20261217'));
+          expect('RRULE:FREQ=DAILY'.allMatches(body), hasLength(1));
+          expect(body, isNot(contains('DUE')));
+        },
+      );
+
+      for (final (start, until) in [
+        (';VALUE=DATE:20261217', '20261231'),
+        (':20261217T090000', '20261231T235959'),
+        (';TZID=Australia/Perth:20261217T090000', '20261231T155959Z'),
+      ]) {
+        test('keeps start-only DTSTART$start with a compatible end', () async {
+          final body = await updatedBody(
+            task(rrule: 'FREQ=DAILY;UNTIL=20261231'),
+            source: serverCopy(properties: 'DTSTART$start\r\n'),
+            localTimeZoneId: 'UTC',
+          );
+          expect(body, contains('DTSTART$start\r\n'));
+          expect(body, contains('RRULE:FREQ=DAILY;UNTIL=$until\r\n'));
+          expect(body, isNot(contains('DUE')));
+        });
+      }
+
       test('get a DTSTART, which a repeating component requires', () async {
         final body = await updatedBody(
           task(dueAt: DateTime.utc(2026, 11, 21, 1), rrule: 'FREQ=DAILY'),

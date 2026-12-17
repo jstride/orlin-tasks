@@ -110,6 +110,31 @@ void main() {
     expect(collections.map((c) => c.collectionId), ['kept']);
   });
 
+  test('a pending move cannot be recovered as a second server task', () async {
+    final moving = (await allTasks()).firstWhere((t) => t.uid == 'uid-c');
+    await repository.updateTask(
+      moving.copyWith(
+        collectionId: removed.collectionId,
+        remoteCollectionId: target.collectionId,
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      ),
+    );
+    expect(
+      await service.moveTasks(removed: removed, target: target),
+      isA<Failure<int>>(),
+    );
+    final tasks = await allTasks();
+    expect(tasks, hasLength(3));
+    expect(
+      tasks.any((task) => task.syncStatus == TaskSyncStatus.pendingCreate),
+      isFalse,
+    );
+    expect(
+      tasks.singleWhere((t) => t.uid == moving.uid).remoteUri,
+      moving.remoteUri,
+    );
+  });
+
   test('moving into the same list is refused and changes nothing', () async {
     final result = await service.moveTasks(removed: removed, target: removed);
 

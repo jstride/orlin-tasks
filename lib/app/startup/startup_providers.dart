@@ -17,7 +17,7 @@ final configuredAccountsProvider = FutureProvider<Result<List<CalDavAccount>>>((
 ) async {
   final repository = await ref.watch(accountRepositoryProvider.future);
   return repository.loadAccounts();
-});
+}, retry: retryCacheOpen);
 
 final cachedTaskChangesProvider = StreamProvider<List<Task>>((ref) async* {
   final repository = await ref.watch(taskRepositoryProvider.future);
@@ -66,11 +66,13 @@ class FailedSyncState extends SyncState {
   const FailedSyncState({
     required this.reason,
     required this.isPersistent,
+    this.conflictsOnly = false,
     super.lastSyncedAt,
   });
 
   final String reason;
   final bool isPersistent;
+  final bool conflictsOnly;
 }
 
 final cachedHomeDataProvider = FutureProvider.family<CachedHomeData, String>((
@@ -143,4 +145,13 @@ class CachedHomeData {
 
   final List<TaskCollection> collections;
   final List<Task> tasks;
+
+  // Review survives successful syncs and restarts. Include completed tasks
+  // and lists outside the current view, but only for the active accounts.
+  List<Task> tasksToReview(List<CalDavAccount> accounts) => [
+    for (final task in tasks)
+      if (task.conflictDraft != null &&
+          accounts.any((a) => a.isEnabled && a.accountId == task.accountId))
+        task,
+  ];
 }

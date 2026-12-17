@@ -8,6 +8,7 @@ import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 
 void main() {
   test(
@@ -1051,7 +1052,7 @@ END:VCALENDAR''',
           remoteTasks: const [],
           createResult: const Failure(
             AppError(
-              code: AppErrorCode.unsupportedServer,
+              code: AppErrorCode.serverUnavailable,
               message: 'The task could not be created. HTTP 408 was returned.',
             ),
           ),
@@ -1067,7 +1068,7 @@ END:VCALENDAR''',
       'a list the server no longer has is reported, never deleted',
       () async {
         final kept = list('kept');
-        final gone = list('gone');
+        final gone = list('gone').copyWith(displayName: kept.displayName);
         final repository = _FakeTaskRepository(
           collections: [kept, gone],
           pendingTasks: const [],
@@ -1077,12 +1078,13 @@ END:VCALENDAR''',
             task('c', 'kept'),
           ],
         );
+        final calDavService = _VerifyingCalDavService(
+          collections: [kept],
+          gone: const Success(true),
+        );
         final syncService = TaskSyncService(
           taskRepository: repository,
-          calDavService: _FakeCalDavService(
-            collections: [kept],
-            remoteTasks: const [],
-          ),
+          calDavService: calDavService,
           credentialStore: const _FakeCredentialStore(),
         );
 
@@ -1090,6 +1092,7 @@ END:VCALENDAR''',
           account,
         ) as Success<TaskSyncSummary>).value;
 
+        expect(calDavService.probed, ['gone']);
         final removed = summary.removedLists.single;
         expect(removed.collection.collectionId, 'gone');
         expect(removed.taskCount, 2);
@@ -1098,30 +1101,82 @@ END:VCALENDAR''',
       },
     );
 
-    test(
-      'an empty answer from the server is not read as every list being removed',
-      () async {
-        final kept = list('kept');
-        final syncService = TaskSyncService(
-          taskRepository: _FakeTaskRepository(
-            collections: [kept],
-            pendingTasks: const [],
-            cachedTasks: [task('a', 'kept')],
-          ),
-          calDavService: _FakeCalDavService(
-            collections: const [],
-            remoteTasks: const [],
-          ),
-          credentialStore: const _FakeCredentialStore(),
+    Future<void> expectNoRefresh(
+      List<TaskCollection> cached,
+      _FakeCalDavService service, {
+      AppErrorCode error = AppErrorCode.serverUnavailable,
+    }) async {
+      final repository = _FakeTaskRepository(
+        collections: cached,
+        pendingTasks: const [],
+        cachedTasks: [task('a', cached.first.collectionId)],
+      );
+      final sync = TaskSyncService(
+        taskRepository: repository,
+        calDavService: service,
+        credentialStore: const _FakeCredentialStore(),
+      );
+
+      final result = await sync.syncAccount(account);
+      expect((result as Failure<TaskSyncSummary>).error.code, error);
+      expect(service.loadedTasks, isFalse);
+      expect(repository.snapshotSaved, isFalse);
+      expect(repository.removedLocalIds, isEmpty);
+    }
+
+    for (final newlyDiscovered in [false, true]) {
+      final response = newlyDiscovered ? 'unfamiliar' : 'empty';
+      test('rejects an entirely $response set of lists', () async {
+        final service = _VerifyingCalDavService(
+          collections: [if (newlyDiscovered) list('unexpected')],
+          gone: const Success(true),
         );
 
-        final summary = (await syncService.syncAccount(
-          account,
-        ) as Success<TaskSyncSummary>).value;
+        await expectNoRefresh([list('kept')], service);
+        expect(service.probed, isEmpty);
+      });
+    }
 
-        expect(summary.removedLists, isEmpty);
-      },
-    );
+    for (final mixedCache in [false, true]) {
+      final origin = mixedCache ? 'in cache' : 'after discovery';
+      test('rejects conflicting IDs for one URL $origin', () async {
+        final kept = list('kept');
+        final source = list('tasks');
+        final url = source.collectionUrl;
+        final legacy = source.copyWith(collectionId: url.toString());
+        final scoped = source.copyWith(
+          collectionId: calDavResourceId(account.accountId, url),
+        );
+        final service = _VerifyingCalDavService(
+          collections: [kept, scoped.copyWith(ctag: 'changed')],
+          gone: const Success(true),
+        );
+
+        await expectNoRefresh(
+          [legacy, kept, if (mixedCache) scoped],
+          service,
+          error: AppErrorCode.localCacheError,
+        );
+        expect(service.discoveredCollections, !mixedCache);
+        expect(service.probed, isEmpty);
+      });
+    }
+
+    for (final probe in [null, const Success(false)]) {
+      final reason = probe == null ? 'cannot be checked' : 'still exists';
+      test('an omitted list $reason', () async {
+        final kept = list('kept');
+        final changed = kept.copyWith(ctag: 'changed');
+        final service = probe == null
+            ? _FakeCalDavService(collections: [changed], remoteTasks: const [])
+            : _VerifyingCalDavService(collections: [changed], gone: probe);
+
+        await expectNoRefresh([list('omitted'), kept], service);
+        if (service is _VerifyingCalDavService) {
+          expect(service.probed, ['omitted']);
+        }
+      });
+    }
 
     test('a manual sync tries a set-aside change again', () async {
       final kept = list('kept');
@@ -1231,6 +1286,7 @@ class _FakeTaskRepository implements TaskRepository {
   final List<Task> cachedTasks;
   final List<TaskCollection> pendingCollections;
   List<Task> savedRemoteTasks = [];
+  bool snapshotSaved = false;
   final savedCollections = <TaskCollection>[];
   final removedLocalIds = <String>[];
   final updatedTasks = <Task>[];
@@ -1259,12 +1315,13 @@ class _FakeTaskRepository implements TaskRepository {
   }
 
   @override
-  Future<Result<void>> saveRemoteSnapshot({
+  Future<Result<Set<String>>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   }) async {
+    snapshotSaved = true;
     savedRemoteTasks = tasks;
-    return const Success(null);
+    return const Success(<String>{});
   }
 
   @override
@@ -1408,6 +1465,26 @@ class _FakeCalDavService implements CalDavDiscoveryService {
         metadataSyncStatus: TaskCollectionMetadataSyncStatus.synced,
       ),
     );
+  }
+}
+
+class _VerifyingCalDavService extends _FakeCalDavService
+    implements CalDavCollectionVerifier {
+  _VerifyingCalDavService({required super.collections, required this.gone})
+    : super(remoteTasks: const []);
+
+  final Result<bool> gone;
+  final probed = <String>[];
+
+  @override
+  Future<Result<bool>> collectionIsGone({
+    required Uri serverUrl,
+    required TaskCollection collection,
+    required String username,
+    required String password,
+  }) async {
+    probed.add(collection.collectionId);
+    return gone;
   }
 }
 

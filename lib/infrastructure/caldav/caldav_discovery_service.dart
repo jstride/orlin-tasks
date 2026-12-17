@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 
@@ -7,6 +8,7 @@ import 'package:orlin_tasks/core/logging/app_logger.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/dav_multistatus.dart';
 import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
@@ -15,6 +17,8 @@ import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:xml/xml.dart';
+
+part 'caldav_move_fallback.dart';
 
 abstract interface class CalDavDiscoveryService {
   Future<Result<CalDavDiscoveryResult>> validateAccount({
@@ -76,6 +80,18 @@ abstract interface class CalDavTaskMover {
     required Uri serverUrl,
     required Task task,
     required TaskCollection destination,
+    TaskCollection? sourceCollection,
+    TaskMoveJournal? journal,
+    required String username,
+    required String password,
+  });
+}
+
+/// Check a cached list directly when it is absent from discovery.
+abstract interface class CalDavCollectionVerifier {
+  Future<Result<bool>> collectionIsGone({
+    required Uri serverUrl,
+    required TaskCollection collection,
     required String username,
     required String password,
   });
@@ -103,6 +119,17 @@ class CalDavTaskCollectionDiscoveryResult {
   final List<TaskCollection> collections;
 }
 
+class _CalDavUnavailable implements Exception {
+  _CalDavUnavailable(String message, {Object? cause})
+    : error = AppError(
+        code: AppErrorCode.serverUnavailable,
+        message: message,
+        cause: cause,
+      );
+
+  final AppError error;
+}
+
 class _UnsafeCalDavUrl implements Exception {
   const _UnsafeCalDavUrl();
 
@@ -126,6 +153,17 @@ Uri _checkedUrl(Uri serverUrl, Uri target) {
   return target;
 }
 
+class _CalDavRequest extends http.Request with http.Abortable {
+  _CalDavRequest(super.method, super.url);
+
+  final _abort = Completer<void>();
+
+  @override
+  Future<void> get abortTrigger => _abort.future;
+
+  void abort() => _abort.complete();
+}
+
 /// Scope authentication to one account operation. Cached URLs and newly
 /// discovered links must pass the same check before attaching credentials.
 class _CalDavSession {
@@ -135,23 +173,12 @@ class _CalDavSession {
   final String username;
   final String password;
 
-  http.Request request(String method, Uri target) {
+  _CalDavRequest request(String method, Uri target) {
     final url = _checkedUrl(serverUrl, target);
-    return http.Request(method, url)
+    return _CalDavRequest(method, url)
       ..followRedirects = false
       ..headers['authorization'] =
           'Basic ${base64Encode(utf8.encode('$username:$password'))}';
-  }
-}
-
-class _ICalendarProperty {
-  const _ICalendarProperty({required this.value, required this.parameters});
-
-  final String value;
-  final Map<String, String> parameters;
-
-  String? parameter(String name) {
-    return parameters[name.toUpperCase()];
   }
 }
 
@@ -185,6 +212,11 @@ const _missingEtag = AppError(
   message: 'The task version could not be verified. Review the server copy.',
 );
 
+const missingRepeatStart = AppError(
+  code: AppErrorCode.validationFailed,
+  message: 'Open Repeat and choose a start date before syncing this task.',
+);
+
 bool _sameEditableFields(Task left, Task right) =>
     left.title == right.title &&
     left.description == right.description &&
@@ -193,6 +225,7 @@ bool _sameEditableFields(Task left, Task right) =>
     left.dueIsDateOnly == right.dueIsDateOnly &&
     left.reminderAt == right.reminderAt &&
     left.recurrenceRule == right.recurrenceRule &&
+    left.repeatStartDate == right.repeatStartDate &&
     left.priority == right.priority &&
     left.completedAt == right.completedAt;
 
@@ -264,12 +297,18 @@ Task _parseTaskFromCalendarData({
     title: summary?.trim().isNotEmpty == true
         ? summary!.trim()
         : 'Untitled task',
-    description: properties['DESCRIPTION']?.value,
+    description: recoverBetterbirdDescription(properties['DESCRIPTION']?.value),
     status: _parseCalDavTaskStatus(properties['STATUS']?.value),
     dueAt: _parseCalDavICalendarDate(properties['DUE']),
     dueIsDateOnly: _isCalDavDateOnly(properties['DUE']),
     reminderAt: _parseCalDavReminderAt(properties),
     recurrenceRule: properties['RRULE']?.value,
+    repeatStartDate:
+        properties['RRULE'] != null &&
+            properties['DUE'] == null &&
+            _isCalDavDateOnly(properties['DTSTART'])
+        ? _parseCalDavICalendarDate(properties['DTSTART'])
+        : null,
     priority: _parseCalDavPriority(properties['PRIORITY']?.value),
     completedAt: _parseCalDavICalendarDate(properties['COMPLETED']),
     createdAt: createdAt,
@@ -281,42 +320,14 @@ Task _parseTaskFromCalendarData({
   );
 }
 
-Map<String, _ICalendarProperty> _parseTaskProperties(
+Map<String, ICalContentLine> _parseTaskProperties(
   SourceCalendarParts source, {
   String? expectedUid,
 }) {
-  final properties = <String, _ICalendarProperty>{};
+  final properties = <String, ICalContentLine>{};
   for (final line in [...source.properties, ?source.reminderTriggerLine]) {
-    final separatorIndex = line.indexOf(':');
-    if (separatorIndex <= 0) {
-      continue;
-    }
-
-    final rawName = line.substring(0, separatorIndex);
-    final propertyNameParts = rawName.split(';');
-    final name = propertyNameParts.first.toUpperCase();
-    final parameters = <String, String>{};
-    for (final parameter in propertyNameParts.skip(1)) {
-      final parameterSeparatorIndex = parameter.indexOf('=');
-      if (parameterSeparatorIndex <= 0) {
-        continue;
-      }
-      final parameterName = parameter
-          .substring(0, parameterSeparatorIndex)
-          .toUpperCase();
-      var parameterValue = parameter.substring(parameterSeparatorIndex + 1);
-      if (parameterValue.length >= 2 &&
-          parameterValue.startsWith('"') &&
-          parameterValue.endsWith('"')) {
-        parameterValue = parameterValue.substring(1, parameterValue.length - 1);
-      }
-      parameters[parameterName] = parameterValue;
-    }
-    final value = line.substring(separatorIndex + 1);
-    properties[name] = _ICalendarProperty(
-      value: _parseCalDavUnescapeICalendarText(value),
-      parameters: parameters,
-    );
+    final property = parseContentLine(line);
+    if (property != null) properties[property.name] = property;
   }
 
   // Older cache rows can carry a nested component's UID. Never change or
@@ -327,18 +338,9 @@ Map<String, _ICalendarProperty> _parseTaskProperties(
   return properties;
 }
 
-String _parseCalDavUnescapeICalendarText(String value) {
-  return value
-      .replaceAll(r'\n', '\n')
-      .replaceAll(r'\N', '\n')
-      .replaceAll(r'\,', ',')
-      .replaceAll(r'\;', ';')
-      .replaceAll(r'\\', r'\');
-}
-
 /// Whether [property] is an iCalendar DATE (`VALUE=DATE` or an 8-digit value):
 /// a calendar day with no time of day, as opposed to a DATE-TIME.
-bool _isCalDavDateOnly(_ICalendarProperty? property) {
+bool _isCalDavDateOnly(ICalContentLine? property) {
   final value = property?.value.trim();
   if (value == null || value.isEmpty) {
     return false;
@@ -349,7 +351,7 @@ bool _isCalDavDateOnly(_ICalendarProperty? property) {
   return RegExp(r'^\d{8}$').hasMatch(value);
 }
 
-DateTime? _parseCalDavICalendarDate(_ICalendarProperty? property) {
+DateTime? _parseCalDavICalendarDate(ICalContentLine? property) {
   final value = property?.value;
   if (value == null || value.isEmpty) {
     return null;
@@ -427,7 +429,7 @@ bool hasResolvableCalDavRelativeReminder(
   }
 }
 
-DateTime? _parseCalDavReminderAt(Map<String, _ICalendarProperty> properties) {
+DateTime? _parseCalDavReminderAt(Map<String, ICalContentLine> properties) {
   final trigger = properties['TRIGGER'];
   if (trigger == null) {
     return null;
@@ -473,7 +475,7 @@ DateTime? _addCalDavDuration(
   DateTime anchor,
   Duration offset,
   String value,
-  _ICalendarProperty? anchorProperty,
+  ICalContentLine? anchorProperty,
 ) {
   try {
     // RFC 5545 days/weeks are nominal calendar units, not always 24 hours.
@@ -631,18 +633,31 @@ int? _parseCalDavPriority(String? value) {
 }
 
 class HttpCalDavDiscoveryService
-    implements CalDavDiscoveryService, CalDavTaskMover {
+    implements
+        CalDavDiscoveryService,
+        CalDavTaskMover,
+        CalDavCollectionVerifier {
   factory HttpCalDavDiscoveryService({
     required http.Client client,
     String? localTimeZoneId,
+    Duration requestTimeout = const Duration(seconds: 60),
   }) {
-    return HttpCalDavDiscoveryService._(client, localTimeZoneId);
+    return HttpCalDavDiscoveryService._(
+      client,
+      localTimeZoneId,
+      requestTimeout,
+    );
   }
 
-  const HttpCalDavDiscoveryService._(this._client, this._localTimeZoneId);
+  const HttpCalDavDiscoveryService._(
+    this._client,
+    this._localTimeZoneId,
+    this._requestTimeout,
+  );
 
   final http.Client _client;
   final String? _localTimeZoneId;
+  final Duration _requestTimeout;
   static final _log = appLogger('caldav');
   static var _timezoneDataInitialized = false;
 
@@ -690,15 +705,6 @@ class HttpCalDavDiscoveryService
         );
       }
 
-      if (response.statusCode >= 500) {
-        return const Failure(
-          AppError(
-            code: AppErrorCode.serverUnavailable,
-            message: 'The CalDAV server is unavailable.',
-          ),
-        );
-      }
-
       if (response.statusCode != 207) {
         return Failure(
           AppError(
@@ -741,14 +747,8 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on http.ClientException catch (error) {
-      return Failure(
-        AppError(
-          code: AppErrorCode.serverUnavailable,
-          message: 'Could not reach the CalDAV server.',
-          cause: error,
-        ),
-      );
+    } on _CalDavUnavailable catch (failure) {
+      return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
         AppError(
@@ -854,14 +854,8 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on http.ClientException catch (error) {
-      return Failure(
-        AppError(
-          code: AppErrorCode.serverUnavailable,
-          message: 'Could not reach the CalDAV server.',
-          cause: error,
-        ),
-      );
+    } on _CalDavUnavailable catch (failure) {
+      return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
         AppError(
@@ -920,14 +914,8 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on http.ClientException catch (error) {
-      return Failure(
-        AppError(
-          code: AppErrorCode.serverUnavailable,
-          message: 'Could not reach the CalDAV server.',
-          cause: error,
-        ),
-      );
+    } on _CalDavUnavailable catch (failure) {
+      return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
         AppError(
@@ -974,14 +962,8 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on http.ClientException catch (error) {
-      return Failure(
-        AppError(
-          code: AppErrorCode.serverUnavailable,
-          message: 'Could not reach the CalDAV server.',
-          cause: error,
-        ),
-      );
+    } on _CalDavUnavailable catch (failure) {
+      return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
         AppError(
@@ -1031,14 +1013,8 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on http.ClientException catch (error) {
-      return Failure(
-        AppError(
-          code: AppErrorCode.serverUnavailable,
-          message: 'Could not reach the CalDAV server.',
-          cause: error,
-        ),
-      );
+    } on _CalDavUnavailable catch (failure) {
+      return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
         AppError(
@@ -1100,14 +1076,8 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on http.ClientException catch (error) {
-      return Failure(
-        AppError(
-          code: AppErrorCode.serverUnavailable,
-          message: 'Could not reach the CalDAV server.',
-          cause: error,
-        ),
-      );
+    } on _CalDavUnavailable catch (failure) {
+      return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
         AppError(
@@ -1161,19 +1131,65 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on http.ClientException catch (error) {
-      return Failure(
-        AppError(
-          code: AppErrorCode.serverUnavailable,
-          message: 'Could not reach the CalDAV server.',
-          cause: error,
-        ),
-      );
+    } on _CalDavUnavailable catch (failure) {
+      return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
         AppError(
           code: AppErrorCode.unknown,
           message: 'CalDAV task list update failed.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<Result<bool>> collectionIsGone({
+    required Uri serverUrl,
+    required TaskCollection collection,
+    required String username,
+    required String password,
+  }) async {
+    const message = 'The CalDAV task list could not be verified.';
+    try {
+      final response = await _propfind(
+        url: collection.collectionUrl,
+        session: _CalDavSession(serverUrl, username, password),
+        body: '''
+<d:propfind xmlns:d="DAV:">
+  <d:prop><d:resourcetype /></d:prop>
+</d:propfind>
+''',
+      );
+      // A failed property inside a 207 is not evidence of a deleted list.
+      if (response.statusCode == 404 || response.statusCode == 410) {
+        return const Success(true);
+      }
+      final failure = _failureForResponse(
+        response,
+        unsupportedMessage: message,
+      );
+      if (failure != null) return Failure(failure);
+
+      final type = DavMultiStatus.parse(response)
+          .singleFor(collection.collectionUrl)
+          .requireProperty(davNamespace, 'resourcetype');
+      if (type.getElement('collection', namespaceUri: davNamespace) == null) {
+        throw const FormatException('Expected a DAV collection.');
+      }
+      return const Success(false);
+    } on _UnsafeCalDavUrl {
+      return const Failure(_UnsafeCalDavUrl.error);
+    } on _CalDavUnavailable catch (failure) {
+      return Failure(failure.error);
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: error is FormatException
+              ? AppErrorCode.unsupportedServer
+              : AppErrorCode.unknown,
+          message: message,
           cause: error,
         ),
       );
@@ -1269,7 +1285,17 @@ class HttpCalDavDiscoveryService
       ..headers['content-type'] = 'text/calendar; charset=utf-8'
       ..headers[ifMatch == null ? 'if-none-match' : 'if-match'] =
           ifMatch ?? '*';
-    final body = _serializeTask(task);
+    // A rename queued by an older parser may still carry the leaked ALTREP.
+    final correction = confirmedBetterbirdCorrection(
+      cached: task.description,
+      calendarData: task.sourceCalendarData,
+      uid: task.uid,
+      todoIndex: task.sourceTodoIndex,
+    );
+    final body = _serializeTask(
+      correction == null ? task : task.copyWith(description: correction),
+    );
+    if (body == null) return const Failure(missingRepeatStart);
     request.body = body;
     final response = await _send(request);
     final failure = _failureForWriteResponse(
@@ -1294,6 +1320,7 @@ class HttpCalDavDiscoveryService
       return Success(
         task.copyWith(
           etag: etag,
+          description: correction,
           remoteCollectionId: task.collectionId,
           sourceCalendarData: body,
           sourceTodoIndex:
@@ -1337,15 +1364,19 @@ class HttpCalDavDiscoveryService
     return result;
   }
 
+  Future<http.Response> _readCalendarObject(_CalDavSession session, Uri uri) {
+    final request = session.request('GET', uri)
+      ..headers['accept'] = 'text/calendar'
+      ..headers['cache-control'] = 'no-cache';
+    return _send(request);
+  }
+
   Future<Result<Task>> _getTask({
     required _CalDavSession session,
     required Task task,
     required Uri remoteUri,
   }) async {
-    final request = session.request('GET', remoteUri)
-      ..headers['accept'] = 'text/calendar'
-      ..headers['cache-control'] = 'no-cache';
-    final response = await _send(request);
+    final response = await _readCalendarObject(session, remoteUri);
     final etag = _strongEtag(response.headers['etag']);
     if (response.statusCode != 200 || etag == null) {
       return const Failure(_missingEtag);
@@ -1369,20 +1400,42 @@ class HttpCalDavDiscoveryService
     }
   }
 
-  Future<http.Response> _send(http.Request request) async {
+  Future<http.Response> _send(_CalDavRequest request) async {
     final stopwatch = Stopwatch()..start();
     _log.info(
       'Remote CalDAV ${request.method} ${safeUriForLog(request.url)} started',
     );
     try {
-      final streamedResponse = await _client.send(request);
-      final response = await http.Response.fromStream(streamedResponse);
+      // Bound the entire exchange even if the transport ignores cancellation.
+      final response = await _client
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(
+            _requestTimeout,
+            onTimeout: () {
+              request.abort();
+              throw TimeoutException(
+                'CalDAV request timed out',
+                _requestTimeout,
+              );
+            },
+          );
       stopwatch.stop();
       final message =
           'Remote CalDAV ${request.method} ${safeUriForLog(request.url)} '
           'status=${response.statusCode} duration=${stopwatch.elapsedMilliseconds}ms';
       if (response.statusCode >= 400) {
         _log.warning(message);
+        // A write may already have reached the server. Report the temporary
+        // failure and leave any retry to the guarded sync operation.
+        final status = response.statusCode;
+        if (status == 408 || status == 429 || status >= 500) {
+          throw _CalDavUnavailable(switch (status) {
+            408 => 'The CalDAV request timed out (HTTP 408).',
+            429 => 'The CalDAV server is limiting requests (HTTP 429).',
+            _ => 'The CalDAV server is unavailable (HTTP $status).',
+          });
+        }
         final bodySnippet = _responseSnippet(response.body);
         if (bodySnippet != null) {
           _log.warning(
@@ -1394,6 +1447,8 @@ class HttpCalDavDiscoveryService
         _log.info(message);
       }
       return response;
+    } on _CalDavUnavailable {
+      rethrow;
     } on Object catch (error, stackTrace) {
       stopwatch.stop();
       _log.severe(
@@ -1402,6 +1457,14 @@ class HttpCalDavDiscoveryService
         error,
         stackTrace,
       );
+      if (error is TimeoutException || error is http.ClientException) {
+        throw _CalDavUnavailable(
+          error is TimeoutException
+              ? 'The CalDAV request timed out.'
+              : 'Could not reach the CalDAV server.',
+          cause: error,
+        );
+      }
       rethrow;
     }
   }
@@ -1523,11 +1586,28 @@ class HttpCalDavDiscoveryService
     return '#${match.group(1)!.toUpperCase()}';
   }
 
+  /// Some servers advertise a literal @ in a list href but route task
+  /// operations through an escaped account path. Preserve that spelling only
+  /// in the shared prefix, leaving the destination list and filename intact.
+  Uri _moveTarget(Uri source, Uri list) {
+    final directory = list.path.endsWith('/') ? list.path : '${list.path}/';
+    final target = directory.split('/');
+    final original = source.path.split('/');
+    for (var i = 0; i < original.length - 2 && i < target.length - 2; i++) {
+      if (original[i] == target[i]) continue;
+      if (original[i].replaceAll('%40', '@') != target[i]) break;
+      target[i] = original[i];
+    }
+    return list.replace(path: target.join('/')).resolve('./${original.last}');
+  }
+
   @override
   Future<Result<Task>> moveTask({
     required Uri serverUrl,
     required Task task,
     required TaskCollection destination,
+    TaskCollection? sourceCollection,
+    TaskMoveJournal? journal,
     required String username,
     required String password,
   }) async {
@@ -1542,20 +1622,24 @@ class HttpCalDavDiscoveryService
     if (source == null ||
         source.pathSegments.isEmpty ||
         source.pathSegments.last.isEmpty ||
-        tag == null ||
         destination.accountId != task.accountId ||
         destination.collectionId != task.collectionId) {
       return failed;
     }
+    if (tag == null) return const Failure(_missingEtag);
     try {
       final list = _checkedUrl(serverUrl, destination.collectionUrl);
-      final directory = list.path.endsWith('/')
-          ? list
-          : list.replace(path: '${list.path}/');
-      final filename = source.path.substring(source.path.lastIndexOf('/') + 1);
-      final target = _checkedUrl(serverUrl, directory.resolve('./$filename'));
+      final target = _checkedUrl(serverUrl, _moveTarget(source, list));
       if (target == source) return failed;
       final session = _CalDavSession(serverUrl, username, password);
+      final moved = task.copyWith(
+        localId: calDavResourceId(task.accountId, target),
+        remoteCollectionId: destination.collectionId,
+        remoteUri: target,
+        clearEtag: true,
+        clearLastSyncedAt: true,
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      );
       var original = task.sourceCalendarData;
       if (original == null || original.isEmpty) {
         // A task created by an earlier build can have a tag but no source.
@@ -1564,7 +1648,8 @@ class HttpCalDavDiscoveryService
           task: task,
           remoteUri: source,
         );
-        if (before is! Success<Task> || before.value.etag != tag) return failed;
+        if (before is! Success<Task>) return failed;
+        if (before.value.etag != tag) return const Failure(_missingEtag);
         original = before.value.sourceCalendarData;
       }
       final parts = SourceCalendarParts.parse(
@@ -1573,6 +1658,25 @@ class HttpCalDavDiscoveryService
       );
       if (original == null) return failed;
       _parseTaskProperties(parts, expectedUid: task.uid);
+
+      // Once a conditional copy has been acknowledged, repeating MOVE or
+      // creating another resource could overwrite an intervening edit.
+      final canCopy = _canCopyTask(task, sourceCollection, target);
+      if (journal != null && canCopy) {
+        final receipt = await journal.copiedTaskEtag(task, target);
+        if (receipt case Failure(:final error)) return Failure(error);
+        final copyTag = (receipt as Success<String?>).value;
+        if (copyTag != null) {
+          return await _finishCopiedMove(
+            session: session,
+            task: task,
+            moved: moved,
+            copyTag: copyTag,
+            original: original,
+            journal: journal,
+          );
+        }
+      }
 
       // If-Match guards the source only. Overwrite: F protects the destination.
       final request = session.request('MOVE', source)
@@ -1585,23 +1689,45 @@ class HttpCalDavDiscoveryService
       if (!committed) {
         // A previous MOVE may have completed before its local rekey. Never
         // adopt a collision while the source still exists or is unreadable.
-        if (response.statusCode != 404 && response.statusCode != 412) {
+        if (response.statusCode == 401 || response.statusCode == 403) {
+          return Failure(
+            _failureForWriteResponse(
+              response,
+              unsupportedMessage: failed.error.message,
+            )!,
+          );
+        }
+        if (response.statusCode != 404 &&
+            response.statusCode != 405 &&
+            response.statusCode != 409 &&
+            response.statusCode != 412) {
           return failed;
         }
-        final probe = session.request('GET', source)
-          ..headers['cache-control'] = 'no-cache';
-        final old = await _send(probe);
+        final old = await _readCalendarObject(session, source);
+        if (old.statusCode == 200) {
+          // A source edit needs a conflict against the original list. An
+          // unchanged source means only this move should be set aside.
+          final current = SourceCalendarParts.parse(utf8.decode(old.bodyBytes));
+          _parseTaskProperties(current, expectedUid: task.uid);
+          if (_strongEtag(old.headers['etag']) != tag) {
+            return const Failure(_missingEtag);
+          }
+          if ((response.statusCode == 404 || response.statusCode == 405) &&
+              canCopy && journal != null) {
+            return await _copyForMove(
+              session: session,
+              task: task,
+              moved: moved,
+              destination: destination,
+              source: old,
+              journal: journal,
+            );
+          }
+          return response.statusCode == 412 ? _occupiedTarget : _moveRefused;
+        }
         if (old.statusCode != 404 && old.statusCode != 410) return failed;
       }
 
-      final moved = task.copyWith(
-        localId: calDavResourceId(task.accountId, target),
-        remoteCollectionId: destination.collectionId,
-        remoteUri: target,
-        clearEtag: true,
-        clearLastSyncedAt: true,
-        syncStatus: TaskSyncStatus.pendingUpdate,
-      );
       // Only an acknowledged MOVE can change the local URL without a verified
       // destination. In that case discard the old tag until reconciliation.
       final unverified = committed ? Success(moved) : failed;
@@ -1619,26 +1745,24 @@ class HttpCalDavDiscoveryService
                 unfoldContentLines(original.trim()).join('\n')) {
           return unverified;
         }
-        // For a list-only edit, a PUT would needlessly rewrite server data.
-        if (_sameEditableFields(task, verified)) return Success(verified);
-        return Success(
-          moved.copyWith(
-            etag: verified.etag,
-            sourceCalendarData: data,
-            sourceTodoIndex: parts.todoIndex,
-          ),
-        );
+        return _verifiedMove(moved, verified, parts.todoIndex);
+      } on _CalDavUnavailable {
+        if (!committed) rethrow;
+        return unverified;
       } on Object {
         return unverified;
       }
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
+    } on _CalDavUnavailable catch (failure) {
+      return Failure(failure.error);
     } on Object {
       return failed;
     }
   }
 
-  String _serializeTask(Task task) {
+  // A missing start needs a decision in Repeat before we can send this task.
+  String? _serializeTask(Task task) {
     final now = DateTime.now().toUtc();
     final source = SourceCalendarParts.parse(
       task.sourceCalendarData,
@@ -1660,9 +1784,15 @@ class HttpCalDavDiscoveryService
           );
     final dtstartLine = _dtstartLineFor(
       recurring: _isRecurring(task),
+      repeatStartDate: task.repeatStartDate,
       dueLine: dueLine,
       sourceLine: source.dtstartLine,
     );
+    if (_isRecurring(task) &&
+        (dtstartLine == null ||
+            _parseCalDavICalendarDate(parseContentLine(dtstartLine)) == null)) {
+      return null;
+    }
     final lines = <String>[
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -1684,16 +1814,14 @@ class HttpCalDavDiscoveryService
       'CREATED:${_formatICalendarDateTime(task.createdAt)}',
       'LAST-MODIFIED:${_formatICalendarDateTime(task.updatedAt)}',
       'SUMMARY:${_escapeICalendarText(task.title)}',
-      if (task.description != null && task.description!.isNotEmpty)
-        'DESCRIPTION:${_escapeICalendarText(task.description!)}',
+      ?_descriptionLine(task.description, sourceProperties['DESCRIPTION']),
       'STATUS:${_statusValue(task.status)}',
       'PERCENT-COMPLETE:${task.isCompleted ? 100 : 0}',
       ?dtstartLine,
       ?dueLine,
       if (task.completedAt != null)
         'COMPLETED:${_formatICalendarDateTime(task.completedAt!)}',
-      if (_isRecurring(task))
-        'RRULE:${_ruleFor(task, dueLine: dueLine, zone: dueZone)}',
+      if (_isRecurring(task)) 'RRULE:${_ruleFor(task, dtstartLine!)}',
       if (task.priority != null) 'PRIORITY:${task.priority}',
       ..._preservedVtodoProperties(
         source.properties,
@@ -1716,26 +1844,22 @@ class HttpCalDavDiscoveryService
   bool _isRecurring(Task task) =>
       task.recurrenceRule != null && task.recurrenceRule!.isNotEmpty;
 
-  /// The `DTSTART` line to write, or null for none.
-  ///
-  /// The server's `DTSTART` is kept while it is consistent with the due: the
-  /// same kind (date or date-time, UTC or local — RFC 5545 §3.8.2.3 requires a
-  /// VTODO's `DUE` to match its `DTSTART`) and not after it. Otherwise it is
-  /// replaced by the due itself, so a start date from another app can never make
-  /// Orlin's write invalid. A repeating task also needs one (§3.8.2.4: required
-  /// with `RRULE`), and takes the due as its first instance, which is how Apple
-  /// Reminders writes it.
+  /// An undated repeat has its own first day. Keep a supplied timestamp or
+  /// unchanged date verbatim, including any original property parameters.
   String? _dtstartLineFor({
     required bool recurring,
+    required DateTime? repeatStartDate,
     required String? dueLine,
     required String? sourceLine,
   }) {
     if (dueLine == null) {
-      if (recurring && sourceLine == null) {
-        _log.warning(
-          'A repeating task has no due date, so it is written without the '
-          'DTSTART its RRULE needs.',
-        );
+      if (recurring && repeatStartDate != null) {
+        final start = sourceLine == null ? null : parseDateLine(sourceLine);
+        final value = _calendarDay(repeatStartDate);
+        if (start == null ||
+            (start.kind == ICalDateKind.date && start.value != value)) {
+          return 'DTSTART;VALUE=DATE:$value';
+        }
       }
       return sourceLine;
     }
@@ -1755,17 +1879,18 @@ class HttpCalDavDiscoveryService
 
   /// The task's `RRULE` with its `UNTIL` the same kind as the start (RFC 5545
   /// §3.3.10): a date with a date-only start, UTC with a UTC or zoned one.
-  String _ruleFor(
-    Task task, {
-    required String? dueLine,
-    required tz.Location? zone,
-  }) {
+  String _ruleFor(Task task, String startLine) {
     final rule = task.recurrenceRule!;
-    final due = dueLine == null ? null : parseDateLine(dueLine);
-    if (due == null) {
-      return rule;
+    if (!rule.contains('UNTIL=')) return rule;
+    final start = parseDateLine(startLine)!;
+    tz.Location? zone;
+    if (start.kind == ICalDateKind.zoned) {
+      _ensureTimezoneDataInitialized();
+      final id = _parseCalDavCanonicalTimeZoneId(start.tzid!);
+      zone = tz.timeZoneDatabase.locations[id];
+      if (zone == null) return rule;
     }
-    return normalizeRuleUntil(rule, kind: due.kind, zone: zone);
+    return normalizeRuleUntil(rule, kind: start.kind, zone: zone);
   }
 
   /// The task's child components, in their original order.
@@ -1881,6 +2006,15 @@ class HttpCalDavDiscoveryService
     return earlier.toUtc().year - 1;
   }
 
+  String? _descriptionLine(String? notes, ICalContentLine? source) {
+    if (source != null && notes == source.value) return source.line;
+    if (notes == null || notes.isEmpty) return null;
+    // A plain-text edit invalidates the old HTML but leaves other metadata
+    // such as LANGUAGE intact.
+    final header = source?.headerWithout('ALTREP') ?? 'DESCRIPTION';
+    return '$header:${_escapeICalendarText(notes)}';
+  }
+
   List<String> _preservedVtodoProperties(
     List<String> properties, {
     required bool dropDuration,
@@ -1903,15 +2037,8 @@ class HttpCalDavDiscoveryService
     };
     final preserved = <String>[];
     for (final line in properties) {
-      final separatorIndex = line.indexOf(':');
-      if (separatorIndex <= 0) {
-        continue;
-      }
-      final propertyName = line
-          .substring(0, separatorIndex)
-          .split(';')
-          .first
-          .toUpperCase();
+      final propertyName = parseContentLine(line)?.name;
+      if (propertyName == null) continue;
       if (dropDuration && propertyName == 'DURATION') {
         continue;
       }
@@ -1963,11 +2090,7 @@ class HttpCalDavDiscoveryService
     required tz.Location? zone,
   }) {
     if (dateOnly) {
-      final utc = value.toUtc();
-      return 'DUE;VALUE=DATE:'
-          '${utc.year.toString().padLeft(4, '0')}'
-          '${utc.month.toString().padLeft(2, '0')}'
-          '${utc.day.toString().padLeft(2, '0')}';
+      return 'DUE;VALUE=DATE:${_calendarDay(value.toUtc())}';
     }
     if (zone != null) {
       return 'DUE;TZID=${zone.name}:'
@@ -1975,6 +2098,11 @@ class HttpCalDavDiscoveryService
     }
     return 'DUE:${_formatICalendarDateTime(value)}';
   }
+
+  String _calendarDay(DateTime day) =>
+      '${day.year.toString().padLeft(4, '0')}'
+      '${day.month.toString().padLeft(2, '0')}'
+      '${day.day.toString().padLeft(2, '0')}';
 
   /// An absolute alarm trigger. RFC 5545 §3.8.6.3 requires it to be UTC: a
   /// `TZID` on a `TRIGGER` is not valid.
@@ -2048,13 +2176,6 @@ class HttpCalDavDiscoveryService
       );
     }
 
-    if (response.statusCode >= 500) {
-      return const AppError(
-        code: AppErrorCode.serverUnavailable,
-        message: 'The CalDAV server is unavailable.',
-      );
-    }
-
     if (response.statusCode != 207) {
       return AppError(
         code: AppErrorCode.unsupportedServer,
@@ -2083,13 +2204,6 @@ class HttpCalDavDiscoveryService
         message:
             'The task changed on the server. Review the latest version and '
             'try your change again.',
-      );
-    }
-
-    if (response.statusCode >= 500) {
-      return const AppError(
-        code: AppErrorCode.serverUnavailable,
-        message: 'The CalDAV server is unavailable.',
       );
     }
 

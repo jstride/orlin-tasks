@@ -1,3 +1,4 @@
+import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_service.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
@@ -5,7 +6,7 @@ import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 
 class NotificationReconcilingTaskRepository
-    implements TaskRepository, TaskCollectionRemover {
+    implements TaskRepository, TaskCollectionRemover, TaskMoveJournal {
   const NotificationReconcilingTaskRepository({
     required this.delegate,
     required this.notificationService,
@@ -13,6 +14,30 @@ class NotificationReconcilingTaskRepository
 
   final TaskRepository delegate;
   final TaskNotificationService notificationService;
+
+  // A copy receipt changes no reminder or visible task until the move commits.
+  static const _noJournal = AppError(
+    code: AppErrorCode.localCacheError,
+    message: 'Could not track the move safely on this device.',
+  );
+
+  @override
+  Future<Result<String?>> copiedTaskEtag(Task task, Uri target) async {
+    final Object source = delegate;
+    if (source is! TaskMoveJournal) return const Failure(_noJournal);
+    return source.copiedTaskEtag(task, target);
+  }
+
+  @override
+  Future<Result<void>> recordTaskCopy(
+    Task task,
+    Uri target,
+    String targetEtag,
+  ) async {
+    final Object source = delegate;
+    if (source is! TaskMoveJournal) return const Failure(_noJournal);
+    return source.recordTaskCopy(task, target, targetEtag);
+  }
 
   @override
   Stream<List<Task>> watchTasks() {
@@ -40,7 +65,7 @@ class NotificationReconcilingTaskRepository
   }
 
   @override
-  Future<Result<void>> saveRemoteSnapshot({
+  Future<Result<Set<String>>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   }) async {
