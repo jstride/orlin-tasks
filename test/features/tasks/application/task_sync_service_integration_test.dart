@@ -99,7 +99,7 @@ void main() {
       }
       final result = await harness.syncService.syncAccount(fixture.account);
       final summary = (result as Success<TaskSyncSummary>).value;
-      expect(summary.rejected.single.message, contains('start date'));
+      expect(summary.rejected.single.message, contains('due date'));
       expect(summary.pushedChanges, 1);
       expect(fixture.remoteCollection.objects.keys, ['b.ics']);
       final draft = _taskByUid(await harness.taskRepository.loadTasks(), 'a');
@@ -107,14 +107,15 @@ void main() {
       await harness.taskRepository.updateTask(
         draft.copyWith(
           syncStatus: draft.syncStatusAfterEdit,
-          repeatStartDate: DateTime.utc(2026, 12, 17),
+          dueAt: DateTime.utc(2026, 12, 17),
+          dueIsDateOnly: true,
         ),
       );
       await harness.syncService.syncAccount(fixture.account);
-      expect(
-        fixture.remoteCollection.objects['a.ics']!.calendarData,
-        contains('DTSTART;VALUE=DATE:20261217'),
-      );
+      final data = fixture.remoteCollection.objects['a.ics']!.calendarData;
+      expect(data, contains('DTSTART;VALUE=DATE:20261216'));
+      expect(data, contains('DUE;VALUE=DATE:20261217'));
+      expect(data, contains('RRULE:FREQ=DAILY'));
     },
   );
 

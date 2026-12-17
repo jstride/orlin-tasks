@@ -9,7 +9,7 @@ feel considered, not cluttered.
 
 **Source of truth.** This document is canonical. It is implemented by
 [`lib/app/theme/app_theme.dart`](../lib/app/theme/app_theme.dart) and rendered
-visually in [`App Design/design-system.html`](./App%20Design/design-system.html).
+visually in [`design_system/design-system.html`](./design_system/design-system.html).
 If code and doc disagree, fix the code to match the doc.
 
 > **Material 3 first.** Where this doc is silent, follow M3 defaults — do not
@@ -1805,13 +1805,27 @@ M3 filled style.
 
 ### pickers (date/time · recurrence · priority · list)
 
-For a repeat without a due date, show **Starts** in the expanded frequency
-options when the first day is editable. Default to today, show the first
-selected weekday for a weekly rule and leave the Due card empty. Changing
-the first day is part of saving Repeat. The picker and version comparison
-show **Starts Today**, **Starts Tomorrow** or **Starts Yesterday** relative
-to the selected display time zone. Other start dates use the preferred
-numeric date format. The start date stays on its own calendar day.
+**Repeat and Due.** A task can stay undated until the person sets a repeat.
+When there is no deadline, show an outlined calendar button **Due Today**
+in the expanded frequency options. Let the person choose a different day.
+For a weekly rule, show the first selected weekday on or after that day.
+When editing a start-only series with a future all-day start, propose that
+day instead of bringing the series forward. Use **Today**, **Tomorrow** and
+**Yesterday** in the selected display zone, then the preferred numeric date
+format. A calendar day stays on its own date. Version comparison still
+labels an imported start as **Starts**.
+
+- **Save** applies the repeat and proposed date together. **Cancel** leaves
+  both alone. An existing deadline stays in **Due**, including its time.
+  A date recognised in the title becomes an explicit Due selection when
+  Repeat is saved. **Does not repeat** keeps the deadline.
+- **Clear date** on a repeating task opens the standard destructive confirm
+  dialog. Ask **Remove due date and repeat?** and explain the effect on
+  other devices after sync. Offer **Cancel** and **Remove both**. For a
+  selection, count only tasks with dates and leave undated tasks alone.
+- At larger text sizes, give **Ends** its own line and let the menu items
+  grow to fit their labels. Keep **Cancel** and **Save** visible while
+  scrolling the options.
 
 Full-screen `Dialog` on medium/expanded widths, `showModalBottomSheet` on
 compact. Shared anatomy:
@@ -2812,6 +2826,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.53 | 2026-12 | **Repeat and Due.** Show the proposed due date before saving a repeat, retain existing deadlines and confirm when clearing a deadline would also remove a repeat. |
 | 9.52 | 2026-12 | **§task item — rows line up with the title on phones.** On single-pane pages (Today, a list, a smart list) the checkbox box sat 29dp inside the title and section headers 14dp inside it. Rows now reach 16dp past the page margin so the **checkbox box, section headers and divider line start on the title's keyline**; the divider ends on the trailing margin and the list dot stays under the ⋮. Titles gain ~29dp before truncating. The 48dp checkbox target is unchanged; two-pane layouts are unchanged |
 | 9.51 | 2026-12 | **§FAB — a pushed list page has its own add button.** On a phone a list opened from Lists covered the home FAB, leaving no way to add a task without going back; the page now has its own FAB, which opens New task with that list selected (smart lists open it with the usual default). Its scroll body ends with the same 88dp FAB clearance |
 | 9.50 | 2026-12 | **§pickers / §settings / §navigation rail — iPhone rotation and the hidden Save.** On a phone the Schedule sheet is taller than the screen and its Save scrolled off the bottom, so it was not obvious a choice needed saving; every picker now **pins its actions** and scrolls only its content, with the footer divider shown while content waits below. On a phone on its side the picker dialog had no scrolling, so the calendar painted past the dialog; after rotating back it kept the landscape layout and Quick set spilled out. Pickers now scroll and lay out by their own width. The navigation rail scrolls instead of overflowing a ~390dp-tall landscape window. The account card's sync status runs **under** the switch and chevron (indented to the name), so at large text sizes it wraps in phrases, not a word per line |

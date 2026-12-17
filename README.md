@@ -38,8 +38,8 @@ Thunderbird, Apple Reminders and Nextcloud Tasks.
 - One or more CalDAV accounts, with task list discovery
 - Create, edit, delete, complete and uncomplete tasks
 - Due dates (date-only or timed) and on-device reminders
-- Repeating tasks: existing `RRULE` recurrence is preserved and a repeat can be
-  set from the app
+- Repeating tasks with a suggested due date for compatibility with Apple
+  Reminders. Existing undated repeats stay undated until you schedule them.
 - Quick add with natural-language dates, for example `Call Ada tomorrow 9am`
   (English only; parsed entirely on the device)
 - Manual sync and a configurable periodic refresh

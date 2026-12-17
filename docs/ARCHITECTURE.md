@@ -455,6 +455,7 @@ Suggested fields:
 - `dueIsDateOnly`
 - `reminderAt`
 - `recurrenceRule`
+- `repeatStartDate` (date-only start for an undated series)
 - `priority`
 - `completedAt`
 - `createdAt`
@@ -771,13 +772,28 @@ read. These rules are covered by `test/infrastructure/caldav/`.
 - **The app's time-zone setting is display only.** Choosing System or UTC in
   settings changes how times are shown, never what is written: a UTC instant is
   the same whichever is chosen.
-- **A repeating task needs a start.** RFC 5545 §3.8.2.4 requires `DTSTART`
-  with `RRULE`. For a repeat without a deadline, the picker offers a first
-  day, defaulting to today. Weekly repeats start on a selected weekday.
-  SQLite stores this calendar day in `repeat_start_date` as UTC midnight,
-  and the writer emits `DTSTART;VALUE=DATE` without adding `DUE`. Timed
-  starts stay in the source. A missing start blocks that upload until the
-  user saves a start in Repeat. Other queued tasks can still sync.
+- **A repeating task needs a start.** [RFC 5545 §3.8.2.4](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.2.4)
+  requires `DTSTART` with `RRULE`. A deadline is optional in iCalendar.
+  Existing start-only repeats stay undated during sync and unrelated edits.
+  SQLite retains date-only starts in `repeat_start_date` as UTC midnight.
+  Timed starts stay in the source. A missing start blocks that upload until
+  the user chooses a deadline. Other queued tasks can still sync.
+- **Orlin schedules new repeats with a deadline.** In the
+  [client checks](../TODO/CALDAV-COMPLIANCE.md#repeat-compatibility),
+  iOS Reminders showed repeats only for tasks with a deadline. The editor
+  keeps an existing date or time, including a date recognised in the title.
+  Otherwise [the repeat helpers](../lib/features/tasks/application/repeat_start.dart)
+  propose today in the display zone, respecting a future date-only start.
+  Weekly proposals use the next selected day, including today. Saving
+  Repeat applies the rule and proposed all-day due together. This also
+  lets someone explicitly schedule a start-only import. There is no
+  database migration or automatic rewrite of existing tasks.
+- **Schedule changes travel together.** Clearing a dated repeat requires
+  confirmation to remove both fields. Bulk clearing skips undated tasks.
+  Turning off Repeat alone leaves the due date intact. The detail editor
+  checks for intervening schedule changes before applying a picker result
+  or Undo. Completing a task still updates its status. Orlin does not
+  create a second task to simulate the next occurrence.
 - **Deadlines follow starts strictly** (RFC 5545 §3.8.2.3).
   [CalendarSchedule](../lib/infrastructure/caldav/icalendar_schedule.dart)
   compares calendar days, floating clocks or instants at whole-second
@@ -789,6 +805,9 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   second for a time or the preceding day for a date. A weekly rule uses an
   earlier selected weekday, preserving the due weekday when selected. A
   Friday all-day repeat due on 18 December can start on 11 December.
+  When adding a deadline or changing the selected weekdays, the writer
+  checks that the start falls on a selected day. Reordering the same
+  weekdays alone leaves the original start intact.
   This is an Orlin default. Recurrence limits apply to starts, so a final
   deadline can fall after the last permitted start. The client checklist
   covers this distinction and month boundaries.

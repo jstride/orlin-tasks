@@ -625,6 +625,88 @@ void main() {
         },
       );
 
+      test(
+        'a start-only import stays without a deadline until one is set',
+        () async {
+          const rule = 'FREQ=WEEKLY;BYDAY=MO,FR';
+          const start = 'DTSTART;VALUE=DATE:20261218';
+          final source = serverCopy(properties: '$start\r\nRRULE:$rule\r\n');
+          final day = DateTime.utc(2026, 12, 18);
+          final imported = task(rrule: rule).copyWith(repeatStartDate: day);
+
+          final unchanged = await updatedBody(imported, source: source);
+          expect(unchanged, contains(start));
+          expect(unchanged, isNot(contains('DUE')));
+
+          final scheduled = await updatedBody(
+            imported.copyWith(dueAt: day, dueIsDateOnly: true),
+            source: source,
+          );
+          expect(scheduled, contains('DTSTART;VALUE=DATE:20261211\r\n'));
+          expect(scheduled, contains('DUE;VALUE=DATE:20261218\r\n'));
+          expect(scheduled, contains('RRULE:$rule\r\n'));
+        },
+      );
+
+      test(
+        'a later explicit deadline preserves a compatible imported start',
+        () async {
+          const start = 'DTSTART;VALUE=DATE;X-KEEP=yes:20261214';
+          final body = await updatedBody(
+            task(
+              dueAt: DateTime.utc(2026, 12, 18),
+              dateOnly: true,
+              rrule: 'FREQ=WEEKLY;BYDAY=MO,FR',
+            ),
+            source: serverCopy(
+              properties: '$start\r\nRRULE:FREQ=WEEKLY;BYDAY=MO\r\n',
+            ),
+          );
+          expect(body, contains(start));
+          expect(body, contains('DUE;VALUE=DATE:20261218\r\n'));
+        },
+      );
+
+      test('edited weekdays replace an incompatible generated start', () async {
+        final body = await updatedBody(
+          task(
+            dueAt: DateTime.utc(2026, 12, 18),
+            dateOnly: true,
+            rrule: 'FREQ=WEEKLY;BYDAY=MO,FR',
+          ),
+          source: serverCopy(
+            properties:
+                'DTSTART;VALUE=DATE:20261217\r\n'
+                'DUE;VALUE=DATE:20261218\r\n'
+                'RRULE:FREQ=WEEKLY;BYDAY=TH\r\n',
+          ),
+        );
+        expect(body, contains('DTSTART;VALUE=DATE:20261211\r\n'));
+        expect(body, contains('DUE;VALUE=DATE:20261218\r\n'));
+        expect(body, contains('RRULE:FREQ=WEEKLY;BYDAY=MO,FR\r\n'));
+      });
+
+      test(
+        'reordering weekdays alone leaves an imported start intact',
+        () async {
+          const start = 'DTSTART;VALUE=DATE:20261217';
+          final body = await updatedBody(
+            task(
+              dueAt: DateTime.utc(2026, 12, 18),
+              dateOnly: true,
+              rrule: 'FREQ=WEEKLY;BYDAY=MO,FR',
+            ),
+            source: serverCopy(
+              properties:
+                  '$start\r\n'
+                  'DUE;VALUE=DATE:20261218\r\n'
+                  'RRULE:BYDAY=FR,MO;FREQ=WEEKLY\r\n',
+            ),
+          );
+          expect(body, contains(start));
+        },
+      );
+
       test("the server's VTIMEZONE is kept and not duplicated", () async {
         const zone =
             'BEGIN:VTIMEZONE\r\nTZID:Australia/Perth\r\nBEGIN:STANDARD\r\n'

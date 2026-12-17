@@ -281,9 +281,9 @@ class AppDateTimeFormatter {
     };
   }
 
-  /// A repeat's first day is stored as a date-only value at UTC midnight.
-  String formatRepeatStart(DateTime start, {DateTime? relativeTo}) {
-    final day = dueInstant(start, dateOnly: true);
+  /// A repeat's all-day deadline or imported start is stored at UTC midnight.
+  String formatRepeatDate(DateTime date, {DateTime? relativeTo}) {
+    final day = dueInstant(date, dateOnly: true);
     return relativeDayName(day, relativeTo: relativeTo) ??
         formatNumericDate(day);
   }

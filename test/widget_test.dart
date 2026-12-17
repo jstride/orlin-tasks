@@ -3023,7 +3023,7 @@ void main() {
     AppDatabase database,
     CalDavAccount account,
     List<TaskCollection> lists,
-  })> moveCache() async {
+  })> twoListCache() async {
     final database = AppDatabase.inMemory();
     addTearDown(database.close);
     final repository = SqliteTaskRepository(database: database);
@@ -3058,7 +3058,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final home = await moveCache();
+    final home = await twoListCache();
     final repository = SqliteTaskRepository(database: home.database);
     final now = DateTime.now();
     final draft = Task(
@@ -3113,7 +3113,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final (:database, :account, :lists) = await moveCache();
+    final (:database, :account, :lists) = await twoListCache();
     final now = DateTime.now();
     final startDate = DateTime.utc(now.year, now.month, now.day + 14);
     final draft = Task(
@@ -10146,20 +10146,20 @@ void main() {
     await tester.tap(find.text('Weekly'));
     await tester.pumpAndSettle();
     final repeatDialog = find.byType(Dialog).last;
-    final startButton = find.byKey(const ValueKey('repeat-start-date-button'));
-    expect(find.text('Starts Today'), findsOneWidget);
+    final dueButton = find.byKey(const ValueKey('repeat-due-date'));
+    expect(find.text('Due Today'), findsOneWidget);
     final today = DateTime.now().toUtc();
     for (final (offset, label) in [(1, 'Tomorrow'), (-1, 'Yesterday')]) {
-      await tester.tap(startButton);
+      await tester.tap(dueButton);
       await tester.pumpAndSettle();
       Navigator.of(tester.element(find.byType(DatePickerDialog))).pop(
         DateTime(today.year, today.month, today.day + offset),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Starts $label'), findsOneWidget);
+      expect(find.text('Due $label'), findsOneWidget);
     }
     // Pick a Monday rather than depending on which day the test runs.
-    await tester.tap(startButton);
+    await tester.tap(dueButton);
     await tester.pumpAndSettle();
     final monday = DateTime(2026, 11, 16);
     Navigator.of(tester.element(find.byType(DatePickerDialog))).pop(monday);
@@ -10245,10 +10245,11 @@ void main() {
     );
     final savedRepeat =
         (await taskRepository.loadTasks() as Success<List<Task>>).value.single;
-    expect(savedRepeat.repeatStartDate, DateTime.utc(2026, 11, 16));
-    expect(savedRepeat.dueAt, isNull);
+    expect(savedRepeat.repeatStartDate, isNull);
+    expect(savedRepeat.dueAt, DateTime.utc(2026, 11, 16));
+    expect(savedRepeat.dueIsDateOnly, isTrue);
 
-    // With no due date there is nothing to be "before", so the reminder
+    // With no due time there is nothing to be "before", so the reminder
     // picker explains that and offers only a custom date and time.
     await tapInfoCard('Reminder');
     expect(find.text('Reminder'), findsWidgets);
@@ -10282,9 +10283,8 @@ void main() {
       ],
       const ['M.', 'Tu.', 'W.', 'Th.', 'F.', 'Sa.', 'Su.'],
     );
-    final currentMonth = DateTime.now();
     final firstDayColumn =
-        (DateTime(currentMonth.year, currentMonth.month).weekday -
+        (DateTime(monday.year, monday.month).weekday -
             DateTime.monday) %
         DateTime.daysPerWeek;
     expect(
@@ -11709,6 +11709,346 @@ void main() {
     });
   }
 
+  group('repeat due', () {
+    Future<void> tap(WidgetTester tester, Finder target) async {
+      await tester.ensureVisible(target.last);
+      await tester.tap(target.last);
+      await tester.pumpAndSettle();
+    }
+
+    Finder card(String label) =>
+        find.ancestor(of: find.text(label), matching: find.byType(InkWell));
+
+    Finder save() => find.widgetWithText(FilledButton, 'Save');
+
+    Future<SqliteTaskRepository> openEditor(
+      WidgetTester tester, {
+      bool add = false,
+      bool imported = false,
+      bool bulk = false,
+    }) async {
+      tester.view.physicalSize = add
+          ? const Size(420, 920)
+          : const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final (:database, :account, :lists) = await twoListCache();
+      final tasks = SqliteTaskRepository(database: database);
+      await DateTimePreferencesRepository(database: database).savePreferences(
+        const AppDateTimePreferences(timeZone: AppTimeZonePreference.utc),
+      );
+      if (!add) {
+        final now = DateTime.utc(2026, 11, 16);
+        await tasks.saveRemoteSnapshot(
+          collections: lists,
+          tasks: [
+            Task(
+              localId: 'reading',
+              accountId: account.accountId,
+              collectionId: 'Inbox',
+              uid: 'reading',
+              title: 'Read a chapter',
+              status: TaskStatus.needsAction,
+              createdAt: now,
+              updatedAt: now,
+              syncStatus: TaskSyncStatus.synced,
+              recurrenceRule: imported ? 'FREQ=DAILY' : null,
+              repeatStartDate: imported ? now : null,
+              sourceCalendarData: imported
+                  ? 'BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:reading\r\n'
+                        'SUMMARY:Read a chapter\r\nDTSTART;VALUE=DATE:20261116\r\n'
+                        'RRULE:FREQ=DAILY\r\nEND:VTODO\r\nEND:VCALENDAR\r\n'
+                  : null,
+            ),
+            if (bulk)
+              for (final id in ['regular', 'daily'])
+                Task(
+                  localId: id,
+                  accountId: account.accountId,
+                  collectionId: 'Inbox',
+                  uid: id,
+                  title: 'Read $id',
+                  status: TaskStatus.needsAction,
+                  createdAt: now,
+                  updatedAt: now,
+                  syncStatus: TaskSyncStatus.synced,
+                  dueAt: now,
+                  dueIsDateOnly: true,
+                  recurrenceRule: id == 'daily' ? 'FREQ=DAILY' : null,
+                ),
+          ],
+        );
+      }
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWith((ref) async => database),
+            taskSyncServiceProvider.overrideWith(
+              (ref) async => _SuccessfulTaskSyncService(),
+            ),
+          ],
+          child: MaterialApp(
+            theme: OrlinTheme.light,
+            home: HomeScreen(account: account),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (add) {
+        await tap(tester, find.byTooltip('Add task'));
+        expect(find.byKey(const ValueKey('picker-sheet')), findsOneWidget);
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Task title'),
+          'Read a chapter',
+        );
+        await tester.pumpAndSettle();
+      } else {
+        await tap(tester, find.text('Lists').first);
+        await tap(tester, find.byTooltip('Back'));
+        await tap(tester, find.text('Inbox').first);
+        if (!bulk) await tap(tester, find.text('Read a chapter').first);
+      }
+      return tasks;
+    }
+
+    Future<Task> stored(SqliteTaskRepository tasks) async =>
+        (await tasks.loadTasks() as Success<List<Task>>).value.single;
+
+    DateTime today() {
+      final now = DateTime.now().toUtc();
+      return DateTime.utc(now.year, now.month, now.day);
+    }
+
+    testWidgets('Add sheet saves a new daily task due today', (tester) async {
+      final tasks = await openEditor(tester, add: true);
+      await tap(tester, find.text('Repeat'));
+      await tap(tester, find.text('Daily'));
+      expect(find.text('Due Today'), findsOneWidget);
+      await tap(tester, save());
+      await tap(tester, save());
+      final task = await stored(tasks);
+      expect(task.dueAt, today());
+      expect(task.dueIsDateOnly, isTrue);
+      expect(task.repeatStartDate, isNull);
+      expect(task.recurrenceRule, 'FREQ=DAILY');
+    });
+
+    testWidgets('compact Repeat keeps its date and actions at large text', (
+      tester,
+    ) async {
+      final tasks = await openEditor(tester, add: true);
+      await tap(tester, find.text('Repeat'));
+      await tap(tester, find.text('Daily'));
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(find.text('Due Today'), findsOneWidget);
+      await tap(tester, find.byKey(const ValueKey('repeat-ends-never')));
+      await tap(tester, find.text('On a date'));
+      expect(find.text('Choose date'), findsOneWidget);
+      await tap(tester, find.byKey(const ValueKey('repeat-ends-onDate')));
+      await tap(tester, find.text('Never'));
+      expect(save().hitTestable(), findsOneWidget);
+      expect(find.text('Cancel').hitTestable(), findsOneWidget);
+      await tap(tester, save());
+      await tap(tester, save());
+      expect((await stored(tasks)).dueAt, today());
+    });
+
+    testWidgets('Add sheet discards a chosen day on Cancel', (tester) async {
+      final tasks = await openEditor(tester, add: true);
+      await tap(tester, find.text('Repeat'));
+      await tap(tester, find.text('Daily'));
+      await tap(tester, find.byKey(const ValueKey('repeat-due-date')));
+      final day = today();
+      Navigator.of(tester.element(find.byType(DatePickerDialog)))
+          .pop(DateTime(day.year, day.month, day.day + 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Due Tomorrow'), findsOneWidget);
+      await tap(tester, find.text('Cancel'));
+      expect(find.text('Due'), findsOneWidget);
+      expect(find.text('Repeat'), findsOneWidget);
+      await tap(tester, save());
+      final task = await stored(tasks);
+      expect(task.title, 'Read a chapter');
+      expect(task.dueAt, isNull);
+      expect(task.recurrenceRule, isNull);
+    });
+
+    testWidgets('Add sheet keeps the typed deadline when saving Repeat', (
+      tester,
+    ) async {
+      final tasks = await openEditor(tester, add: true);
+      final title = find.widgetWithText(TextFormField, 'Task title');
+      await tester.enterText(title, 'Read a chapter tomorrow 9am');
+      await tester.pumpAndSettle();
+      expect(find.byType(QuickAddDueChip), findsOneWidget);
+      await tap(tester, find.text('Repeat'));
+      await tap(tester, find.text('Daily'));
+      await tap(tester, save());
+      expect(find.byType(QuickAddDueChip), findsNothing);
+      expect(
+        tester.widget<TextFormField>(title).controller!.text,
+        'Read a chapter',
+      );
+      await tap(tester, save());
+      final task = await stored(tasks);
+      final day = today();
+      // The title parser reads tomorrow in the display calendar and stores
+      // 9am in the same device zone as the Schedule picker.
+      expect(task.dueAt, DateTime(day.year, day.month, day.day + 1, 9).toUtc());
+      expect(task.dueIsDateOnly, isFalse);
+      expect(task.recurrenceRule, 'FREQ=DAILY');
+      expect(task.title, 'Read a chapter');
+    });
+
+    testWidgets('Add sheet clears both fields only after confirmation', (
+      tester,
+    ) async {
+      final tasks = await openEditor(tester, add: true);
+      await tap(tester, find.text('Repeat'));
+      await tap(tester, find.text('Daily'));
+      await tap(tester, save());
+      for (final action in ['Cancel', 'Remove both']) {
+        expect(find.text('Every day'), findsOneWidget);
+        await tap(
+          tester,
+          find.descendant(
+            of: find.byKey(const ValueKey('picker-sheet')),
+            matching: find.byIcon(Symbols.event),
+          ),
+        );
+        await tap(tester, find.text('Clear date'));
+        expect(find.text('Remove due date and repeat?'), findsOneWidget);
+        await tap(tester, find.text(action));
+      }
+      expect(find.text('Due'), findsOneWidget);
+      expect(find.text('Repeat'), findsOneWidget);
+      await tap(tester, save());
+      final task = await stored(tasks);
+      expect(task.dueAt, isNull);
+      expect(task.recurrenceRule, isNull);
+    });
+
+    testWidgets('Weekly follows the first selected weekday', (tester) async {
+      final tasks = await openEditor(tester);
+      final day = today();
+      const days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+      final tomorrow = days[day.weekday % 7];
+      final current = days[day.weekday - 1];
+      await tap(tester, card('Repeat'));
+      await tap(tester, find.text('Weekly'));
+      expect(find.text('Due Today'), findsOneWidget);
+      await tap(tester, find.byKey(ValueKey('repeat-weekday-$tomorrow')));
+      await tap(tester, find.byKey(ValueKey('repeat-weekday-$current')));
+      expect(find.text('Due Tomorrow'), findsOneWidget);
+      await tap(tester, save());
+      final task = await stored(tasks);
+      expect(task.recurrenceRule, 'FREQ=WEEKLY;BYDAY=$tomorrow');
+      expect(task.dueAt, day.add(const Duration(days: 1)));
+      expect(task.dueIsDateOnly, isTrue);
+    });
+
+    testWidgets('clearing a due date needs confirmation to remove both', (
+      tester,
+    ) async {
+      final tasks = await openEditor(tester);
+      await tap(tester, card('Repeat'));
+      await tap(tester, find.text('Daily'));
+      await tap(tester, save());
+      for (final action in ['Cancel', 'Remove both']) {
+        final before = await stored(tasks);
+        expect(before.recurrenceRule, 'FREQ=DAILY');
+        expect(before.dueAt, today());
+        expect(before.dueIsDateOnly, isTrue);
+        await tap(tester, card('Due'));
+        await tap(tester, find.text('Clear date'));
+        expect(find.text('Remove due date and repeat?'), findsOneWidget);
+        await tap(tester, find.text(action));
+      }
+      final task = await stored(tasks);
+      expect(task.dueAt, isNull);
+      expect(task.recurrenceRule, isNull);
+      expect(find.text('Does not repeat'), findsOneWidget);
+    });
+
+    testWidgets('turning off Repeat alone keeps the deadline', (tester) async {
+      final tasks = await openEditor(tester);
+      await tap(tester, card('Repeat'));
+      await tap(tester, find.text('Daily'));
+      await tap(tester, save());
+      await tap(tester, card('Repeat'));
+      await tap(tester, find.text('Does not repeat'));
+      await tap(tester, save());
+      final task = await stored(tasks);
+      expect(task.recurrenceRule, isNull);
+      expect(task.dueAt, today());
+      expect(task.dueIsDateOnly, isTrue);
+    });
+
+    testWidgets('an open Repeat picker protects a newly synced deadline', (
+      tester,
+    ) async {
+      final tasks = await openEditor(tester);
+      await tap(tester, card('Repeat'));
+      await tap(tester, find.text('Daily'));
+      final task = await stored(tasks);
+      final newDue = DateTime.utc(2027, 1, 20, 9);
+      await tasks.updateTask(task.copyWith(dueAt: newDue));
+      await tap(tester, save());
+      expect(
+        find.text('The schedule changed. Open the task to review it.'),
+        findsOneWidget,
+      );
+      final saved = await stored(tasks);
+      expect(saved.recurrenceRule, isNull);
+      expect(saved.dueAt, newDue);
+    });
+
+    testWidgets('a priority edit keeps an imported repeat undated', (
+      tester,
+    ) async {
+      final tasks = await openEditor(tester, imported: true);
+      await tap(tester, card('Priority'));
+      await tap(tester, find.byKey(const ValueKey('priority-option-1')));
+      await tap(tester, save());
+      final task = await stored(tasks);
+      expect(task.priority, 1);
+      expect(task.dueAt, isNull);
+      expect(task.repeatStartDate, DateTime.utc(2026, 11, 16));
+      expect(task.recurrenceRule, 'FREQ=DAILY');
+    });
+
+    testWidgets('bulk Clear date skips an imported undated repeat', (
+      tester,
+    ) async {
+      final tasks = await openEditor(tester, imported: true, bulk: true);
+      await tester.longPress(find.byKey(const ValueKey('task-row-card-daily')));
+      await tester.pumpAndSettle();
+      await tap(tester, find.byKey(const ValueKey('bulk-selection-more')));
+      await tap(tester, find.text('Select all'));
+      expect(find.text('3 selected'), findsOneWidget);
+      await tap(tester, find.byKey(const ValueKey('bulk-selection-schedule')));
+      await tap(tester, find.text('Clear date'));
+      expect(find.text('Remove due dates and repeats?'), findsOneWidget);
+      await tap(tester, find.text('Remove both'));
+      final saved = (await tasks.loadTasks() as Success<List<Task>>).value;
+      expect(saved, hasLength(3));
+      for (final task in saved) {
+        expect(task.dueAt, isNull);
+        if (task.localId == 'reading') {
+          expect(task.recurrenceRule, 'FREQ=DAILY');
+          expect(task.repeatStartDate, DateTime.utc(2026, 11, 16));
+          expect(task.syncStatus, TaskSyncStatus.synced);
+        } else {
+          expect(task.recurrenceRule, isNull);
+          expect(task.syncStatus, TaskSyncStatus.pendingUpdate);
+        }
+      }
+    });
+  });
+
   // A weekly repeat follows the start, falling back to the due day. The
   // due is in the past on purpose (so the task is listed as overdue on Today):
   // only its weekday matters here.
@@ -11835,6 +12175,8 @@ void main() {
       final tasks =
           (await taskRepository.loadTasks() as Success<List<Task>>).value;
       expect(tasks.single.recurrenceRule, scenario.rule);
+      expect(tasks.single.dueAt, scenario.due);
+      expect(tasks.single.dueIsDateOnly, scenario.dateOnly);
       // The repeat card names the day, so it is clear which one was chosen.
       expect(find.text(scenario.label), findsOneWidget);
     });

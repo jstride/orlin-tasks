@@ -326,7 +326,10 @@ class ContentWidthConstraint extends StatelessWidget {
 }
 
 const Map<int, String> _priorityLabels = {1: 'High', 5: 'Medium', 9: 'Low'};
-typedef _RepeatChoice = ({String? rule, DateTime? start});
+
+/// Only an undated task can get a new, all-day deadline from Repeat.
+typedef _RepeatChoice = ({String? rule, DateTime? newDue});
+
 const String _dialogClearedString = '__orlin_cleared__';
 const int _dialogCancelledPriority = -1000;
 const int _dialogClearedPriority = -1;
@@ -1685,8 +1688,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
     );
     if (!mounted || result == null) return;
+    final targets = result.dueAt == null
+        ? tasks.where((task) => task.dueAt != null).toList()
+        : tasks;
+    if (targets.isEmpty) return;
+    if (result.dueAt == null &&
+        targets.any((task) => task.recurrenceRule != null)) {
+      final confirmed = await _confirmRemoveRepeat(
+        context,
+        count: targets.length,
+      );
+      if (!confirmed || !mounted) return;
+    }
     await _bulkUpdateTasks(
-      tasks,
+      targets,
       source: 'bulk-schedule',
       transform: (task) => _taskWithDue(
         task,
@@ -1954,6 +1969,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
 
+    if (result.dueAt == null) {
+      if (task.dueAt == null) return;
+      if (task.recurrenceRule != null) {
+        final confirmed = await _confirmRemoveRepeat(context);
+        if (!confirmed || !mounted) return;
+      }
+    }
     final today = dateTimeFormatter.displayDateTime(DateTime.now());
     final wasOnToday = _taskBelongsOnToday(task, today, dateTimeFormatter);
     final rescheduled = _taskWithDue(
@@ -1966,6 +1988,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     await _updateTaskFromDetail(
       rescheduled,
       source: 'update-due',
+      expectedSchedule: task,
       onSaved: (savedTask) {
         final leftToday =
             _destination == _HomeDestination.today &&
@@ -1976,8 +1999,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         }
         _showDueChangedSnackBar(
           task: savedTask,
-          previousDueAt: task.dueAt,
-          previousDueIsDateOnly: task.dueIsDateOnly,
+          previousTask: task,
           previousReminderAt: reminderMoved ? task.reminderAt : null,
           reminderMoved: reminderMoved,
           dateTimeFormatter: dateTimeFormatter,
@@ -2126,13 +2148,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         taskTitle: task.title,
         sourceTask: task,
         initialValue: task.recurrenceRule,
-        startDate: task.dueAt == null
-            ? editableRepeatStart(
-                task,
-                today: dateTimeFormatter.displayDateTime(DateTime.now()),
-              )
-            : null,
-        dueWeekday: _dueSortKey(task)?.weekday,
+        dueWeekday: _dueWeekday(
+          task.dueAt,
+          task.dueIsDateOnly,
+          dateTimeFormatter,
+        ),
         dateTimeFormatter: dateTimeFormatter,
       ),
     );
@@ -2143,10 +2163,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     await _updateTaskFromDetail(
       task.copyWith(
         recurrenceRule: result.rule,
-        repeatStartDate: result.start,
+        dueAt: result.newDue,
+        dueIsDateOnly: result.newDue == null ? null : true,
         clearRecurrenceRule: result.rule == null,
       ),
       source: 'update-repeat',
+      expectedSchedule: task,
     );
   }
 
@@ -2201,11 +2223,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _updateTaskFromDetail(
     Task task, {
     required String source,
+    Task? expectedSchedule,
     ValueChanged<Task>? onSaved,
     bool selectSavedTask = true,
   }) async {
     final repository = await ref.read(taskRepositoryProvider.future);
     final latestTask = await _latestTaskSnapshot(repository, task.localId);
+    if (expectedSchedule != null &&
+        latestTask != null &&
+        (latestTask.recurrenceRule != expectedSchedule.recurrenceRule ||
+            latestTask.dueAt != expectedSchedule.dueAt ||
+            latestTask.dueIsDateOnly != expectedSchedule.dueIsDateOnly ||
+            latestTask.repeatStartDate != expectedSchedule.repeatStartDate)) {
+      _showQuickTaskError('The schedule changed. Open the task to review it.');
+      return;
+    }
     final taskToSave = latestTask == null
         ? task
         : _mergeDetailEdit(latest: latestTask, edited: task, source: source);
@@ -2244,8 +2276,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   void _showDueChangedSnackBar({
     required Task task,
-    required DateTime? previousDueAt,
-    required bool previousDueIsDateOnly,
+    required Task previousTask,
     required AppDateTimeFormatter dateTimeFormatter,
     DateTime? previousReminderAt,
     bool reminderMoved = false,
@@ -2283,14 +2314,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               unawaited(
                 _updateTaskFromDetail(
                   task.copyWith(
-                    dueAt: previousDueAt,
-                    dueIsDateOnly: previousDueIsDateOnly,
-                    clearDueAt: previousDueAt == null,
+                    dueAt: previousTask.dueAt,
+                    dueIsDateOnly: previousTask.dueIsDateOnly,
+                    clearDueAt: previousTask.dueAt == null,
+                    repeatStartDate: previousTask.repeatStartDate,
                     reminderAt: reminderMoved ? previousReminderAt : null,
                     clearReminderAt:
                         reminderMoved && previousReminderAt == null,
                   ),
                   source: 'undo-due',
+                  expectedSchedule: task,
                 ),
               );
             },
@@ -3570,7 +3603,6 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
   late final TextEditingController _notesController;
   late String _collectionId;
   String? _recurrenceRule;
-  DateTime? _repeatStartDate;
   int? _priority;
   bool _readDueFromTitle = true;
   QuickAddReading? _typedDue;
@@ -3613,7 +3645,6 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
         _validInitialCollectionId() ??
         widget.collections.first.collectionId;
     _recurrenceRule = task?.recurrenceRule;
-    _repeatStartDate = task?.repeatStartDate;
     _priority = task?.priority;
   }
 
@@ -3924,7 +3955,13 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     final previousDueIsDateOnly = _dueIsDateOnly;
     final previousReminderAt = _parseDateTime(_reminderController.text);
     final newDueAt = result.dueAt;
+    if (newDueAt == null && _recurrenceRule != null) {
+      if (previousDueAt == null) return;
+      final confirmed = await _confirmRemoveRepeat(context);
+      if (!confirmed || !mounted) return;
+    }
     setState(() {
+      if (newDueAt == null) _recurrenceRule = null;
       _readDueFromTitle = false;
       _typedDue = null;
       _dueDateController.text = newDueAt == null
@@ -3974,16 +4011,11 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
         taskTitle: _typedDue?.title ?? _titleController.text.trim(),
         sourceTask: widget.initialTask,
         initialValue: _recurrenceRule,
-        startDate: _dueAt == null
-            ? _repeatStartDate ??
-                editableRepeatStart(
-                  widget.initialTask,
-                  today: widget.dateTimeFormatter.displayDateTime(
-                    DateTime.now(),
-                  ),
-                )
-            : null,
-        dueWeekday: _dueWeekday(),
+        dueWeekday: _dueWeekday(
+          _dueAt,
+          _dueIsDateOnly,
+          widget.dateTimeFormatter,
+        ),
         dateTimeFormatter: widget.dateTimeFormatter,
       ),
     );
@@ -3992,7 +4024,20 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
     }
     setState(() {
       _recurrenceRule = result.rule;
-      _repeatStartDate = result.start;
+      if (result.rule == null) return;
+      // Commit a recognised date to the draft when Repeat depends on it.
+      // Otherwise editing the title could silently remove the deadline.
+      final typed = _typedDue;
+      if (typed != null) {
+        _titleController.text = typed.title;
+        _dueDateController.text = typed.dueIsDateOnly
+            ? _calendarDayText(typed.dueAt!)
+            : _dateTimeText(typed.dueAt!);
+        _typedDue = null;
+      } else if (result.newDue case final due?) {
+        _dueDateController.text = _calendarDayText(due);
+      }
+      _readDueFromTitle = false;
     });
   }
 
@@ -4029,7 +4074,9 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
         dueIsDateOnly: _dueIsDateOnly,
         reminderAt: _parseDateTime(_reminderController.text),
         recurrenceRule: _recurrenceRule,
-        repeatStartDate: _dueAt == null ? _repeatStartDate : null,
+        repeatStartDate: _dueAt == null && _recurrenceRule != null
+            ? widget.initialTask?.repeatStartDate
+            : null,
         priority: _priority,
       ),
     );
@@ -4117,16 +4164,6 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
 
   /// The due field holds either `yyyy-MM-dd` (a date) or `yyyy-MM-dd HH:mm`.
   bool _isDateOnlyText(String value) => _parseDate(value) != null;
-
-  /// The weekday the entered due falls on (`DateTime.weekday`), or null with no
-  /// valid due. A date is read by its own day; a time in the device's zone.
-  int? _dueWeekday() {
-    final due = _dueAt;
-    if (due == null) {
-      return null;
-    }
-    return _dueIsDateOnly ? due.toUtc().weekday : due.toLocal().weekday;
-  }
 
   String _dueDateLabel() {
     final dueAt = _parseDateOrDateTime(_dueDateController.text);
@@ -4236,8 +4273,11 @@ DateTime? _reminderFollowingDue({
   );
 }
 
-/// [task] with a new due date, its reminder moved along with it. [dateOnly] says
-/// whether [dueAt] is a calendar day rather than an instant.
+int? _dueWeekday(DateTime? due, bool dateOnly, AppDateTimeFormatter formatter) {
+  if (due == null) return null;
+  return dateOnly ? due.toUtc().weekday : formatter.displayDateTime(due).weekday;
+}
+
 /// Applies one detail edit to the latest stored copy of the task.
 ///
 /// The edited task may have been built from an older snapshot (an open detail
@@ -4261,12 +4301,15 @@ Task _mergeDetailEdit({
       dueAt: edited.dueAt,
       dueIsDateOnly: edited.dueIsDateOnly,
       clearDueAt: edited.dueAt == null,
+      clearRecurrenceRule: source == 'update-due' && edited.dueAt == null,
+      repeatStartDate: edited.repeatStartDate,
       reminderAt: edited.reminderAt,
       clearReminderAt: edited.reminderAt == null,
     ),
     'update-repeat' => latest.copyWith(
       recurrenceRule: edited.recurrenceRule,
-      repeatStartDate: edited.repeatStartDate,
+      dueAt: edited.dueAt,
+      dueIsDateOnly: edited.dueIsDateOnly,
       clearRecurrenceRule: edited.recurrenceRule == null,
     ),
     'update-reminder' => latest.copyWith(
@@ -4303,6 +4346,7 @@ Task _unknownDetailEdit({
   );
 }
 
+/// Clear on a dated repeat is offered only after confirming both removals.
 Task _taskWithDue(
   Task task,
   DateTime? dueAt, {
@@ -4313,6 +4357,7 @@ Task _taskWithDue(
     dueAt: dueAt,
     dueIsDateOnly: dueAt != null && dateOnly,
     clearDueAt: dueAt == null,
+    clearRecurrenceRule: dueAt == null,
     reminderAt: _reminderFollowingDue(
       reminderAt: task.reminderAt,
       oldDueAt: task.dueAt,
@@ -4321,6 +4366,22 @@ Task _taskWithDue(
       newDueIsDateOnly: dueAt != null && dateOnly,
       dateTimeFormatter: dateTimeFormatter,
     ),
+  );
+}
+
+Future<bool> _confirmRemoveRepeat(BuildContext context, {int count = 1}) {
+  const reason = 'Apple Reminders may skip repeats without a due date.';
+  return _showDestructiveConfirm(
+    context,
+    title: count == 1
+        ? 'Remove due date and repeat?'
+        : 'Remove due dates and repeats?',
+    body: count == 1
+        ? '$reason The task stays on your list and stops repeating on all '
+              'your devices after sync.'
+        : '$reason After sync, $count tasks will lose their due dates and any '
+              'repeats on all your devices. The tasks stay on your lists.',
+    confirmLabel: 'Remove both',
   );
 }
 
@@ -5440,7 +5501,6 @@ class _RepeatPickerDialog extends StatefulWidget {
     required this.sourceTask,
     this.initialValue,
     this.dueWeekday,
-    this.startDate,
   });
 
   final String taskTitle;
@@ -5450,9 +5510,8 @@ class _RepeatPickerDialog extends StatefulWidget {
   /// Formats the end date, so it reads like every other date in the app.
   final AppDateTimeFormatter dateTimeFormatter;
 
-  /// Fallback weekday for a weekly repeat with no explicit start.
+  /// Null when Repeat needs to propose a new deadline.
   final int? dueWeekday;
-  final DateTime? startDate;
 
   @override
   State<_RepeatPickerDialog> createState() => _RepeatPickerDialogState();
@@ -5483,10 +5542,15 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
   final Set<String> _weekdays = {};
   _RepeatEnd _repeatEnd = _RepeatEnd.never;
   DateTime? _endDate;
-  late DateTime? _startDate = widget.startDate;
+  late DateTime? _proposedDue = widget.dueWeekday == null
+      ? proposedRepeatDue(
+          widget.dateTimeFormatter.displayDateTime(DateTime.now()),
+          existingStart: widget.sourceTask?.repeatStartDate,
+        )
+      : null;
 
-  DateTime? get _firstDay {
-    final day = _startDate;
+  DateTime? get _newDue {
+    final day = _proposedDue;
     if (day == null || _frequency == null) return null;
     return _frequency == 'WEEKLY' ? firstRepeatDay(day, _weekdays) : day;
   }
@@ -5513,8 +5577,8 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
     }
     if (_weekdays.isEmpty) {
       final weekday =
-          _startDate?.weekday ??
           repeatStartWeekday(widget.sourceTask) ??
+          _proposedDue?.weekday ??
           widget.dueWeekday;
       _weekdays.add(
         weekday != null && weekday >= 1 && weekday <= 7
@@ -5542,20 +5606,20 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final actions = Row(
-      mainAxisAlignment: MainAxisAlignment.end,
+    final actions = OverflowBar(
+      alignment: MainAxisAlignment.end,
+      overflowAlignment: OverflowBarAlignment.end,
+      spacing: 8,
+      overflowSpacing: 8,
       children: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
-        const SizedBox(width: 8),
         FilledButton(
           onPressed: _isValid
-              ? () => Navigator.of(context).pop<_RepeatChoice>((
-                  rule: _buildRule(),
-                  start: _firstDay,
-                ))
+              ? () => Navigator.of(context)
+                    .pop<_RepeatChoice>((rule: _buildRule(), newDue: _newDue))
               : null,
           child: const Text('Save'),
         ),
@@ -5600,8 +5664,8 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
                   occurrenceController: _occurrenceController,
                   selectedWeekdays: _weekdays,
                   repeatEnd: _repeatEnd,
-                  startDate: _firstDay,
-                  onStartDatePressed: _pickStartDate,
+                  newDue: _newDue,
+                  onDueDatePressed: _pickDueDate,
                   endDate: _endDate,
                   dateTimeFormatter: widget.dateTimeFormatter,
                   onIntervalChanged: (_) => setState(() {}),
@@ -5627,8 +5691,8 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
     }
     return switch (_repeatEnd) {
       _RepeatEnd.never => true,
-      _RepeatEnd.onDate => _endDate != null &&
-          (_firstDay == null || !_firstDay!.isAfter(_endDate!)),
+      _RepeatEnd.onDate =>
+        _endDate != null && (_newDue == null || !_newDue!.isAfter(_endDate!)),
       _RepeatEnd.after =>
         _positiveRuleNumber(_occurrenceController.text) != null,
     };
@@ -5642,8 +5706,8 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
     });
   }
 
-  Future<void> _pickStartDate() async {
-    final first = _firstDay!;
+  Future<void> _pickDueDate() async {
+    final first = _newDue!;
     final selected = await showDatePicker(
       context: context,
       initialDate: first,
@@ -5652,7 +5716,7 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
     );
     if (selected == null || !mounted) return;
     setState(() {
-      _startDate = DateTime.utc(selected.year, selected.month, selected.day);
+      _proposedDue = DateTime.utc(selected.year, selected.month, selected.day);
       if (_weekdays.length == 1) {
         _weekdays
           ..clear()
@@ -5662,7 +5726,9 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
   }
 
   Future<void> _pickEndDate() async {
-    final now = DateUtils.dateOnly(_firstDay ?? DateTime.now());
+    final now = DateUtils.dateOnly(
+      _newDue ?? widget.dateTimeFormatter.displayDateTime(DateTime.now()),
+    );
     final initial = DateUtils.dateOnly(_endDate ?? now);
     final selected = await showDatePicker(
       context: context,
@@ -7093,8 +7159,8 @@ class _RepeatDetails extends StatelessWidget {
     required this.occurrenceController,
     required this.selectedWeekdays,
     required this.repeatEnd,
-    required this.startDate,
-    required this.onStartDatePressed,
+    required this.newDue,
+    required this.onDueDatePressed,
     required this.endDate,
     required this.dateTimeFormatter,
     required this.onIntervalChanged,
@@ -7109,8 +7175,8 @@ class _RepeatDetails extends StatelessWidget {
   final TextEditingController occurrenceController;
   final Set<String> selectedWeekdays;
   final _RepeatEnd repeatEnd;
-  final DateTime? startDate;
-  final VoidCallback onStartDatePressed;
+  final DateTime? newDue;
+  final VoidCallback onDueDatePressed;
   final DateTime? endDate;
   final AppDateTimeFormatter dateTimeFormatter;
   final ValueChanged<String> onIntervalChanged;
@@ -7139,6 +7205,7 @@ class _RepeatDetails extends StatelessWidget {
               DateTime.daysPerWeek],
     );
     final interval = _positiveRuleNumber(intervalController.text) ?? 1;
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 16;
     final unit = switch (frequency) {
       'DAILY' => interval == 1 ? 'day' : 'days',
       'WEEKLY' => interval == 1 ? 'week' : 'weeks',
@@ -7166,15 +7233,13 @@ class _RepeatDetails extends StatelessWidget {
               Text(unit),
             ],
           ),
-          if (startDate case final date?) ...[
+          if (newDue case final date?) ...[
             const SizedBox(height: 12),
             OutlinedButton.icon(
-              key: const ValueKey('repeat-start-date-button'),
+              key: const ValueKey('repeat-due-date'),
               icon: const Icon(Symbols.calendar_today),
-              label: Text(
-                'Starts ${dateTimeFormatter.formatRepeatStart(date)}',
-              ),
-              onPressed: onStartDatePressed,
+              label: Text('Due ${dateTimeFormatter.formatRepeatDate(date)}'),
+              onPressed: onDueDatePressed,
             ),
           ],
           if (frequency == 'WEEKLY') ...[
@@ -7207,10 +7272,13 @@ class _RepeatDetails extends StatelessWidget {
             children: [
               const Text('Ends'),
               SizedBox(
-                width: 190,
+                width: largeText ? double.infinity : 190,
                 child: DropdownButtonFormField<_RepeatEnd>(
                   key: ValueKey('repeat-ends-${repeatEnd.name}'),
                   initialValue: repeatEnd,
+                  isExpanded: true,
+                  isDense: !largeText,
+                  itemHeight: null,
                   decoration: const InputDecoration(
                     filled: false,
                     contentPadding: EdgeInsets.symmetric(
@@ -18126,7 +18194,7 @@ Future<void> _compareTaskVersions({
         if (version.recurrenceRule != null)
           Text(_taskRecurrenceText(version, dateTimeFormatter)),
         if (version.repeatStartDate case final start?)
-          Text('Starts ${dateTimeFormatter.formatRepeatStart(start)}'),
+          Text('Starts ${dateTimeFormatter.formatRepeatDate(start)}'),
       ],
     );
   }

@@ -104,7 +104,7 @@ void main() {
   });
 
   for (final zone in AppTimeZonePreference.values) {
-    test('repeat starts use nearby calendar days in ${zone.name} time', () {
+    test('repeat dates use nearby calendar days in ${zone.name} time', () {
       final formatter = AppDateTimeFormatter(
         AppDateTimePreferences(
           timeZone: zone,
@@ -114,7 +114,7 @@ void main() {
       final now = zone == AppTimeZonePreference.utc
           ? DateTime.utc(2026, 12, 31, 23, 55)
           : DateTime(2026, 12, 31, 23, 55);
-      String label(int offset) => formatter.formatRepeatStart(
+      String label(int offset) => formatter.formatRepeatDate(
         DateTime.utc(2026, 12, 31 + offset),
         relativeTo: now,
       );
@@ -127,13 +127,13 @@ void main() {
     });
   }
 
-  test('repeat starts outside nearby days use the system date format', () {
+  test('repeat dates outside nearby days use the system date format', () {
     final formatter = AppDateTimeFormatter(
       const AppDateTimePreferences(timeZone: AppTimeZonePreference.utc),
       systemDateFormatter: (value) => 'system ${value.day}',
     );
     expect(
-      formatter.formatRepeatStart(
+      formatter.formatRepeatDate(
         DateTime.utc(2026, 12, 20),
         relativeTo: DateTime.utc(2026, 12, 17),
       ),

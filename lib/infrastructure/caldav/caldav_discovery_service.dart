@@ -212,7 +212,7 @@ const _missingEtag = AppError(
 
 const missingRepeatStart = AppError(
   code: AppErrorCode.validationFailed,
-  message: 'Open Repeat and choose a start date before syncing this task.',
+  message: 'Open Repeat and choose a due date before syncing this task.',
 );
 
 const invalidTaskSchedule = AppError(

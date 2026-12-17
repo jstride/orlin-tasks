@@ -1,6 +1,6 @@
 # orlin — TODO
 
-Source of truth: `docs/DESIGN.md` (v9.19). Detailed review history and the
+Source of truth: [`docs/DESIGN.md`](docs/DESIGN.md). Detailed review history and the
 current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 `TODO/archive/`. Drift between the app and the published design system
 (`../orlin-design-system/`) is tracked in
@@ -10,8 +10,8 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 
 - [ ] Work through the [CalDAV compliance checklist](TODO/CALDAV-COMPLIANCE.md).
       Phase 1 and Batches 2A and 2B passed local checks. Next are task
-      identity and revision timestamps (C11 and C12). Track client and
-      live server checks separately.
+      identity and revision timestamps (C11 and C12). Recheck completion
+      of dated repeats in iOS Reminders and Betterbird on the updated build.
 
 ## Open: device checks and store submission
 

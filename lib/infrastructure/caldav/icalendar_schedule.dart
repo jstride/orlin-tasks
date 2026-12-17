@@ -29,10 +29,12 @@ class CalendarSchedule {
   }) {
     final seen = <String>{};
     ICalContentLine? sourceDue;
+    String? sourceRule;
     for (final line in source.properties) {
       final field = parseContentLine(line);
       final name = field?.name;
       if (name == 'DUE') sourceDue = field;
+      if (name == 'RRULE') sourceRule = field?.rawValue;
       if (name != null &&
           const {'DTSTART', 'DUE', 'RRULE'}.contains(name) &&
           !seen.add(name)) {
@@ -97,10 +99,16 @@ class CalendarSchedule {
       }
 
       due = retained == null ? property('DUE', clock) : sourceDue!.line;
+      final parts = rule?.toUpperCase().split(';');
       if (prior == null
           ? repeating
-          : !_before(prior, clock, task.dueIsDateOnly)) {
-        final first = _earlierStart(clock, task.dueIsDateOnly, zone, rule);
+          : !_before(prior, clock, task.dueIsDateOnly) ||
+                _excludesStart(
+                  prior,
+                  parts,
+                  sourceDue == null ? null : sourceRule,
+                )) {
+        final first = _earlierStart(clock, task.dueIsDateOnly, zone, parts);
         start = property('DTSTART', first);
       }
     }
@@ -212,6 +220,31 @@ tz.Location? _dueZone(
   return null;
 }
 
+const _weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+
+Set<String>? _weeklyDays(List<String>? parts) {
+  if (parts == null || !parts.contains('FREQ=WEEKLY')) return null;
+  final days = parts.where((p) => p.startsWith('BYDAY=')).firstOrNull;
+  return days?.substring(6).split(',').toSet();
+}
+
+// A new deadline or weekday selection needs a matching first occurrence.
+// Preserve imported starts on unrelated edits, including reordered weekdays.
+bool _excludesStart(
+  ICalDateLine start,
+  List<String>? parts,
+  String? priorRule,
+) {
+  final days = _weeklyDays(parts);
+  if (days == null) return false;
+  final wall = parseCalendarFields(start.value)!;
+  if (days.contains(_weekdays[wall.weekday - 1])) return false;
+  final prior = _weeklyDays(priorRule?.toUpperCase().split(';'));
+  return prior == null ||
+      days.length != prior.length ||
+      !days.containsAll(prior);
+}
+
 bool _before(ICalDateLine start, DateTime due, bool dateOnly) {
   if (dateOnly != (start.kind == ICalDateKind.date)) return false;
   final wall = parseCalendarFields(start.value)!;
@@ -229,13 +262,12 @@ DateTime _earlierStart(
   DateTime due,
   bool dateOnly,
   tz.Location? zone,
-  String? rule,
+  List<String>? parts,
 ) {
   final first = due.subtract(
     dateOnly ? const Duration(days: 1) : const Duration(seconds: 1),
   );
   if (first.year < 0) throw _invalid;
-  final parts = rule?.toUpperCase().split(';');
   if (parts == null) return first;
   // The simple picker has no way to infer the original occurrence for
   // advanced selectors. Do not create an anchor that contradicts them.
@@ -248,20 +280,18 @@ DateTime _earlierStart(
     throw _invalid;
   }
   if (!weekly) return first;
-  const weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
-  final days = parts.where((p) => p.startsWith('BYDAY=')).firstOrNull;
   DateTime clock(DateTime value) =>
       zone == null ? value : wallClockIn(zone, value);
-  final dueDay = weekdays[clock(due).weekday - 1];
-  final selected = days?.substring(6).split(',') ?? [dueDay];
-  if (selected.any((day) => !weekdays.contains(day))) throw _invalid;
+  final dueDay = _weekdays[clock(due).weekday - 1];
+  final selected = _weeklyDays(parts) ?? {dueDay};
+  if (selected.any((day) => !_weekdays.contains(day))) throw _invalid;
   final wall = clock(first);
   // Keep an all-day task due on its selected weekdays. For example, on
   // a Mon/Fri rule, the Monday before Friday would shift every deadline.
   final matchDueDay = selected.contains(dueDay);
   for (var i = 0; i < 7; i++) {
     final candidate = wall.subtract(Duration(days: i));
-    final day = weekdays[candidate.weekday - 1];
+    final day = _weekdays[candidate.weekday - 1];
     if (matchDueDay ? day != dueDay : !selected.contains(day)) continue;
     if (i == 0) return first;
     if (candidate.year < 0) throw _invalid;

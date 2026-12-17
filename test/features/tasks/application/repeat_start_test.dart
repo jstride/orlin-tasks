@@ -23,6 +23,24 @@ void main() {
     );
   }
 
+  test('propose today in the display zone or keep a future first day', () {
+    final today = DateTime(2026, 12, 17, 23, 59);
+    final day = DateTime.utc(2026, 12, 17);
+    final future = DateTime.utc(2026, 12, 31);
+    expect(proposedRepeatDue(today), day);
+    expect(proposedRepeatDue(today, existingStart: future), future);
+    expect(
+      proposedRepeatDue(today, existingStart: DateTime.utc(2026, 11, 19)),
+      day,
+    );
+  });
+
+  test('weekly proposal crosses a year on the next selected weekday', () {
+    final day = DateTime.utc(2026, 12, 31);
+    expect(firstRepeatDay(day, {'MO', 'FR'}), DateTime.utc(2027, 1, 1));
+    expect(firstRepeatDay(day, {'TH', 'FR'}), day);
+  });
+
   test('date and floating end days retain their calendar date', () {
     final day = DateTime.utc(2026, 12, 24);
     expect(

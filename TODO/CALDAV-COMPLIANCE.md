@@ -8,7 +8,7 @@ verification.
 
 The [RFC checklist](#rfc-checklist) has 23 findings. The separate
 [data-loss and interoperability checklist](#data-loss-and-interoperability)
-has 19 risks. P0 covers credential exposure and potential data loss, P1 covers
+has 20 risks. P0 covers credential exposure and potential data loss, P1 covers
 incorrect behaviour, and P2 covers remaining features and compatibility.
 Priority reflects the impact on users, independently of the RFC requirement.
 
@@ -17,7 +17,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | Phase | Work | Items |
 | --- | --- | --- |
 | 1 | Protect credentials, server data and pending edits | C01–C05, R01–R07 |
-| 2 | Preserve VTODO data through edits and uploads | C06–C12, R08–R11, R16 |
+| 2 | Preserve VTODO data through edits and uploads | C06–C12, R08–R11, R16, R20 |
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
@@ -81,9 +81,11 @@ at the review baseline unless a different file is named.
 
 ### P1 — VTODO properties and recurrence
 
-- [x] **C06 — Require a start for a repeat.** An undated repeat offers a
-      first day in the Repeat picker. The writer refuses an unanchored rule,
-      keeps valid start-only tasks without a deadline and lets other tasks sync.
+- [x] **C06 — Require a start for a repeat.** The writer refuses an
+      unanchored rule, keeps valid start-only tasks without a deadline and
+      lets other tasks sync. The picker proposes a deadline for new repeats
+      for [client compatibility](#repeat-compatibility). The writer derives
+      an earlier start when needed.
       [Serialization tests](../test/infrastructure/caldav/caldav_compliance_test.dart),
       [sync tests][sync] and [picker tests][widget] cover first save and repair.
       [RFC 5545 §3.8.2.4](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.2.4).
@@ -98,7 +100,9 @@ at the review baseline unless a different file is named.
       [rule tests](../test/infrastructure/caldav/recurrence_rule_test.dart)
       cover reordered parts, `FREQ` first, removal of clock selectors from
       DATE rules and all four start forms for `UNTIL`. [Picker tests][widget]
-      check weekday defaults and end dates in the start zone. [Sync tests][sync]
+      check weekday defaults and end dates in the start zone. Adding a deadline
+      or changing weekly days also checks the start against the chosen days.
+      [Sync tests][sync]
       check that a rejected rule leaves other queued tasks free to upload.
       [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10),
       [verified erratum 4414](https://www.rfc-editor.org/rfc/inline-errata/rfc5545.html).
@@ -296,7 +300,7 @@ is valid. RFC links here explain the relevant data model or recommendation.
       See [date writing](../lib/infrastructure/caldav/icalendar_schedule.dart)
       and [RFC 5545 §3.8.5.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.1).
 - [ ] **R10 — Protect advanced repeat rules.** Open and save the
-      [repeat picker](../lib/app/startup/startup_content.dart#L5533) with
+      [repeat picker](../lib/app/startup/startup_content.dart#L5497) with
       `BYMONTHDAY`, ordinal `BYDAY` and `BYSETPOS` rules. Keep their meaning
       or clearly flag an unsupported edit before replacing the original rule.
 - [ ] **R11 — Carry source data through removed-list recovery.** Recover a
@@ -344,6 +348,16 @@ is valid. RFC links here explain the relevant data model or recommendation.
       and [redaction](../lib/core/logging/app_logger.dart#L155). Inject synthetic
       private values into paths, UIDs, ETags, XML and calendar bodies. Verify
       logs retain method, status and timing without exposing those values.
+- [ ] **R20 — Complete one occurrence of a repeating task.** Orlin's
+      [completion handler](../lib/app/startup/startup_content.dart#L2762)
+      changes the status of the stored task. The
+      [writer](../lib/infrastructure/caldav/caldav_discovery_service.dart#L1994)
+      keeps the rule, but Orlin does not advance to the next occurrence.
+      Reproduce the [client results](#repeat-compatibility) with a dated
+      daily series. Distinguish a completed occurrence from a completed
+      series. Preserve the UID, history and exceptions. Verify the next
+      active deadline, stopping at COUNT or UNTIL, and check that offline
+      retry, reopen and repeated sync cannot advance twice or duplicate it.
 
 ### P2 — Cross-client behaviour
 
@@ -375,6 +389,13 @@ is valid. RFC links here explain the relevant data model or recommendation.
 smoke test. The suite used synthetic calendars, temporary SQLite databases
 and a local WebDAV test server. No live accounts were changed.
 
+**Batches 2A, 2B and the repeat picker · 17 December 2026** —
+`flutter analyze --no-pub` found no issues. `flutter test --no-pub` passed
+804 tests with the live CalDAV smoke test disabled. Coverage includes
+calendar output, start-only imports, offline edits, bulk clearing and the
+compact picker at 200% text size. The [device checks](#repeat-compatibility)
+remain open for the revised picker.
+
 - [x] Update [fake server](../test/support/fake_caldav_server.dart) and
       [discovery fixtures](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
       with realistic hrefs, property statuses, partial failures and redirects.
@@ -397,6 +418,80 @@ and a local WebDAV test server. No live accounts were changed.
       the [architecture notes](../docs/ARCHITECTURE.md#caldav-serialization-rules)
       as behaviour changes and record which live checks remain outstanding.
 
+### Repeat compatibility
+
+On 17 December 2026, Betterbird's **Incomplete Tasks** filter showed all 12
+test titles (A01–A11 and A11a). Rows with different occurrence dates can
+belong to one series. iOS Reminders showed repeat details on the five with
+deadlines (A01, A03–A06). The other seven had starts only. A11 starts on
+31 December with no end. A11a starts on 17 December and ends on 31 December.
+Neither showed a repeat in Reminders.
+
+Completing A02 in Reminders marked it complete in Orlin and Betterbird.
+Orlin still showed the daily rule, but no next occurrence appeared. Adding
+a deadline made repeats visible for A01 and A06. After completing the A0*
+tasks, they appeared in Completed in Orlin with no new active occurrences.
+Track completion separately under R20. A start-only repeat remains valid
+under C06.
+
+**B01–B09 · 17 December 2026.** Reminders showed all nine with the
+expected first deadlines and repeat labels. Betterbird showed the same
+first deadlines. B01 offered **Due Today** in Orlin. B03 and B09 retained
+09:00 on 18 December. B04 first fell on Monday 21 December and B05 on
+Friday 18 December, with Monday, Wednesday and Friday selected.
+These screenshots establish initial visibility only.
+
+**C01–C03 · 17 December 2026.** Each recreated daily task was due
+17 December. The next active deadline should be 18 December. Orlin's
+local cache at 19:13 Perth time and the subsequent Reminders screenshots
+showed three different completion results.
+
+- **C01 (Reminders)** advanced to 18 December in both Reminders and
+  Orlin. The active daily task retained its original creation time.
+  A separate completed task due 17 December had a different UID and
+  no repeat rule. Both records used equal all-day start and due dates.
+  Test the two-resource result while keeping Orlin's own writes compliant
+  with [RFC 5545 §3.8.2.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.2.3)
+  (C07).
+- **C02 (Betterbird)** completed the occurrence starting 16 December and
+  due 17 December. The daily master stayed active with an `EXDATE` of
+  16 December. A completed VTODO with the same UID had `RECURRENCE-ID`
+  16 December and `DUE` 17 December. Orlin retained both components but
+  read the master's original deadline. Reminders also showed 17 December
+  as active. Use this case to test reading completed occurrences.
+- **C03 (Orlin)** had a single completed VTODO with its daily rule
+  intact. Both Orlin and Reminders showed only completed tasks for C03.
+  Use this case to test completing one occurrence while keeping the
+  series active.
+
+One additional completed C01 and one completed C03 predate the recreated
+series. Exclude those earlier resources from this run. Matching by title
+alone would count each completion twice.
+
+Use disposable tasks for the following checks on the updated build.
+
+- [x] Check the initial due date and repeat label for B01–B09 in Reminders,
+      and the first deadlines in Betterbird.
+- [ ] Choose tomorrow in Repeat, cancel and verify the task is unchanged.
+      Check that two further syncs leave the first deadlines intact.
+- [x] Compare the C01–C03 results in Reminders with Orlin's synced data.
+- [ ] Verify Betterbird's first incomplete deadline for each test after
+      sync. Compare the Due column with the rows visible before completion.
+- [ ] B06 starts on 31 December and is due on 1 January. Verify that the
+      monthly deadline still falls on 1 March after a short February.
+      Check B07's last deadline against its 31 December end and verify
+      that B08 stops after three occurrences. The visible rows alone
+      cannot confirm either limit. See [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10).
+- [ ] Rename an imported start-only repeat and verify no deadline appears.
+      Choose a due date explicitly, sync and check the repeat in Reminders.
+      Try **Clear date** and cancel. Then confirm **Remove both** and check
+      the task survives without a deadline or repeat on all devices.
+- [ ] Open Repeat on an older queued task with a rule but no start or
+      deadline. Choose a date, save and check that it syncs successfully.
+- [ ] Change a weekly repeat's weekdays and check its first deadline.
+      Set an end date and check the final start and deadline. Repeat the
+      end-date check with a daily repeat due at 09:00.
+
 ### Betterbird and Reminders follow-up · 17 December 2026
 
 The earlier manual pass covered creation in both directions, completion
@@ -410,15 +505,6 @@ the updated build. Use disposable tasks.
       paste multiline notes containing commas, semicolons and a literal
       `C:\notes`. Confirm the progress and text after each sync and restart.
       Complete and reopen the task to check the progress changes to 100% and 0%.
-- [ ] Save a daily repeat with **Starts Today** and no deadline. Check
-      **Starts Yesterday**, **Starts Tomorrow** and a later date. Confirm the first
-      instance and repeat in Betterbird and iOS Reminders. Reopen and save
-      Repeat on an older unanchored task and check the same result.
-- [ ] Create a timed daily repeat due at 09:00 and an all-day weekly repeat
-      due on Friday. Set an end date. Check the first and last deadlines,
-      the weekday after completing an occurrence and the displayed times in
-      Betterbird and iOS Reminders. Rename and sync twice. Check a monthly
-      deadline on the first of the month across February as well.
 - [ ] Defer a conflict, restart and sync. Open **Review task** from the
       cloud, compare both versions, resolve and confirm the count clears.
 - [ ] Complete the same task independently in both apps, then sync. Confirm
