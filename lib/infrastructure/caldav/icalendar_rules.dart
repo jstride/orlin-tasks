@@ -63,17 +63,18 @@ class ICalContentLine {
 
   String get name => _fields.first.toUpperCase();
 
+  /// Structured values such as RECUR have their own escaping rules.
+  String get rawValue => line.substring(_valueStart);
+
   // Decode TEXT escapes in one pass so a literal backslash followed by 'n'
   // stays distinct from a newline.
-  late final String value = line
-      .substring(_valueStart)
-      .replaceAllMapped(
-        RegExp(r'\\([nN,;\\])'),
-        (match) => switch (match[1]) {
-          'n' || 'N' => '\n',
-          _ => match[1]!,
-        },
-      );
+  late final String value = rawValue.replaceAllMapped(
+    RegExp(r'\\([nN,;\\])'),
+    (match) => switch (match[1]) {
+      'n' || 'N' => '\n',
+      _ => match[1]!,
+    },
+  );
 
   String? parameter(String name) {
     for (final field in _fields.skip(1)) {
@@ -325,65 +326,92 @@ ICalDateLine? parseDateLine(String line) {
   return ICalDateLine(kind: kind, value: value, tzid: tzid);
 }
 
-/// [rule] with its `UNTIL` made the same kind as `DTSTART` (RFC 5545 §3.3.10:
-/// a date with a date, UTC with a UTC or TZID start). Orlin's repeat picker
-/// writes a bare date, the last day the user chose; with a timed start that
-/// becomes the end of that day in the task's zone (or the device's), expressed
-/// in UTC, so other apps show the same day.
+/// Normalize a RECUR value for the actual DTSTART (RFC 5545 §3.3.10 and
+/// verified erratum 4414). Preserve the order and spelling of unrelated parts.
 ///
-/// [zone] is the zone of a [ICalDateKind.zoned] start, used to place a bare date
-/// or a local time. Anything it cannot convert is left alone.
+/// A [FormatException] blocks the write when a rule is ambiguous or an end
+/// time cannot be placed safely in the start's [zone].
 String normalizeRuleUntil(
   String rule, {
   required ICalDateKind kind,
   tz.Location? zone,
 }) {
-  final match = RegExp(r'(^|;)UNTIL=([^;]+)').firstMatch(rule);
-  if (match == null) {
-    return rule;
+  const frequencies = {
+    'SECONDLY',
+    'MINUTELY',
+    'HOURLY',
+    'DAILY',
+    'WEEKLY',
+    'MONTHLY',
+    'YEARLY',
+  };
+  const clockParts = {'BYHOUR': 23, 'BYMINUTE': 59, 'BYSECOND': 60};
+  const invalid = FormatException('Invalid recurrence rule.');
+  final parts = <String, String>{};
+  final syntax = RegExp(r'^([A-Za-z0-9-]+)=[^\x00-\x1F\x7F]+$');
+  for (final part in rule.split(';')) {
+    final match = syntax.firstMatch(part);
+    if (match == null) throw invalid;
+    final name = match[1]!.toUpperCase();
+    if (parts.containsKey(name)) throw invalid;
+    parts[name] = part;
   }
-  final raw = match.group(2)!;
-  final replacement = _untilFor(raw, kind, zone);
-  if (replacement == null || replacement == raw) {
-    return rule;
+
+  final frequency = parts.remove('FREQ')?.substring(5).toUpperCase();
+  if (!frequencies.contains(frequency) ||
+      (parts.containsKey('UNTIL') && parts.containsKey('COUNT'))) {
+    throw invalid;
   }
-  final valueStart = match.start + match.group(1)!.length;
-  return rule.replaceRange(valueStart, match.end, 'UNTIL=$replacement');
+  if (kind == ICalDateKind.date) {
+    parts.removeWhere((name, _) => clockParts.containsKey(name));
+  }
+  if (parts.containsKey('BYSETPOS') &&
+      !parts.keys.any((key) => key.startsWith('BY') && key != 'BYSETPOS')) {
+    throw invalid;
+  }
+
+  final result = ['FREQ=$frequency'];
+  for (final entry in parts.entries) {
+    final name = entry.key;
+    final value = entry.value.substring(name.length + 1);
+    if (name == 'UNTIL') {
+      result.add('UNTIL=${_untilFor(value.toUpperCase(), kind, zone)}');
+      continue;
+    }
+    if (name == 'COUNT' || name == 'INTERVAL') {
+      if (!RegExp(r'^\d+$').hasMatch(value) || (int.tryParse(value) ?? 0) < 1) {
+        throw invalid;
+      }
+    }
+    if (clockParts[name] case final limit?) {
+      for (final number in value.split(',')) {
+        if (!RegExp(r'^\d{1,2}$').hasMatch(number) ||
+            int.parse(number) > limit) {
+          throw invalid;
+        }
+      }
+    }
+    result.add(entry.value);
+  }
+  return result.join(';');
 }
 
-String? _untilFor(String raw, ICalDateKind kind, tz.Location? zone) {
-  final parts = RegExp(
-    r'^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$',
-  ).firstMatch(raw);
-  if (parts == null) {
-    return null;
+String _untilFor(String raw, ICalDateKind kind, tz.Location? zone) {
+  const invalid = FormatException('Invalid recurrence end.');
+  // The picker supplies an inclusive last day. Interpret the clock in the
+  // start's frame of reference, independent of the device's current zone.
+  final time = parseCalendarFields(raw.length == 8 ? '${raw}T235959' : raw);
+  if (time == null) throw invalid;
+  final wall = formatFloatingDateTime(time);
+  if (kind == ICalDateKind.date) return raw.substring(0, 8);
+  if (kind == ICalDateKind.floating) return wall;
+  if (kind == ICalDateKind.utc || raw.endsWith('Z')) return '${wall}Z';
+  if (zone == null) {
+    throw const FormatException('Unknown recurrence start time zone.');
   }
-  final year = int.parse(parts.group(1)!);
-  final month = int.parse(parts.group(2)!);
-  final day = int.parse(parts.group(3)!);
-  final hasTime = parts.group(4) != null;
-  final isUtc = parts.group(7) != null;
-
-  switch (kind) {
-    case ICalDateKind.date:
-      return raw.substring(0, 8);
-    case ICalDateKind.floating:
-      return hasTime ? raw.replaceFirst(RegExp(r'Z$'), '') : '${raw}T235959';
-    case ICalDateKind.utc:
-    case ICalDateKind.zoned:
-      if (isUtc) {
-        return raw;
-      }
-      final hour = hasTime ? int.parse(parts.group(4)!) : 23;
-      final minute = hasTime ? int.parse(parts.group(5)!) : 59;
-      final second = hasTime ? int.parse(parts.group(6)!) : 59;
-      // A zone-less UNTIL is a wall-clock time in the user's day, so with no
-      // zone to place it in, the device's own is used.
-      final instant = kind == ICalDateKind.zoned && zone != null
-          ? tz.TZDateTime(zone, year, month, day, hour, minute, second).toUtc()
-          : DateTime(year, month, day, hour, minute, second).toUtc();
-      return '${formatFloatingDateTime(instant)}Z';
-  }
+  final instant = calendarInstant(zone, time);
+  if (instant == null || instant.year < 0 || instant.year > 9999) throw invalid;
+  return '${formatFloatingDateTime(instant)}Z';
 }
 
 /// The task Orlin edits and the parts of its resource a PUT must retain.

@@ -13,8 +13,8 @@ import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/dav_multistatus.dart';
 import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
-import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:xml/xml.dart';
 
@@ -196,8 +196,6 @@ class _CalDavTaskParseRequest {
   final http.Response response;
 }
 
-var _parserTimezoneDataInitialized = false;
-
 // A single opaque tag suitable for If-Match (RFC 9110 §§8.8.3, 13.1.1).
 // A wildcard, a list or a weak tag cannot guard an edit of one known version.
 final _strongEtagPattern = RegExp(
@@ -217,6 +215,14 @@ const missingRepeatStart = AppError(
   message: 'Open Repeat and choose a start date before syncing this task.',
 );
 
+const invalidTaskSchedule = AppError(
+  code: AppErrorCode.validationFailed,
+  message:
+      'Check the start, due date and repeat settings before syncing this task.',
+);
+
+typedef _SerializedTask = ({String body, String? rule});
+
 bool _sameEditableFields(Task left, Task right) =>
     left.title == right.title &&
     left.description == right.description &&
@@ -224,10 +230,19 @@ bool _sameEditableFields(Task left, Task right) =>
     left.dueAt == right.dueAt &&
     left.dueIsDateOnly == right.dueIsDateOnly &&
     left.reminderAt == right.reminderAt &&
-    left.recurrenceRule == right.recurrenceRule &&
+    _sameRuleParts(left.recurrenceRule, right.recurrenceRule) &&
     left.repeatStartDate == right.repeatStartDate &&
     left.priority == right.priority &&
     left.completedAt == right.completedAt;
+
+// Servers can reorder rule parts during PUT. Compare every part (including
+// unknown extensions) before accepting the newly fetched validator.
+bool _sameRuleParts(String? left, String? right) {
+  if (left == right) return true;
+  if (left == null || right == null) return false;
+  String ordered(String rule) => (rule.split(';')..sort()).join(';');
+  return ordered(left) == ordered(right);
+}
 
 List<Task> _parseCalDavTasksFromCalendarQuery(_CalDavTaskParseRequest request) {
   final collectionUrl = Uri.parse(request.collectionUrl);
@@ -302,7 +317,7 @@ Task _parseTaskFromCalendarData({
     dueAt: _parseCalDavICalendarDate(properties['DUE']),
     dueIsDateOnly: _isCalDavDateOnly(properties['DUE']),
     reminderAt: _parseCalDavReminderAt(properties),
-    recurrenceRule: properties['RRULE']?.value,
+    recurrenceRule: properties['RRULE']?.rawValue,
     repeatStartDate:
         properties['RRULE'] != null &&
             properties['DUE'] == null &&
@@ -492,8 +507,8 @@ DateTime? _addCalDavDuration(
     final zone = anchorProperty?.parameter('TZID');
     DateTime shifted;
     if (zone != null && zone.isNotEmpty) {
-      // Date parsing initializes the timezone database before this call.
-      final location = tz.getLocation(_parseCalDavCanonicalTimeZoneId(zone));
+      final location = resolveCalendarZone(zone);
+      if (location == null) return null;
       final local = tz.TZDateTime.from(anchor, location);
       shifted = tz.TZDateTime(
         location,
@@ -575,10 +590,15 @@ DateTime? _parseCalDavDateTimeInTimeZone({
   required int second,
 }) {
   try {
-    _parseCalDavEnsureTimezoneDataInitialized();
-    final location = tz.getLocation(
-      _parseCalDavCanonicalTimeZoneId(timeZoneId),
+    final location = resolveCalendarZone(timeZoneId);
+    if (location == null) return null;
+    // Resolve repeated hours the same way when reading and writing. Retain
+    // the parser's gap handling for existing tasks from other clients.
+    final instant = calendarInstant(
+      location,
+      DateTime.utc(year, month, day, hour, minute, second),
     );
+    if (instant != null) return instant;
     final utc = tz.TZDateTime(
       location,
       year,
@@ -595,21 +615,6 @@ DateTime? _parseCalDavDateTimeInTimeZone({
   } on Object {
     return null;
   }
-}
-
-void _parseCalDavEnsureTimezoneDataInitialized() {
-  if (_parserTimezoneDataInitialized) {
-    return;
-  }
-  tz_data.initializeTimeZones();
-  _parserTimezoneDataInitialized = true;
-}
-
-String _parseCalDavCanonicalTimeZoneId(String timeZoneId) {
-  return switch (timeZoneId.trim()) {
-    'AWST' || 'W. Australia Standard Time' => 'Australia/Perth',
-    _ => timeZoneId.trim(),
-  };
 }
 
 TaskStatus _parseCalDavTaskStatus(String? value) {
@@ -659,7 +664,6 @@ class HttpCalDavDiscoveryService
   final String? _localTimeZoneId;
   final Duration _requestTimeout;
   static final _log = appLogger('caldav');
-  static var _timezoneDataInitialized = false;
 
   @override
   Future<Result<CalDavDiscoveryResult>> validateAccount({
@@ -1292,10 +1296,11 @@ class HttpCalDavDiscoveryService
       uid: task.uid,
       todoIndex: task.sourceTodoIndex,
     );
-    final body = _serializeTask(
+    final serialized = _serializeTask(
       correction == null ? task : task.copyWith(description: correction),
     );
-    if (body == null) return const Failure(missingRepeatStart);
+    if (serialized case Failure(:final error)) return Failure(error);
+    final (:body, :rule) = (serialized as Success<_SerializedTask>).value;
     request.body = body;
     final response = await _send(request);
     final failure = _failureForWriteResponse(
@@ -1321,6 +1326,7 @@ class HttpCalDavDiscoveryService
         task.copyWith(
           etag: etag,
           description: correction,
+          recurrenceRule: rule,
           remoteCollectionId: task.collectionId,
           sourceCalendarData: body,
           sourceTodoIndex:
@@ -1762,7 +1768,7 @@ class HttpCalDavDiscoveryService
   }
 
   // A missing start needs a decision in Repeat before we can send this task.
-  String? _serializeTask(Task task) {
+  Result<_SerializedTask> _serializeTask(Task task) {
     final now = DateTime.now().toUtc();
     final source = SourceCalendarParts.parse(
       task.sourceCalendarData,
@@ -1774,24 +1780,18 @@ class HttpCalDavDiscoveryService
           ? task.uid
           : null,
     );
-    final dueZone = _dueZoneFor(task);
-    final dueLine = task.dueAt == null
-        ? null
-        : _formatDueProperty(
-            task.dueAt!,
-            dateOnly: task.dueIsDateOnly,
-            zone: dueZone,
-          );
-    final dtstartLine = _dtstartLineFor(
-      recurring: _isRecurring(task),
-      repeatStartDate: task.repeatStartDate,
-      dueLine: dueLine,
-      sourceLine: source.dtstartLine,
-    );
-    if (_isRecurring(task) &&
-        (dtstartLine == null ||
-            _parseCalDavICalendarDate(parseContentLine(dtstartLine)) == null)) {
-      return null;
+    final CalendarSchedule schedule;
+    try {
+      schedule = CalendarSchedule.forTask(
+        task,
+        source,
+        deviceZone: _dueZoneFor(task),
+      );
+    } on FormatException {
+      return const Failure(invalidTaskSchedule);
+    }
+    if (task.recurrenceRule?.isNotEmpty == true && schedule.start == null) {
+      return const Failure(missingRepeatStart);
     }
     final lines = <String>[
       'BEGIN:VCALENDAR',
@@ -1801,12 +1801,13 @@ class HttpCalDavDiscoveryService
       // server's own (a preserved property may name one) and add ours only if
       // it is not there.
       for (final zone in source.timezones) ...zone.lines,
-      if (dueZone != null &&
-          !source.timezones.any((zone) => zone.tzid == dueZone.name))
-        ...buildVTimezoneLines(
-          dueZone,
-          fromYear: _vtimezoneFromYear(task.dueAt!, now),
-        ),
+      for (final zone in schedule.zones.entries)
+        if (!source.timezones.any((original) => original.tzid == zone.key))
+          ...buildVTimezoneLines(
+            zone.value,
+            tzid: zone.key,
+            fromYear: schedule.zoneStartYear(now),
+          ),
       ...source.todosBefore,
       'BEGIN:VTODO',
       'UID:${_escapeICalendarText(task.uid)}',
@@ -1817,16 +1818,16 @@ class HttpCalDavDiscoveryService
       ?_descriptionLine(task.description, sourceProperties['DESCRIPTION']),
       'STATUS:${_statusValue(task.status)}',
       'PERCENT-COMPLETE:${task.isCompleted ? 100 : 0}',
-      ?dtstartLine,
-      ?dueLine,
+      ?schedule.start,
+      ?schedule.due,
       if (task.completedAt != null)
         'COMPLETED:${_formatICalendarDateTime(task.completedAt!)}',
-      if (_isRecurring(task)) 'RRULE:${_ruleFor(task, dtstartLine!)}',
+      if (schedule.rule != null) 'RRULE:${schedule.rule}',
       if (task.priority != null) 'PRIORITY:${task.priority}',
       ..._preservedVtodoProperties(
         source.properties,
         // DUE and DURATION must not both appear (RFC 5545 §3.6.2).
-        dropDuration: dueLine != null,
+        dropDuration: schedule.due != null,
       ),
       ..._childComponentLines(
         task,
@@ -1838,60 +1839,12 @@ class HttpCalDavDiscoveryService
       'END:VCALENDAR',
     ];
 
-    return '${lines.map(foldContentLine).join('\r\n')}\r\n';
+    return Success((
+      body: '${lines.map(foldContentLine).join('\r\n')}\r\n',
+      rule: schedule.rule,
+    ));
   }
 
-  bool _isRecurring(Task task) =>
-      task.recurrenceRule != null && task.recurrenceRule!.isNotEmpty;
-
-  /// An undated repeat has its own first day. Keep a supplied timestamp or
-  /// unchanged date verbatim, including any original property parameters.
-  String? _dtstartLineFor({
-    required bool recurring,
-    required DateTime? repeatStartDate,
-    required String? dueLine,
-    required String? sourceLine,
-  }) {
-    if (dueLine == null) {
-      if (recurring && repeatStartDate != null) {
-        final start = sourceLine == null ? null : parseDateLine(sourceLine);
-        final value = _calendarDay(repeatStartDate);
-        if (start == null ||
-            (start.kind == ICalDateKind.date && start.value != value)) {
-          return 'DTSTART;VALUE=DATE:$value';
-        }
-      }
-      return sourceLine;
-    }
-    final due = parseDateLine(dueLine)!;
-    if (sourceLine != null) {
-      final start = parseDateLine(sourceLine);
-      if (start != null &&
-          start.kind == due.kind &&
-          start.value.compareTo(due.value) <= 0) {
-        return sourceLine;
-      }
-    } else if (!recurring) {
-      return null;
-    }
-    return 'DTSTART${dueLine.substring('DUE'.length)}';
-  }
-
-  /// The task's `RRULE` with its `UNTIL` the same kind as the start (RFC 5545
-  /// §3.3.10): a date with a date-only start, UTC with a UTC or zoned one.
-  String _ruleFor(Task task, String startLine) {
-    final rule = task.recurrenceRule!;
-    if (!rule.contains('UNTIL=')) return rule;
-    final start = parseDateLine(startLine)!;
-    tz.Location? zone;
-    if (start.kind == ICalDateKind.zoned) {
-      _ensureTimezoneDataInitialized();
-      final id = _parseCalDavCanonicalTimeZoneId(start.tzid!);
-      zone = tz.timeZoneDatabase.locations[id];
-      if (zone == null) return rule;
-    }
-    return normalizeRuleUntil(rule, kind: start.kind, zone: zone);
-  }
 
   /// The task's child components, in their original order.
   ///
@@ -1999,13 +1952,6 @@ class HttpCalDavDiscoveryService
     return isAbsolute && date.kind != ICalDateKind.utc;
   }
 
-  /// A year before whichever is earlier of the due date and today, so the
-  /// `VTIMEZONE` covers a repeat that has already come round.
-  int _vtimezoneFromYear(DateTime dueAt, DateTime now) {
-    final earlier = dueAt.isBefore(now) ? dueAt : now;
-    return earlier.toUtc().year - 1;
-  }
-
   String? _descriptionLine(String? notes, ICalContentLine? source) {
     if (source != null && notes == source.value) return source.line;
     if (notes == null || notes.isEmpty) return null;
@@ -2076,33 +2022,6 @@ class HttpCalDavDiscoveryService
         '${utc.second.toString().padLeft(2, '0')}Z';
   }
 
-  /// The `DUE` line (RFC 5545 §3.8.2.3).
-  ///
-  /// - Date-only: `DUE;VALUE=DATE:` — the flag decides, never the clock, so a
-  ///   timed due that lands on 00:00 UTC (8am in Perth) keeps its time.
-  /// - Timed, with [zone]: `DUE;TZID=…:` wall-clock in that zone, with the
-  ///   matching `VTIMEZONE` in the same calendar object.
-  /// - Timed with no zone (the device's could not be resolved, or it is UTC):
-  ///   `DUE:…Z`, a UTC instant. Valid everywhere and needs no zone data.
-  String _formatDueProperty(
-    DateTime value, {
-    required bool dateOnly,
-    required tz.Location? zone,
-  }) {
-    if (dateOnly) {
-      return 'DUE;VALUE=DATE:${_calendarDay(value.toUtc())}';
-    }
-    if (zone != null) {
-      return 'DUE;TZID=${zone.name}:'
-          '${formatFloatingDateTime(wallClockIn(zone, value))}';
-    }
-    return 'DUE:${_formatICalendarDateTime(value)}';
-  }
-
-  String _calendarDay(DateTime day) =>
-      '${day.year.toString().padLeft(4, '0')}'
-      '${day.month.toString().padLeft(2, '0')}'
-      '${day.day.toString().padLeft(2, '0')}';
 
   /// An absolute alarm trigger. RFC 5545 §3.8.6.3 requires it to be UTC: a
   /// `TZID` on a `TRIGGER` is not valid.
@@ -2112,7 +2031,7 @@ class HttpCalDavDiscoveryService
 
   /// The zone a timed due is written in, or null to write it in UTC.
   ///
-  /// Every timed due carries the device's zone, so other apps show the local
+  /// By default a timed due carries the device's zone, so apps show the local
   /// time (Apple Reminders labels a UTC time "GMT") and a repeat's time of day
   /// follows daylight saving. The zone must be one the time-zone database knows;
   /// if the device's cannot be resolved, UTC is written instead (valid, but a
@@ -2125,15 +2044,13 @@ class HttpCalDavDiscoveryService
     if (zoneId == null) {
       return null;
     }
-    try {
-      _ensureTimezoneDataInitialized();
-      return tz.getLocation(zoneId);
-    } on Object {
+    final zone = resolveCalendarZone(zoneId);
+    if (zone == null) {
       _log.warning(
         'Unsupported local timezone "$zoneId"; writing the due in UTC.',
       );
-      return null;
     }
+    return zone;
   }
 
   /// The configured zone id, else the device's, worked out from its offsets.
@@ -2146,14 +2063,6 @@ class HttpCalDavDiscoveryService
       return null;
     }
     return id;
-  }
-
-  void _ensureTimezoneDataInitialized() {
-    if (_timezoneDataInitialized) {
-      return;
-    }
-    tz_data.initializeTimeZones();
-    _timezoneDataInitialized = true;
   }
 
   String _statusValue(TaskStatus status) {

@@ -1,0 +1,253 @@
+import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
+import 'package:timezone/timezone.dart' as tz;
+
+/// Validate and write the related VTODO properties together. In particular,
+/// the zone for UNTIL comes from DTSTART, which can differ from DUE.
+class CalendarSchedule {
+  const CalendarSchedule._(this.start, this.due, this.rule, this.zones);
+
+  final String? start;
+  final String? due;
+  final String? rule;
+  final Map<String, tz.Location> zones;
+
+  /// Include the first occurrence even if the series began years ago.
+  int zoneStartYear(DateTime now) {
+    final line = start ?? due;
+    final year = line == null
+        ? now.year
+        : int.parse(parseDateLine(line)!.value.substring(0, 4));
+    return (year < now.year ? year : now.year) - 1;
+  }
+
+  factory CalendarSchedule.forTask(
+    Task task,
+    SourceCalendarParts source, {
+    required tz.Location? deviceZone,
+  }) {
+    final seen = <String>{};
+    for (final line in source.properties) {
+      final name = parseContentLine(line)?.name;
+      if (name != null &&
+          const {'DTSTART', 'DUE', 'RRULE'}.contains(name) &&
+          !seen.add(name)) {
+        throw _invalid;
+      }
+    }
+    final rule = task.recurrenceRule;
+    final repeating = rule != null && rule.isNotEmpty;
+    final original = source.dtstartLine;
+    var start = original;
+    final prior = original == null ? null : _readStart(original);
+    final deadline = task.dueAt?.toUtc();
+    String? due;
+    final zones = <String, tz.Location>{};
+    if (deadline == null) {
+      final chosen = task.repeatStartDate;
+      if (repeating &&
+          chosen != null &&
+          (prior == null ||
+              prior.kind == ICalDateKind.date && prior.value != _day(chosen))) {
+        start = 'DTSTART;VALUE=DATE:${_day(chosen)}';
+      }
+    } else {
+      if (deadline.year < 0 || deadline.year > 9999) throw _invalid;
+      // Compare at exactly the precision being transmitted. An extra
+      // millisecond on a deadline cannot separate two iCalendar timestamps.
+      final instant = task.dueIsDateOnly
+          ? DateTime.utc(deadline.year, deadline.month, deadline.day)
+          : DateTime.utc(
+              deadline.year,
+              deadline.month,
+              deadline.day,
+              deadline.hour,
+              deadline.minute,
+              deadline.second,
+            );
+      final zone = _dueZone(instant, task.dueIsDateOnly, deviceZone, prior);
+      if (zone != null) zones[zone.name] = zone;
+      final floating =
+          !task.dueIsDateOnly && prior?.kind == ICalDateKind.floating;
+      final clock = floating ? _localClock(instant) : instant;
+      String property(String name, DateTime value) {
+        if (task.dueIsDateOnly) return '$name;VALUE=DATE:${_day(value)}';
+        if (zone != null) {
+          final wall = wallClockIn(zone, value);
+          if (calendarInstant(zone, wall) != value) throw _invalid;
+          return '$name;TZID=${zone.name}:${formatFloatingDateTime(wall)}';
+        }
+        return '$name:${formatFloatingDateTime(value)}${floating ? '' : 'Z'}';
+      }
+
+      due = property('DUE', clock);
+      if (prior == null
+          ? repeating
+          : !_before(prior, clock, task.dueIsDateOnly)) {
+        final first = _earlierStart(clock, task.dueIsDateOnly, zone, rule);
+        start = property('DTSTART', first);
+      }
+    }
+    if (original != null && start != original && _dependsOnStart(source)) {
+      // A silent re-anchor would move an alarm or detach an exception.
+      throw _invalid;
+    }
+    if (start == null) return CalendarSchedule._(null, due, null, zones);
+    final actual = _readStart(start);
+    // Accept the legacy bare day on read, but a DATE needs an explicit type.
+    if (actual.kind == ICalDateKind.date &&
+        parseContentLine(start)!.parameter('VALUE') == null) {
+      start =
+          '${start.substring(0, start.lastIndexOf(':'))};VALUE=DATE:${actual.value}';
+    }
+    final id = actual.tzid;
+    final location = id == null ? null : resolveCalendarZone(id);
+    if (id != null &&
+        location == null &&
+        !source.timezones.any((zone) => zone.tzid == id)) {
+      throw _invalid;
+    }
+    if (id != null && location != null) zones[id] = location;
+    final normalized = repeating
+        ? normalizeRuleUntil(rule, kind: actual.kind, zone: location)
+        : null;
+    return CalendarSchedule._(start, due, normalized, zones);
+  }
+}
+
+const _invalid = FormatException('Unsafe task schedule.');
+
+ICalDateLine _readStart(String line) {
+  final date = parseDateLine(line);
+  if (date == null ||
+      parseCalendarFields(date.value) == null ||
+      (date.kind == ICalDateKind.date) != (date.value.length == 8) ||
+      (date.tzid != null) != (date.kind == ICalDateKind.zoned)) {
+    throw _invalid;
+  }
+  final type = parseContentLine(line)?.parameter('VALUE')?.toUpperCase();
+  if (type != null &&
+      type != (date.kind == ICalDateKind.date ? 'DATE' : 'DATE-TIME')) {
+    throw _invalid;
+  }
+  return date;
+}
+
+String _day(DateTime value) => formatFloatingDateTime(value).substring(0, 8);
+
+DateTime _localClock(DateTime instant) {
+  final local = instant.toLocal();
+  return DateTime.utc(
+    local.year,
+    local.month,
+    local.day,
+    local.hour,
+    local.minute,
+    local.second,
+  );
+}
+
+// Match a valid start's UTC, floating or zoned form. Two local times may
+// use different TZIDs. UTC is also unambiguous in a repeated local hour.
+tz.Location? _dueZone(
+  DateTime due,
+  bool dateOnly,
+  tz.Location? device,
+  ICalDateLine? prior,
+) {
+  if (dateOnly ||
+      prior?.kind == ICalDateKind.utc ||
+      prior?.kind == ICalDateKind.floating) {
+    return null;
+  }
+  final named = prior?.kind == ICalDateKind.zoned;
+  final zone = device ?? (named ? resolveCalendarZone(prior!.tzid!) : null);
+  if (zone != null && calendarInstant(zone, wallClockIn(zone, due)) == due) {
+    return zone;
+  }
+  if (named) throw _invalid;
+  return null;
+}
+
+bool _before(ICalDateLine start, DateTime due, bool dateOnly) {
+  if (dateOnly != (start.kind == ICalDateKind.date)) return false;
+  final wall = parseCalendarFields(start.value)!;
+  if (start.kind != ICalDateKind.zoned) return wall.isBefore(due);
+  final zone = resolveCalendarZone(start.tzid!);
+  if (zone == null) throw _invalid;
+  final instant = calendarInstant(zone, wall);
+  if (instant == null) throw _invalid;
+  return instant.isBefore(due);
+}
+
+// Keep the user's deadline. Move back one unit of wire precision, respecting
+// the selected weekdays for simple weekly repeats, including midnight dues.
+DateTime _earlierStart(
+  DateTime due,
+  bool dateOnly,
+  tz.Location? zone,
+  String? rule,
+) {
+  final first = due.subtract(
+    dateOnly ? const Duration(days: 1) : const Duration(seconds: 1),
+  );
+  if (first.year < 0) throw _invalid;
+  final parts = rule?.toUpperCase().split(';');
+  if (parts == null) return first;
+  // The simple picker has no way to infer the original occurrence for
+  // advanced selectors. Do not create an anchor that contradicts them.
+  final weekly = parts.contains('FREQ=WEEKLY');
+  for (final part in parts.where((part) => part.startsWith('BY'))) {
+    if (weekly && part.startsWith('BYDAY=')) continue;
+    if (dateOnly && RegExp(r'^BY(HOUR|MINUTE|SECOND)=').hasMatch(part)) {
+      continue;
+    }
+    throw _invalid;
+  }
+  if (!weekly) return first;
+  const weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+  final days = parts.where((p) => p.startsWith('BYDAY=')).firstOrNull;
+  DateTime clock(DateTime value) =>
+      zone == null ? value : wallClockIn(zone, value);
+  final dueDay = weekdays[clock(due).weekday - 1];
+  final selected = days?.substring(6).split(',') ?? [dueDay];
+  if (selected.any((day) => !weekdays.contains(day))) throw _invalid;
+  final wall = clock(first);
+  // Keep an all-day task due on its selected weekdays. For example, on
+  // a Mon/Fri rule, the Monday before Friday would shift every deadline.
+  final matchDueDay = selected.contains(dueDay);
+  for (var i = 0; i < 7; i++) {
+    final candidate = wall.subtract(Duration(days: i));
+    final day = weekdays[candidate.weekday - 1];
+    if (matchDueDay ? day != dueDay : !selected.contains(day)) continue;
+    if (i == 0) return first;
+    if (candidate.year < 0) throw _invalid;
+    if (zone == null) return candidate;
+    return calendarInstant(zone, candidate) ?? (throw _invalid);
+  }
+  throw _invalid;
+}
+
+bool _dependsOnStart(SourceCalendarParts source) {
+  if (source.todosBefore.isNotEmpty ||
+      source.todosAfter.isNotEmpty ||
+      source.properties.any(
+        (line) => const {
+          'RECURRENCE-ID',
+          'EXDATE',
+          'RDATE',
+        }.contains(parseContentLine(line)?.name),
+      )) {
+    return true;
+  }
+  for (final line in source.children.expand((child) => child)) {
+    final property = parseContentLine(line);
+    if (property?.name == 'TRIGGER' &&
+        property!.parameter('RELATED')?.toUpperCase() != 'END' &&
+        RegExp(r'^[+-]?P', caseSensitive: false).hasMatch(property.value)) {
+      return true;
+    }
+  }
+  return false;
+}

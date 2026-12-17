@@ -699,14 +699,15 @@ class TaskSyncService {
         }
         if (error.code == AppErrorCode.taskCollectionNotFound ||
             error.code == AppErrorCode.taskMoveRejected ||
-            error == missingRepeatStart) {
+            error == missingRepeatStart ||
+            error == invalidTaskSchedule) {
           // This change needs attention, e.g. a refused move or missing list. A
           // timeout or a 5xx is different — it may pass, so those still stop the
           // sync and are retried. Setting it aside — kept on the device, shown
           // as needing attention — stops one task from blocking every other
           // list's sync, which "return Failure" did on every attempt.
           _log.warning(
-            'Pending change rejected by the server and set aside '
+            'Pending change needs attention and was set aside '
             'action=${task.syncStatus.name} uid=${task.uid} '
             'localId=${task.localId} collection=${task.collectionId} '
             'code=${error.code.name}',

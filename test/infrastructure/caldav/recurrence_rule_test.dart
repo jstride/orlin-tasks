@@ -1,0 +1,133 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
+import 'package:timezone/data/latest.dart' as zones;
+import 'package:timezone/timezone.dart' as tz;
+
+void main() {
+  setUpAll(zones.initializeTimeZones);
+
+  String normalize(String rule, String start) {
+    final date = parseDateLine('DTSTART$start')!;
+    return normalizeRuleUntil(
+      rule,
+      kind: date.kind,
+      zone: date.tzid == null ? null : tz.getLocation(date.tzid!),
+    );
+  }
+
+  const date = ';VALUE=DATE:20261217';
+  const floating = ':20261217T090000';
+  const utc = ':20261217T090000Z';
+  const perth = ';TZID=Australia/Perth:20261217T090000';
+
+  test('puts FREQ first and keeps unrelated parts in original order', () {
+    const rule =
+        r'X-CLIENT=MiX\,A=B;BYDAY=MO,TH;freq=weekly;INTERVAL=2;WKST=SU';
+    final line = parseContentLine('RRULE:$rule')!;
+    final normalized = normalize(line.rawValue, date);
+    expect(
+      normalized,
+      r'FREQ=WEEKLY;X-CLIENT=MiX\,A=B;BYDAY=MO,TH;INTERVAL=2;WKST=SU',
+    );
+    expect(normalize(normalized, date), normalized);
+  });
+
+  test('ignores clock parts only for DATE, including rules without UNTIL', () {
+    const rule =
+        'BYHOUR=9,12;BYMINUTE=15;COUNT=8;FREQ=DAILY;bysecond=0,60;X-KEEP=9';
+    expect(normalize(rule, date), 'FREQ=DAILY;COUNT=8;X-KEEP=9');
+    for (final timed in [floating, utc, perth]) {
+      expect(
+        normalize(rule, timed),
+        'FREQ=DAILY;BYHOUR=9,12;BYMINUTE=15;COUNT=8;bysecond=0,60;X-KEEP=9',
+      );
+    }
+  });
+
+  for (final (start, input, expected) in [
+    (date, '20261231', '20261231'),
+    (date, '20261231T235959Z', '20261231'),
+    (floating, '20261231', '20261231T235959'),
+    (floating, '20261231T120000', '20261231T120000'),
+    (floating, '20261231T120000Z', '20261231T120000'),
+    (utc, '20261231', '20261231T235959Z'),
+    (utc, '20261231T120000', '20261231T120000Z'),
+    (utc, '20261231T120000Z', '20261231T120000Z'),
+    (perth, '20261231', '20261231T155959Z'),
+    (perth, '20261231T030000', '20261230T190000Z'),
+    (perth, '20261231T120000Z', '20261231T120000Z'),
+  ]) {
+    test('start-only DTSTART$start normalizes UNTIL=$input', () {
+      final result = normalize('until=$input;FREQ=DAILY;X-NAME=Keep', start);
+      expect(result, 'FREQ=DAILY;UNTIL=$expected;X-NAME=Keep');
+      expect(normalize(result, start), result);
+    });
+  }
+
+  test('uses the start zone offset on the last day of the series', () {
+    const start = ';TZID=America/New_York:20261217T090000';
+    expect(
+      normalize('FREQ=DAILY;UNTIL=20270701', start),
+      'FREQ=DAILY;UNTIL=20270702T035959Z',
+    );
+    expect(
+      () => normalize('FREQ=DAILY;UNTIL=20270314T023000', start),
+      throwsFormatException,
+    );
+  });
+
+  test('uses the first occurrence of a repeated local hour', () {
+    expect(
+      normalize(
+        'FREQ=DAILY;UNTIL=20270404T023000',
+        ';TZID=Australia/Sydney:20270101T023000',
+      ),
+      'FREQ=DAILY;UNTIL=20270403T153000Z',
+    );
+  });
+
+  test('never guesses the start zone from the device', () {
+    String unknown(String rule) =>
+        normalizeRuleUntil(rule, kind: ICalDateKind.zoned);
+    expect(unknown('COUNT=2;FREQ=DAILY'), 'FREQ=DAILY;COUNT=2');
+    expect(
+      unknown('UNTIL=20270101T000000Z;FREQ=DAILY'),
+      'FREQ=DAILY;UNTIL=20270101T000000Z',
+    );
+    expect(() => unknown('FREQ=DAILY;UNTIL=20270101'), throwsFormatException);
+    expect(
+      () => unknown('FREQ=DAILY;UNTIL=20270101T023000'),
+      throwsFormatException,
+    );
+  });
+
+  test('declines malformed and ambiguous rules before writing', () {
+    for (final rule in [
+      '',
+      'INTERVAL=3',
+      'FREQ=NEVER',
+      'FREQ=DAILY;freq=WEEKLY',
+      'FREQ=DAILY;BYDAY=MO;byday=FR',
+      'FREQ=DAILY;;COUNT=1',
+      'FREQ=DAILY;COUNT',
+      'FREQ=DAILY;COUNT=0',
+      'FREQ=DAILY;INTERVAL=-1',
+      'FREQ=DAILY;COUNT=2;UNTIL=20270101',
+      'FREQ=DAILY;X-BAD=text\r\nSUMMARY:bad',
+      'FREQ=DAILY;UNTIL=',
+      'FREQ=DAILY;UNTIL=20270229',
+      'FREQ=DAILY;UNTIL=20270101T250000Z',
+      'FREQ=DAILY;UNTIL=20270101T030000+0800',
+      'FREQ=DAILY;UNTIL=20270101;until=20270102',
+      'FREQ=DAILY;BYHOUR=24',
+      'FREQ=DAILY;BYMINUTE=60',
+      'FREQ=DAILY;BYSECOND=61',
+    ]) {
+      expect(() => normalize(rule, utc), throwsFormatException, reason: rule);
+    }
+    expect(
+      () => normalize('FREQ=DAILY;BYHOUR=8;BYSETPOS=1', date),
+      throwsFormatException,
+    );
+  });
+}

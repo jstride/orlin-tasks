@@ -309,7 +309,7 @@ void main() {
 
     group('DTSTART beside DUE (RFC 5545 §3.8.2.3)', () {
       test(
-        'an all-day start from another app is replaced by a timed due',
+        'an all-day start becomes a timed start before a timed due',
         () async {
           // Betterbird: Start = tomorrow, all day. Orlin then sets a timed due.
           final body = await updatedBody(
@@ -320,7 +320,7 @@ void main() {
           expect(body, contains('DUE;TZID=Australia/Perth:20261121T090000'));
           expect(
             body,
-            contains('DTSTART;TZID=Australia/Perth:20261121T090000'),
+            contains('DTSTART;TZID=Australia/Perth:20261121T085959'),
           );
           expect(body, isNot(contains('DTSTART;VALUE=DATE')));
         },
@@ -336,27 +336,130 @@ void main() {
         expect(body, isNot(contains('DUE')));
       });
 
-      test(
-        'a start date of the same kind and not after the due is kept',
-        () async {
-          final body = await updatedBody(
-            task(dueAt: DateTime.utc(2026, 11, 25), dateOnly: true),
-            source: serverCopy(properties: 'DTSTART;VALUE=DATE:20261121\r\n'),
-          );
+      test('an earlier start date of the same kind is kept', () async {
+        final body = await updatedBody(
+          task(dueAt: DateTime.utc(2026, 11, 25), dateOnly: true),
+          source: serverCopy(properties: 'DTSTART;VALUE=DATE:20261121\r\n'),
+        );
 
-          expect(body, contains('DTSTART;VALUE=DATE:20261121'));
-          expect(body, contains('DUE;VALUE=DATE:20261125'));
-        },
-      );
+        expect(body, contains('DTSTART;VALUE=DATE:20261121'));
+        expect(body, contains('DUE;VALUE=DATE:20261125'));
+      });
 
-      test('a start date after the new due is replaced by the due', () async {
+      test('a reversed start moves before the new due', () async {
         final body = await updatedBody(
           task(dueAt: DateTime.utc(2026, 11, 19), dateOnly: true),
           source: serverCopy(properties: 'DTSTART;VALUE=DATE:20261121\r\n'),
         );
 
-        expect(body, contains('DTSTART;VALUE=DATE:20261119'));
+        expect(body, contains('DTSTART;VALUE=DATE:20261118'));
+        expect(body, contains('DUE;VALUE=DATE:20261119'));
         expect(body, isNot(contains('DTSTART;VALUE=DATE:20261121')));
+      });
+
+      test('equal dates are separated across a leap day', () async {
+        final body = await updatedBody(
+          task(
+            dueAt: DateTime.utc(2028, 3),
+            dateOnly: true,
+            rrule: 'FREQ=DAILY',
+          ),
+          source: serverCopy(properties: 'DTSTART;VALUE=DATE:20280301\r\n'),
+        );
+        expect(body, contains('DTSTART;VALUE=DATE:20280229\r\n'));
+        expect(body, contains('DUE;VALUE=DATE:20280301\r\n'));
+      });
+
+      test('a bare start date is explicitly marked DATE on the wire', () async {
+        final body = await updatedBody(
+          task(dueAt: DateTime.utc(2026, 11, 25), dateOnly: true),
+          source: serverCopy(properties: 'DTSTART;X-NOTE=ok:20261121\r\n'),
+        );
+        expect(body, contains('DTSTART;X-NOTE=ok;VALUE=DATE:20261121\r\n'));
+        expect(body, contains('DUE;VALUE=DATE:20261125\r\n'));
+      });
+
+      test(
+        'a second occurrence of a repeated hour keeps its UTC instant',
+        () async {
+          final body = await writtenBody(
+            task(dueAt: DateTime.utc(2027, 4, 3, 16, 30), rrule: 'FREQ=DAILY'),
+            localTimeZoneId: 'Australia/Sydney',
+          );
+          expect(body, contains('DTSTART:20270403T162959Z\r\n'));
+          expect(body, contains('DUE:20270403T163000Z\r\n'));
+        },
+      );
+
+      test('a valid UTC start keeps its parameters and a UTC due', () async {
+        const start = 'DTSTART;X-ORIGINAL=keep:20261121T005959Z\r\n';
+        final body = await updatedBody(
+          task(dueAt: DateTime.utc(2026, 11, 21, 1), rrule: 'FREQ=DAILY'),
+          source: serverCopy(properties: start),
+        );
+        expect(body, contains(start));
+        expect(body, contains('DUE:20261121T010000Z\r\n'));
+      });
+
+      test(
+        'floating times retain their wall clock and floating UNTIL',
+        () async {
+          final body = await updatedBody(
+            task(
+              dueAt: DateTime(2026, 11, 21, 9).toUtc(),
+              rrule: 'UNTIL=20261231;FREQ=DAILY',
+            ),
+            source: serverCopy(
+              properties: 'DTSTART:20261121T080000\r\nDUE:20261121T090000\r\n',
+            ),
+          );
+          expect(body, contains('DTSTART:20261121T080000\r\n'));
+          expect(body, contains('DUE:20261121T090000\r\n'));
+          expect(body, contains('RRULE:FREQ=DAILY;UNTIL=20261231T235959\r\n'));
+        },
+      );
+
+      test(
+        'a later Tokyo clock can still be earlier than a Perth due',
+        () async {
+          const start = 'DTSTART;TZID=Asia/Tokyo:20261121T093000\r\n';
+          final body = await updatedBody(
+            task(
+              dueAt: DateTime.utc(2026, 11, 21, 1),
+              rrule: 'UNTIL=20261231;FREQ=DAILY',
+            ),
+            source: serverCopy(properties: start),
+          );
+          expect(body, contains(start));
+          expect(body, contains('DUE;TZID=Australia/Perth:20261121T090000'));
+          expect(body, contains('RRULE:FREQ=DAILY;UNTIL=20261231T145959Z'));
+          expect(body, contains('TZID:Asia/Tokyo\r\n'));
+        },
+      );
+
+      for (final time in ['010000', '013000']) {
+        test('London $time is not strictly before 09:00 Perth', () async {
+          final body = await updatedBody(
+            task(dueAt: DateTime.utc(2026, 11, 21, 1, 0, 0, 900)),
+            source: serverCopy(
+              properties: 'DTSTART;TZID=Europe/London:20261121T$time\r\n',
+            ),
+          );
+          expect(
+            body,
+            contains('DTSTART;TZID=Australia/Perth:20261121T085959'),
+          );
+          expect(body, contains('DUE;TZID=Australia/Perth:20261121T090000'));
+        });
+      }
+
+      test('a generated start skips the spring clock gap', () async {
+        final body = await writtenBody(
+          task(dueAt: DateTime.utc(2026, 3, 29, 1), rrule: 'FREQ=DAILY'),
+          localTimeZoneId: 'Europe/London',
+        );
+        expect(body, contains('DTSTART;TZID=Europe/London:20260329T005959'));
+        expect(body, contains('DUE;TZID=Europe/London:20260329T020000'));
       });
 
       test('DURATION is dropped when a due is written (never both)', () async {
@@ -417,7 +520,7 @@ void main() {
           localTimeZoneId: 'UTC',
         );
 
-        expect(body, contains('DTSTART:20261121T010000Z'));
+        expect(body, contains('DTSTART:20261121T005959Z'));
         expect(body, contains('DUE:20261121T010000Z'));
         expect(body, contains('RRULE:FREQ=DAILY'));
       });
@@ -433,7 +536,8 @@ void main() {
           source: serverCopy(),
         );
 
-        expect(body, contains('DTSTART;VALUE=DATE:20261121'));
+        expect(body, contains('DTSTART;VALUE=DATE:20261120'));
+        expect(body, contains('DUE;VALUE=DATE:20261121'));
         expect(body, contains('RRULE:FREQ=DAILY;UNTIL=20261231'));
         expect(body, isNot(contains('UNTIL=20261231T')));
       });
@@ -462,11 +566,7 @@ void main() {
             localTimeZoneId: 'UTC',
           );
 
-          // The end of 31 Dec on the device, in UTC (the test machine's zone).
-          final expected = formatFloatingDateTime(
-            DateTime(2026, 12, 31, 23, 59, 59).toUtc(),
-          );
-          expect(body, contains('UNTIL=${expected}Z'));
+          expect(body, contains('UNTIL=20261231T235959Z'));
         },
       );
 
@@ -481,7 +581,7 @@ void main() {
           source: serverCopy(),
         );
 
-        expect(body, contains('DTSTART;TZID=Australia/Perth:20261126T094000'));
+        expect(body, contains('DTSTART;TZID=Australia/Perth:20261126T093959'));
         expect(body, contains('UNTIL=20261225T155959Z'));
       });
 
@@ -495,9 +595,35 @@ void main() {
           source: serverCopy(),
         );
 
+        expect(body, contains('DTSTART;VALUE=DATE:20261119'));
         expect(body, contains('UNTIL=20261225'));
         expect(body, isNot(contains('UNTIL=20261225T')));
       });
+
+      test('a DATE start filters clock parts even without UNTIL', () async {
+        final body = await updatedBody(
+          task(rrule: 'BYHOUR=9;INTERVAL=2;BYSECOND=1;FREQ=DAILY;BYMINUTE=30'),
+          source: serverCopy(properties: 'DTSTART;VALUE=DATE:20261217\r\n'),
+        );
+        expect(body, contains('RRULE:FREQ=DAILY;INTERVAL=2\r\n'));
+        expect(body, isNot(contains('BYHOUR')));
+      });
+
+      test(
+        'a multi-day weekly repeat keeps its selected due weekday',
+        () async {
+          final body = await writtenBody(
+            task(
+              dueAt: DateTime.utc(2026, 12, 18),
+              dateOnly: true,
+              rrule: 'BYDAY=MO,FR;FREQ=WEEKLY;COUNT=4',
+            ),
+          );
+          expect(body, contains('DTSTART;VALUE=DATE:20261211\r\n'));
+          expect(body, contains('DUE;VALUE=DATE:20261218\r\n'));
+          expect(body, contains('RRULE:FREQ=WEEKLY;BYDAY=MO,FR;COUNT=4\r\n'));
+        },
+      );
 
       test("the server's VTIMEZONE is kept and not duplicated", () async {
         const zone =

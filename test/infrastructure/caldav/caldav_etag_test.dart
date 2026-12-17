@@ -81,6 +81,118 @@ void main() {
     password: 'secret',
   );
 
+  for (final (reason, properties) in [
+    ('invalid date', 'DTSTART;VALUE=DATE:20260230'),
+    ('ambiguous dates', 'DTSTART:20260101T080000Z\r\nDTSTART:20260101T090000Z'),
+    ('unresolved zone', 'DTSTART;TZID=Unknown/City:20261217T090000'),
+    ('inconsistent type', 'DTSTART;VALUE=DATE:20261217T090000Z'),
+    ('exception', 'DTSTART:20261217T090000Z\r\nEXDATE:20261218T090000Z'),
+    (
+      'alarm',
+      'DTSTART:20261217T090000Z\r\nBEGIN:VALARM\r\n'
+          'ACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM',
+    ),
+  ]) {
+    test('a start with $reason cannot be silently replaced', () async {
+      final result = await update(
+        edit.copyWith(
+          sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+            'END:VTODO',
+            '$properties\r\nEND:VTODO',
+          ),
+          dueAt: DateTime.utc(2026, 12, 17, 9),
+          recurrenceRule: 'FREQ=DAILY',
+        ),
+      );
+      expect(requests, isEmpty);
+      expect((result as Failure<Task>).error, invalidTaskSchedule);
+    });
+  }
+
+  test(
+    'a strong PUT stores the normalized rule and preserves the next edit',
+    () async {
+      respond = (_) => http.Response('', 204, headers: {'etag': '"new"'});
+      final result = await update(
+        edit.copyWith(
+          dueAt: DateTime.utc(2026, 12, 17),
+          dueIsDateOnly: true,
+          recurrenceRule: 'BYHOUR=9;COUNT=3;FREQ=DAILY',
+        ),
+      );
+      final saved = (result as Success<Task>).value;
+      expect(saved.recurrenceRule, 'FREQ=DAILY;COUNT=3');
+      expect(saved.sourceCalendarData, contains('DTSTART;VALUE=DATE:20261216'));
+      final second = await update(saved.copyWith(title: 'Renamed'));
+      expect(second, isA<Success<Task>>());
+      expect(requests.last.body, contains('DTSTART;VALUE=DATE:20261216'));
+      expect(requests.last.body, contains('DUE;VALUE=DATE:20261217'));
+      expect(requests.last.body, contains('RRULE:FREQ=DAILY;COUNT=3'));
+    },
+  );
+
+  test('a repeated local hour round-trips as the first occurrence', () async {
+    respond = (request) {
+      if (request.method == 'PUT') {
+        return http.Response('', 204, headers: {'etag': '"new"'});
+      }
+      return http.Response('''
+<multistatus xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <response><href>/tasks/task.ics</href><propstat><prop><getetag>"fold"</getetag>
+    <c:calendar-data>BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:task
+SUMMARY:Recurring
+DTSTART;TZID=Australia/Sydney:20270404T022959
+DUE;TZID=Australia/Sydney:20270404T023000
+RRULE:COUNT=3;FREQ=DAILY
+END:VTODO
+END:VCALENDAR</c:calendar-data>
+  </prop><status>HTTP/1.1 200 OK</status></propstat></response>
+</multistatus>''', 207);
+    };
+    final original = (await load() as Success<List<Task>>).value.single;
+    expect(original.dueAt, DateTime.utc(2027, 4, 3, 15, 30));
+    final saved = (await update(
+      original.copyWith(title: 'Renamed'),
+    ) as Success<Task>).value;
+    expect(
+      saved.sourceCalendarData,
+      contains('DTSTART;TZID=Australia/Sydney:20270404T022959'),
+    );
+    expect(saved.recurrenceRule, 'FREQ=DAILY;COUNT=3');
+    expect(saved.dueAt, original.dueAt);
+  });
+
+  test('a verified rule can change order but not its count', () async {
+    final repeat = edit.copyWith(
+      repeatStartDate: DateTime.utc(2026, 12, 17),
+      recurrenceRule: 'FREQ=DAILY;INTERVAL=2;COUNT=4',
+    );
+    for (final count in [4, 5]) {
+      requests.clear();
+      respond = (request) {
+        if (request.method == 'PUT') return http.Response('', 204);
+        final body = requests.first.body.replaceFirst(
+          'FREQ=DAILY;INTERVAL=2;COUNT=4',
+          'COUNT=$count;FREQ=DAILY;INTERVAL=2',
+        );
+        return http.Response.bytes(
+          utf8.encode(body),
+          200,
+          headers: {'content-type': 'text/calendar', 'etag': '"changed"'},
+        );
+      };
+      final result = await update(repeat);
+      expect(requests.map((r) => r.method), ['PUT', 'GET']);
+      if (count == 4) {
+        expect((result as Success<Task>).value.etag, '"changed"');
+      } else {
+        expect((result as Failure<Task>).error.code, AppErrorCode.syncConflict);
+      }
+    }
+  });
+
   test('strong PUT ETags are stored with the exact submitted body', () async {
     respond = (_) => http.Response('', 201, headers: {'etag': '"new"'});
     final created = (await create() as Success<Task>).value;

@@ -2124,6 +2124,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       context: context,
       builder: (context) => _RepeatPickerDialog(
         taskTitle: task.title,
+        sourceTask: task,
         initialValue: task.recurrenceRule,
         startDate: task.dueAt == null
             ? editableRepeatStart(
@@ -3971,6 +3972,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
       context: context,
       builder: (context) => _RepeatPickerDialog(
         taskTitle: _typedDue?.title ?? _titleController.text.trim(),
+        sourceTask: widget.initialTask,
         initialValue: _recurrenceRule,
         startDate: _dueAt == null
             ? _repeatStartDate ??
@@ -4161,6 +4163,7 @@ class _TaskEditorDialogState extends State<_TaskEditorDialog> {
         ? 'Repeat'
         : _recurrenceSummary(
             recurrenceRule,
+            sourceTask: widget.initialTask,
             fallback: 'Repeat',
             dateTimeFormatter: widget.dateTimeFormatter,
           );
@@ -5434,20 +5437,20 @@ class _RepeatPickerDialog extends StatefulWidget {
   const _RepeatPickerDialog({
     required this.taskTitle,
     required this.dateTimeFormatter,
+    required this.sourceTask,
     this.initialValue,
     this.dueWeekday,
     this.startDate,
   });
 
   final String taskTitle;
+  final Task? sourceTask;
   final String? initialValue;
 
   /// Formats the end date, so it reads like every other date in the app.
   final AppDateTimeFormatter dateTimeFormatter;
 
-  /// The weekday the task is due (`DateTime.weekday`, 1 = Monday), or null with
-  /// no due date. A weekly repeat with no days chosen yet starts on this day, so
-  /// "Weekly" on a Friday task repeats on Fridays.
+  /// Fallback weekday for a weekly repeat with no explicit start.
   final int? dueWeekday;
   final DateTime? startDate;
 
@@ -5509,16 +5512,19 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       );
     }
     if (_weekdays.isEmpty) {
-      final dueWeekday = widget.dueWeekday ?? _startDate?.weekday;
+      final weekday =
+          _startDate?.weekday ??
+          repeatStartWeekday(widget.sourceTask) ??
+          widget.dueWeekday;
       _weekdays.add(
-        dueWeekday != null && dueWeekday >= 1 && dueWeekday <= 7
-            ? _canonicalWeekdayOrder[dueWeekday - 1]
+        weekday != null && weekday >= 1 && weekday <= 7
+            ? _canonicalWeekdayOrder[weekday - 1]
             : 'MO',
       );
     }
     final until = parts['UNTIL'];
     if (until != null) {
-      _endDate = _parseUntilDate(until);
+      _endDate = repeatEndDay(until, task: widget.sourceTask);
       if (_endDate != null) {
         _repeatEnd = _RepeatEnd.onDate;
       }
@@ -5622,8 +5628,7 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
     return switch (_repeatEnd) {
       _RepeatEnd.never => true,
       _RepeatEnd.onDate => _endDate != null &&
-          (_firstDay == null ||
-              !DateUtils.dateOnly(_firstDay!).isAfter(_endDate!)),
+          (_firstDay == null || !_firstDay!.isAfter(_endDate!)),
       _RepeatEnd.after =>
         _positiveRuleNumber(_occurrenceController.text) != null,
     };
@@ -5658,7 +5663,7 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
 
   Future<void> _pickEndDate() async {
     final now = DateUtils.dateOnly(_firstDay ?? DateTime.now());
-    final initial = _endDate ?? now;
+    final initial = DateUtils.dateOnly(_endDate ?? now);
     final selected = await showDatePicker(
       context: context,
       initialDate: initial.isBefore(now) ? now : initial,
@@ -5666,7 +5671,9 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       lastDate: DateTime(math.max(now.year + 20, initial.year), 12, 31),
     );
     if (selected != null && mounted) {
-      setState(() => _endDate = DateUtils.dateOnly(selected));
+      setState(() {
+        _endDate = DateTime.utc(selected.year, selected.month, selected.day);
+      });
     }
   }
 
@@ -5690,9 +5697,7 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       case _RepeatEnd.never:
         break;
       case _RepeatEnd.onDate:
-        // A bare calendar date: the last day the user chose, in their own
-        // day. Sync turns it into the matching RFC 5545 UNTIL for the task
-        // (a DATE, or the end of that local day in UTC).
+        // Sync interprets this inclusive date in the series' start zone.
         final date = _endDate!;
         parts.add(
           'UNTIL=${date.year.toString().padLeft(4, '0')}'
@@ -5713,9 +5718,9 @@ Map<String, String> _parseRecurrenceRule(String? rule) {
     return const {};
   }
   return {
-    for (final part in rule.split(';'))
+    for (final part in rule.toUpperCase().split(';'))
       if (part.contains('='))
-        part.substring(0, part.indexOf('=')).toUpperCase(): part.substring(
+        part.substring(0, part.indexOf('=')): part.substring(
           part.indexOf('=') + 1,
         ),
   };
@@ -5726,37 +5731,8 @@ int? _positiveRuleNumber(String? value) {
   return parsed != null && parsed >= 1 ? parsed : null;
 }
 
-DateTime? _parseUntilDate(String value) {
-  // A UTC UNTIL (what servers and other apps send for a timed repeat) is an
-  // instant: the day it falls on here is the one to show.
-  final utc = RegExp(r'^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$')
-      .firstMatch(value.trim());
-  if (utc != null) {
-    final local = DateTime.utc(
-      int.parse(utc.group(1)!),
-      int.parse(utc.group(2)!),
-      int.parse(utc.group(3)!),
-      int.parse(utc.group(4)!),
-      int.parse(utc.group(5)!),
-      int.parse(utc.group(6)!),
-    ).toLocal();
-    return DateTime(local.year, local.month, local.day);
-  }
-  final digits = value.replaceAll(RegExp('[^0-9]'), '');
-  if (digits.length < 8) {
-    return null;
-  }
-  final year = int.tryParse(digits.substring(0, 4));
-  final month = int.tryParse(digits.substring(4, 6));
-  final day = int.tryParse(digits.substring(6, 8));
-  if (year == null || month == null || day == null) {
-    return null;
-  }
-  final date = DateTime(year, month, day);
-  return date.year == year && date.month == month && date.day == day
-      ? date
-      : null;
-}
+String _formatRepeatEnd(DateTime day, AppDateTimeFormatter formatter) =>
+    formatter.formatNumericDate(formatter.dueInstant(day, dateOnly: true));
 
 const _weekdayAbbreviations = <String, String>{
   'MO': 'Mon',
@@ -5774,6 +5750,7 @@ const _weekdayAbbreviations = <String, String>{
 /// announces for the repeat chip, so it is the whole rule, not a shortened one.
 String _recurrenceSummary(
   String recurrenceRule, {
+  required Task? sourceTask,
   required String fallback,
   required AppDateTimeFormatter dateTimeFormatter,
   bool sentence = false,
@@ -5812,10 +5789,10 @@ String _recurrenceSummary(
   }
 
   final until = parts['UNTIL'];
-  final lastDay = until == null ? null : _parseUntilDate(until);
+  final lastDay = until == null ? null : repeatEndDay(until, task: sourceTask);
   final count = _positiveRuleNumber(parts['COUNT']);
   if (lastDay != null) {
-    buffer.write(' until ${dateTimeFormatter.formatNumericDate(lastDay)}');
+    buffer.write(' until ${_formatRepeatEnd(lastDay, dateTimeFormatter)}');
   } else if (count != null) {
     buffer.write(' for $count ${count == 1 ? 'occurrence' : 'occurrences'}');
   }
@@ -7269,7 +7246,7 @@ class _RepeatDetails extends StatelessWidget {
                   child: Text(
                     endDate == null
                         ? 'Choose date'
-                        : dateTimeFormatter.formatNumericDate(endDate!),
+                        : _formatRepeatEnd(endDate!, dateTimeFormatter),
                   ),
                 ),
               if (repeatEnd == _RepeatEnd.after) ...[
@@ -18049,6 +18026,7 @@ class _TaskRow extends StatelessWidget {
   String _recurrenceTooltip(String recurrenceRule) {
     return _recurrenceSummary(
       recurrenceRule,
+      sourceTask: task,
       fallback: 'Repeats',
       dateTimeFormatter: dateTimeFormatter,
       sentence: true,
@@ -18145,8 +18123,8 @@ Future<void> _compareTaskVersions({
           Text('Reminder ${dateTimeFormatter.formatHumanDateTime(reminder)}'),
         if (version.priority != null)
           Text('Priority ${_priorityLabel(version.priority)}'),
-        if (version.recurrenceRule case final rule?)
-          Text(_taskRecurrenceText(rule, dateTimeFormatter)),
+        if (version.recurrenceRule != null)
+          Text(_taskRecurrenceText(version, dateTimeFormatter)),
         if (version.repeatStartDate case final start?)
           Text('Starts ${dateTimeFormatter.formatRepeatStart(start)}'),
       ],
@@ -18226,8 +18204,13 @@ String _formatTaskDue(Task task, AppDateTimeFormatter formatter) {
       : formatter.formatHumanDateTime(due);
 }
 
-String _taskRecurrenceText(String rule, AppDateTimeFormatter formatter) =>
-    _recurrenceSummary(rule, fallback: 'Repeats', dateTimeFormatter: formatter);
+String _taskRecurrenceText(Task task, AppDateTimeFormatter formatter) =>
+    _recurrenceSummary(
+      task.recurrenceRule!,
+      sourceTask: task,
+      fallback: 'Repeats',
+      dateTimeFormatter: formatter,
+    );
 
 String _priorityLabel(int? priority) {
   if (priority == null || priority <= 0) return 'None';
@@ -20253,10 +20236,7 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                   label: 'Repeat',
                   value: task.recurrenceRule == null
                       ? 'Does not repeat'
-                      : _taskRecurrenceText(
-                          task.recurrenceRule!,
-                          dateTimeFormatter,
-                        ),
+                      : _taskRecurrenceText(task, dateTimeFormatter),
                   valueMaxLines: 4,
                   isEmpty: task.recurrenceRule == null,
                   onPressed: () async {

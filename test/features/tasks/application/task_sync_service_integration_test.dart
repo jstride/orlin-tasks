@@ -118,6 +118,42 @@ void main() {
     },
   );
 
+  test('an ambiguous repeat stays local while a valid repeat syncs', () async {
+    final fixture = await demoAccount();
+    final due = DateTime.utc(2026, 12, 17, 1);
+    for (final uid in ['invalid', 'valid']) {
+      await harness.taskRepository.createTask(
+        _localTask(
+          localId: uid,
+          accountId: fixture.account.accountId,
+          collectionId: fixture.collection.collectionId,
+          uid: uid,
+          title: uid,
+          now: DateTime.utc(2026, 12, 13),
+          dueAt: due,
+          recurrenceRule: uid == 'invalid'
+              ? 'FREQ=DAILY;UNTIL=20261231;COUNT=3'
+              : 'UNTIL=20261231;FREQ=DAILY',
+        ),
+      );
+    }
+    final sync = await harness.syncService.syncAccount(fixture.account);
+    final summary = (sync as Success<TaskSyncSummary>).value;
+    expect(summary.rejected.single.message, invalidTaskSchedule.message);
+    expect(summary.pushedChanges, 1);
+    expect(fixture.remoteCollection.objects.keys, ['valid.ics']);
+    final tasks = await harness.taskRepository.loadTasks();
+    final rejected = _taskByUid(tasks, 'invalid');
+    expect(rejected.syncStatus, TaskSyncStatus.syncError);
+    expect(rejected.recurrenceRule, 'FREQ=DAILY;UNTIL=20261231;COUNT=3');
+    final saved = _taskByUid(tasks, 'valid');
+    expect(saved.recurrenceRule, 'FREQ=DAILY;UNTIL=20261231T155959Z');
+    expect(saved.dueAt, due);
+    final next = await harness.syncService.syncAccount(fixture.account);
+    expect((next as Success<TaskSyncSummary>).value.pushedChanges, 0);
+    expect(fixture.remoteCollection.objects.keys, ['valid.ics']);
+  });
+
   test(
     'an earlier server clock or missing LAST-MODIFIED cannot hide a new ETag',
     () async {

@@ -22,8 +22,8 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
 
-Phase 1 is implemented and tested locally. The same changes also covered
-C09, C19, C22 and R14. Start Phase 2 with C06–C08. Live checks are tracked
+Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
+checks for C06–C08. Next are C10 and R08. Live checks are tracked
 [separately](#verification).
 
 For each remaining change, reproduce the case in a regression test,
@@ -87,18 +87,19 @@ at the review baseline unless a different file is named.
       [Serialization tests](../test/infrastructure/caldav/caldav_compliance_test.dart),
       [sync tests][sync] and [picker tests][widget] cover first save and repair.
       [RFC 5545 §3.8.2.4](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.2.4).
-- [ ] **C07 — Require DUE to follow DTSTART strictly.** The writer copies
-      `DUE` into `DTSTART` for new repeats and incompatible starts. Preserve
-      valid starts, enforce matching value types and UTC/local forms, and
-      compare instants across time zones. Test equal, reversed and mixed-type
-      values locally even if a server accepts them. Lines 1530–1542.
+- [x] **C07 — Require DUE to follow DTSTART strictly.** The
+      [writer](../lib/infrastructure/caldav/icalendar_schedule.dart) preserves
+      compatible starts and keeps the deadline fixed. [Calendar tests](../test/infrastructure/caldav/caldav_compliance_test.dart)
+      cover equal, reversed and mixed values, leap days, different zones and
+      clock changes. [Upload tests](../test/infrastructure/caldav/caldav_etag_test.dart)
+      check that a repair cannot silently move a start-relative alarm or exception.
       [RFC 5545 §3.8.2.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.2.3).
-- [ ] **C08 — Derive recurrence rules from the actual start.** The writer
-      now uses `DTSTART` for `UNTIL`, including start-only tasks.
-      A DATE start needs a DATE end, floating needs floating, and UTC or zoned
-      needs UTC. Read any rule-part order, write `FREQ` first and exclude
-      `BYHOUR`, `BYMINUTE` and `BYSECOND` for DATE starts. Lines 1546–1556 and
-      [normalisation](../lib/infrastructure/caldav/icalendar_rules.dart#L111).
+- [x] **C08 — Derive recurrence rules from the actual start.** The
+      [rule tests](../test/infrastructure/caldav/recurrence_rule_test.dart)
+      cover reordered parts, `FREQ` first, removal of clock selectors from
+      DATE rules and all four start forms for `UNTIL`. [Picker tests][widget]
+      check weekday defaults and end dates in the start zone. [Sync tests][sync]
+      check that a rejected rule leaves other queued tasks free to upload.
       [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10),
       [verified erratum 4414](https://www.rfc-editor.org/rfc/inline-errata/rfc5545.html).
 - [x] **C09 — Write task properties before child components.** Round-trip
@@ -376,8 +377,9 @@ and a local WebDAV test server. No live accounts were changed.
       with realistic hrefs, property statuses, partial failures and redirects.
       The test transport maps one HTTPS origin to loopback. [Request tests][request]
       exercise the redirect policy without contacting a live server.
-- [ ] Replace [date expectations](../test/infrastructure/caldav/caldav_compliance_test.dart#L308)
-      that accept equal starts and dues, and URL assertions based on UIDs.
+- [x] Replace [date expectations](../test/infrastructure/caldav/caldav_compliance_test.dart)
+      that accepted equal starts and deadlines.
+- [ ] Replace URL assertions based on UIDs.
       [Cache tests][cache] now expect the changed ETag to win on clean rows.
 - [ ] Extend [sync integration tests](../test/features/tasks/application/task_sync_service_integration_test.dart)
       with interrupted uploads, concurrent edits, rejected deletes, offline
@@ -405,6 +407,11 @@ the updated build. Use disposable tasks.
       **Starts Yesterday**, **Starts Tomorrow** and a later date. Confirm the first
       instance and repeat in Betterbird and iOS Reminders. Reopen and save
       Repeat on an older unanchored task and check the same result.
+- [ ] Create a timed daily repeat due at 09:00 and an all-day weekly repeat
+      due on Friday. Set an end date. Check the first and last deadlines,
+      the weekday after completing an occurrence and the displayed times in
+      Betterbird and iOS Reminders. Rename and sync twice. Check a monthly
+      deadline on the first of the month across February as well.
 - [ ] Defer a conflict, restart and sync. Open **Review task** from the
       cloud, compare both versions, resolve and confirm the count clears.
 - [ ] Complete the same task independently in both apps, then sync. Confirm
@@ -425,7 +432,7 @@ the updated build. Use disposable tasks.
 ## Done
 
 Earlier write-side review, retained as implementation history. The open
-checklists above cover remaining cases, especially C07–C08, C13–C18 and
+checklists above cover remaining cases, especially C13–C18 and
 R09 and R18. The last entry supersedes the earlier UTC-only policy.
 
 - [x] **`DUE;TZID=…` was written with no `VTIMEZONE`** (RFC 5545 §3.2.19
@@ -444,12 +451,11 @@ R09 and R18. The last entry supersedes the earlier UTC-only policy.
 - [x] **`DUE` beside a `DTSTART` of another kind or later than it** (RFC 5545
       §3.8.2.3). Orlin re-sent the server's `DTSTART` untouched, so an all-day
       start from Betterbird plus a timed due set in Orlin was invalid. The
-      `DTSTART` is now kept only while consistent with the due, else replaced by
-      it. `DURATION` is dropped when a due is written.
+      writer now enforces C07 and drops `DURATION` when a due is written.
 - [x] **A repeating task was written without `DTSTART`** (required with `RRULE`,
-      §3.8.2.4). It now gets one, equal to the due.
-- [x] **`UNTIL` of the wrong kind** (§3.3.10). The repeat picker writes a UTC
-      `UNTIL`, invalid beside a date-only due; it is now matched to the start.
+      §3.8.2.4). See C06 and C07 for repeats with and without a deadline.
+- [x] **`UNTIL` of the wrong kind** (§3.3.10). See C08 for the current
+      rules based on the start.
 - [x] **Reminders showed as "Custom" in Betterbird.** Orlin wrote every reminder
       as an absolute date and time. With a timed due it now writes an offset
       from the due (`TRIGGER;RELATED=END:-PT15M`), so other apps name it ("at

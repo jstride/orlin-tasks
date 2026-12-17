@@ -740,12 +740,12 @@ What Orlin writes must be valid iCalendar (RFC 5545) that any CalDAV client can
 read. These rules are covered by `test/infrastructure/caldav/`.
 
 - **A `TZID` needs its `VTIMEZONE`.** RFC 5545 §3.2.19 requires a `VTIMEZONE`
-  component in the same calendar object for every `TZID` used. Every timed due
-  is written as `DUE;TZID=Australia/Perth:20261120T080000` in the device's zone,
-  and its object includes a `VTIMEZONE` generated from the time-zone database
-  (`lib/infrastructure/caldav/icalendar_timezone.dart`). A UTC time is not used
-  because Apple Reminders labels it "GMT" and shows the wrong clock time; a zone
-  also keeps a repeat's 8am at 8am across daylight saving.
+  component in the same calendar object for every `TZID` used. Orlin defaults
+  to the device zone for new timed deadlines, such as
+  `DUE;TZID=Australia/Perth:20261120T080000`. A named zone keeps 8am at 8am
+  across daylight saving. The writer retains supplied zone definitions and
+  adds missing known definitions for both the start and deadline. Existing
+  UTC and floating starts keep their corresponding deadline forms.
 - **Zone must be one the database knows.** Dart does not expose the device's
   IANA id, so `device_time_zone.dart` infers it in pure Dart (no plugin): the
   zones whose UTC offsets match the device's over the next few years, daylight
@@ -778,22 +778,38 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   and the writer emits `DTSTART;VALUE=DATE` without adding `DUE`. Timed
   starts stay in the source. A missing start blocks that upload until the
   user saves a start in Repeat. Other queued tasks can still sync.
-- **Deadlines must follow starts.** RFC 5545 §3.8.2.3 requires compatible
-  value types and a strictly later deadline. The existing fallback for a
-  task with a deadline can still write equal values. C07 tracks this gap.
+- **Deadlines follow starts strictly** (RFC 5545 §3.8.2.3).
+  [CalendarSchedule](../lib/infrastructure/caldav/icalendar_schedule.dart)
+  compares calendar days, floating clocks or instants at whole-second
+  precision. It preserves an earlier compatible start, including its
+  parameters. A non-repeating task with only a deadline needs no start.
   Writing `DUE` excludes `DURATION`.
+- **Orlin keeps the chosen deadline.** For a new repeat with a deadline
+  or a simple start that needs repair, Orlin normally uses the preceding
+  second for a time or the preceding day for a date. A weekly rule uses an
+  earlier selected weekday, preserving the due weekday when selected. A
+  Friday all-day repeat due on 18 December can start on 11 December.
+  This is an Orlin default. Recurrence limits apply to starts, so a final
+  deadline can fall after the last permitted start. The client checklist
+  covers this distinction and month boundaries.
+- **Unsafe repairs stay local.** Orlin sets aside ambiguous schedules,
+  including a change of start that could move a relative alarm or break a
+  recurrence exception. The local edit stays available for correction and
+  the other queued tasks can sync. Existing data is checked on upload.
 - **Plain notes and alternate representations.** The parser finds separators
   outside quoted parameters. A title edit retains the original `DESCRIPTION`
   including `ALTREP`. Changing the note removes the old alternate rendering.
   Cache version 3 repairs a known Betterbird HTML prefix only on clean rows
   confirmed by the saved component and UID. The original source and ETag
   stay intact and this repair queues no upload.
-- **`UNTIL` matches the start (§3.3.10).** A date-only start takes a `DATE`
-  `UNTIL`; a UTC or zoned start takes a UTC one. The repeat picker stores the
-  last day the user chose as a bare date (`UNTIL=20261225`). Sync turns it into
-  a `DATE`, or into the end of that day in the task's zone (else the device's)
-  expressed in UTC, so other apps show the same last day. Reading a UTC `UNTIL`
-  back, the picker shows the day it falls on locally.
+- **Recurrence follows the actual start** (§3.3.10). Read rule parts in
+  any order and write `FREQ` first. A `DATE` start excludes `BYHOUR`,
+  `BYMINUTE` and `BYSECOND`. The picker supplies a last day such as
+  `UNTIL=20261225`. A date-only start keeps that day. Floating times use
+  23:59:59 with no zone. UTC and named-zone starts use the end of that
+  day in the start zone, expressed in UTC. The picker and summary convert
+  back in the same zone. A missing weekly `BYDAY` defaults to the start
+  weekday when available.
 - **Select one VTODO and preserve its siblings.** A fresh read selects the
   master regardless of order, or the first override when there is no master.
   The cache keeps the selected position in `source_todo_index` alongside

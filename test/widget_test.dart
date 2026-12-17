@@ -11709,13 +11709,14 @@ void main() {
     });
   }
 
-  // A weekly repeat follows the day the task is due, not a fixed Monday. The
+  // A weekly repeat follows the start, falling back to the due day. The
   // due is in the past on purpose (so the task is listed as overdue on Today):
   // only its weekday matters here.
   for (final scenario in [
     (
       name: 'a date-only Friday due',
       due: DateTime.utc(2026, 11, 20),
+      start: null,
       dateOnly: true,
       rule: 'FREQ=WEEKLY;BYDAY=FR',
       label: 'Every week on Fri',
@@ -11723,6 +11724,7 @@ void main() {
     (
       name: 'a timed Thursday due',
       due: DateTime(2026, 11, 19, 13).toUtc(),
+      start: null,
       dateOnly: false,
       rule: 'FREQ=WEEKLY;BYDAY=TH',
       label: 'Every week on Thu',
@@ -11730,9 +11732,18 @@ void main() {
     (
       name: 'a date-only Sunday due',
       due: DateTime.utc(2026, 11, 15),
+      start: null,
       dateOnly: true,
       rule: 'FREQ=WEEKLY;BYDAY=SU',
       label: 'Every week on Sun',
+    ),
+    (
+      name: 'an earlier Thursday start before a Friday due',
+      due: DateTime.utc(2026, 11, 20),
+      start: '20261119',
+      dateOnly: true,
+      rule: 'FREQ=WEEKLY;BYDAY=TH',
+      label: 'Every week on Thu',
     ),
   ]) {
     testWidgets('weekly repeat defaults to the weekday of ${scenario.name}', (
@@ -11776,6 +11787,13 @@ void main() {
             status: TaskStatus.needsAction,
             dueAt: scenario.due,
             dueIsDateOnly: scenario.dateOnly,
+            recurrenceRule: scenario.start == null ? null : 'FREQ=WEEKLY',
+            sourceCalendarData: scenario.start == null
+                ? null
+                : 'BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\n'
+                      'DTSTART;VALUE=DATE:${scenario.start}\r\n'
+                      'DUE;VALUE=DATE:20261120\r\nRRULE:FREQ=WEEKLY\r\n'
+                      'END:VTODO\r\nEND:VCALENDAR\r\n',
             createdAt: now,
             updatedAt: now,
             syncStatus: TaskSyncStatus.synced,
@@ -11807,8 +11825,10 @@ void main() {
             .last,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Weekly'));
-      await tester.pumpAndSettle();
+      if (scenario.start == null) {
+        await tester.tap(find.text('Weekly'));
+        await tester.pumpAndSettle();
+      }
       await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
       await tester.pumpAndSettle();
 
@@ -11820,7 +11840,7 @@ void main() {
     });
   }
 
-  testWidgets('the repeat label includes the weekdays and the last day', (
+  testWidgets('repeat label and picker use the last day in the start zone', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -11842,6 +11862,13 @@ void main() {
       updatedAt: now,
     );
     await accountRepository.saveAccount(account);
+    await DateTimePreferencesRepository(database: database).savePreferences(
+      const AppDateTimePreferences(
+        timeZone: AppTimeZonePreference.utc,
+        dateFormat: AppDateFormatPreference.iso,
+      ),
+    );
+    const rule = 'byday=mo,th;until=20261225T075959Z;freq=weekly';
     await taskRepository.saveRemoteSnapshot(
       collections: [
         TaskCollection(
@@ -11859,9 +11886,13 @@ void main() {
           uid: 'task-until@example.com',
           title: 'Ends on a date',
           status: TaskStatus.needsAction,
-          dueAt: DateTime.utc(2026, 11, 20),
-          dueIsDateOnly: true,
-          recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=20261225',
+          dueAt: DateTime.utc(2026, 11, 20, 17),
+          recurrenceRule: rule,
+          sourceCalendarData:
+              'BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\n'
+              'DTSTART;TZID=America/Los_Angeles:20261119T180000\r\n'
+              'DUE:20261120T170000Z\r\nRRULE:$rule\r\n'
+              'END:VTODO\r\nEND:VCALENDAR\r\n',
           createdAt: now,
           updatedAt: now,
           syncStatus: TaskSyncStatus.synced,
@@ -11892,7 +11923,10 @@ void main() {
       find.textContaining('Every week on Mon, Thu until '),
       findsOneWidget,
     );
-    expect(find.textContaining('2026'), findsWidgets);
+    expect(
+      find.text('Every week on Mon, Thu until 2026-12-24'),
+      findsOneWidget,
+    );
 
     // The card wraps the sentence instead of cutting it off with an ellipsis.
     final label = tester.renderObject<RenderParagraph>(
