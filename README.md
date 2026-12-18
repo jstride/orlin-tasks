@@ -40,6 +40,8 @@ Thunderbird, Apple Reminders and Nextcloud Tasks.
 - Due dates (date-only or timed) and on-device reminders
 - Repeating tasks with a suggested due date for compatibility with Apple
   Reminders. Existing undated repeats stay undated until you schedule them.
+  Completing a supported repeat keeps the finished occurrence in Completed
+  and moves the active task to its next date, even offline.
 - Quick add with natural-language dates, for example `Call Ada tomorrow 9am`
   (English only; parsed entirely on the device)
 - Manual sync and a configurable periodic refresh

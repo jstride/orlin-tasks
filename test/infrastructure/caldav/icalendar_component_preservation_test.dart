@@ -398,6 +398,79 @@ END:VTODO''');
     expect(body, contains('$properties\n$_alarm\nEND:VTODO'));
   });
 
+  test(
+    'Reminders retains a separate completed item and active series',
+    () async {
+      final active = await _editTitle('''BEGIN:VTODO
+UID:daily
+DTSTAMP:20261217T110000Z
+SUMMARY:Read a chapter
+DTSTART;VALUE=DATE:20261218
+DUE;VALUE=DATE:20261218
+RRULE:FREQ=DAILY
+END:VTODO''');
+      final history = await _editTitle('''BEGIN:VTODO
+UID:completed
+DTSTAMP:20261217T110000Z
+SUMMARY:Read a chapter
+DTSTART;VALUE=DATE:20261217
+DUE;VALUE=DATE:20261217
+STATUS:COMPLETED
+COMPLETED:20261217T110000Z
+END:VTODO''', resource: 'completed.ics');
+      expect(active.task.title, history.task.title);
+      expect(active.task.uid, isNot(history.task.uid));
+      expect(active.task.localId, isNot(history.task.localId));
+      expect(active.task.dueAt, DateTime.utc(2026, 12, 18));
+      expect(active.task.isCompleted, isFalse);
+      expect(history.task.dueAt, DateTime.utc(2026, 12, 17));
+      expect(history.task.isCompleted, isTrue);
+      // Correct the equal imported dates on write without shifting either due.
+      expect(active.body, contains('DTSTART;VALUE=DATE:20261217'));
+      expect(active.body, contains('DUE;VALUE=DATE:20261218'));
+      expect(active.body, contains('RRULE:FREQ=DAILY'));
+      expect(history.body, contains('DTSTART;VALUE=DATE:20261216'));
+      expect(history.body, contains('DUE;VALUE=DATE:20261217'));
+      expect(history.body, contains('STATUS:COMPLETED'));
+      expect(history.body, isNot(contains('RRULE:')));
+    },
+  );
+
+  test('Betterbird completion advances the displayed due without moving the master on rename', () async {
+    const schedule = '''DTSTART;VALUE=DATE:20261216
+DUE;VALUE=DATE:20261217
+RRULE:FREQ=DAILY
+EXDATE;VALUE=DATE:20261216''';
+    const completed = '''BEGIN:VTODO
+UID:daily
+DTSTAMP:20261217T110000Z
+RECURRENCE-ID;VALUE=DATE:20261216
+SUMMARY:Read a chapter
+DTSTART;VALUE=DATE:20261216
+DUE;VALUE=DATE:20261217
+STATUS:COMPLETED
+PERCENT-COMPLETE:100
+COMPLETED:20261217T110000Z
+END:VTODO''';
+    final nextDue = DateTime.utc(2026, 12, 18);
+    final (:task, :body) = await _editTitle('''BEGIN:VTODO
+UID:daily
+DTSTAMP:20261216T110000Z
+SUMMARY:Read a chapter
+$schedule
+END:VTODO
+$completed''', checkSaved: (saved) => expect(saved.dueAt, nextDue));
+    expect(task.isCompleted, isFalse);
+    expect(task.dueIsDateOnly, isTrue);
+    expect(task.dueAt, nextDue);
+    expect(task.recurrenceRule, 'FREQ=DAILY');
+    expect(body, contains('SUMMARY:Edited'));
+    expect(body, contains(schedule));
+    expect(body, contains(completed));
+    expect('BEGIN:VTODO'.allMatches(body), hasLength(2));
+    expect(body, isNot(contains('DUE;VALUE=DATE:20261218')));
+  });
+
   for (final masterFirst in [true, false]) {
     test('edits only the master when masterFirst is $masterFirst', () async {
       final (:task, :body) = await _editTitle(
@@ -512,6 +585,7 @@ END:VCALENDAR''',
 
 Future<({Task task, String body})> _editTitle(
   String todos, {
+  String resource = 'task.ics',
   bool legacyFirstOverride = false,
   Task Function(Task task)? edit,
   void Function(Task task)? checkSaved,
@@ -526,7 +600,7 @@ Future<({Task task, String body})> _editTitle(
           '''
 <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   <d:response>
-    <d:href>/tasks/task.ics</d:href>
+    <d:href>/tasks/$resource</d:href>
     <d:propstat>
       <d:prop>
         <d:getetag>"original"</d:getetag>
@@ -545,7 +619,7 @@ END:VCALENDAR]]></c:calendar-data>
         );
       }
       expect(request.method, 'PUT');
-      expect(request.url, serverUrl.resolve('tasks/task.ics'));
+      expect(request.url, serverUrl.resolve('tasks/$resource'));
       expect(request.headers['if-match'], '"original"');
       body = unfoldContentLines(request.body).join('\n');
       return http.Response('', 204, headers: {'etag': '"edited"'});

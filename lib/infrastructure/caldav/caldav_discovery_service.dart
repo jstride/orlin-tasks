@@ -12,6 +12,7 @@ import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/dav_multistatus.dart';
 import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
@@ -312,35 +313,39 @@ Task _parseTaskFromCalendarData({
       syncedAt;
   final updatedAt =
       _parseCalDavICalendarDate(properties['LAST-MODIFIED']) ?? createdAt;
-  return Task(
-    localId: localId,
-    accountId: accountId,
-    collectionId: collectionId,
-    remoteCollectionId: collectionId,
-    remoteUri: remoteUri,
-    uid: uid,
-    etag: etag,
-    title: _displayTitle(properties['SUMMARY']),
-    description: recoverBetterbirdDescription(properties['DESCRIPTION']?.value),
-    status: _parseCalDavTaskStatus(properties['STATUS']?.value),
-    dueAt: _parseCalDavICalendarDate(properties['DUE']),
-    dueIsDateOnly: _isCalDavDateOnly(properties['DUE']),
-    reminderAt: _parseCalDavReminderAt(properties),
-    recurrenceRule: properties['RRULE']?.rawValue,
-    repeatStartDate:
-        properties['RRULE'] != null &&
-            properties['DUE'] == null &&
-            _isCalDavDateOnly(properties['DTSTART'])
-        ? _parseCalDavICalendarDate(properties['DTSTART'])
-        : null,
-    priority: _parseCalDavPriority(properties['PRIORITY']?.value),
-    completedAt: _parseCalDavICalendarDate(properties['COMPLETED']),
-    createdAt: createdAt,
-    updatedAt: updatedAt,
-    lastSyncedAt: syncedAt,
-    sourceCalendarData: calendarData,
-    sourceTodoIndex: source.todoIndex,
-    syncStatus: TaskSyncStatus.synced,
+  return projectCalendarOccurrence(
+    Task(
+      localId: localId,
+      accountId: accountId,
+      collectionId: collectionId,
+      remoteCollectionId: collectionId,
+      remoteUri: remoteUri,
+      uid: uid,
+      etag: etag,
+      title: _displayTitle(properties['SUMMARY']),
+      description: recoverBetterbirdDescription(
+        properties['DESCRIPTION']?.value,
+      ),
+      status: _parseCalDavTaskStatus(properties['STATUS']?.value),
+      dueAt: _parseCalDavICalendarDate(properties['DUE']),
+      dueIsDateOnly: _isCalDavDateOnly(properties['DUE']),
+      reminderAt: _parseCalDavReminderAt(properties),
+      recurrenceRule: properties['RRULE']?.rawValue,
+      repeatStartDate:
+          properties['RRULE'] != null &&
+              properties['DUE'] == null &&
+              _isCalDavDateOnly(properties['DTSTART'])
+          ? _parseCalDavICalendarDate(properties['DTSTART'])
+          : null,
+      priority: _parseCalDavPriority(properties['PRIORITY']?.value),
+      completedAt: _parseCalDavICalendarDate(properties['COMPLETED']),
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+      lastSyncedAt: syncedAt,
+      sourceCalendarData: calendarData,
+      sourceTodoIndex: source.todoIndex,
+      syncStatus: TaskSyncStatus.synced,
+    ),
   );
 }
 
@@ -451,7 +456,7 @@ bool hasResolvableCalDavRelativeReminder(
     final properties = _parseTaskProperties(source);
     final trigger = properties['TRIGGER'];
     return trigger != null &&
-        _parseCalDavDuration(trigger.value) != null &&
+        parseCalDavDuration(trigger.value) != null &&
         _parseCalDavReminderAt(properties) != null;
   } on FormatException {
     return false;
@@ -469,7 +474,7 @@ DateTime? _parseCalDavReminderAt(Map<String, ICalContentLine> properties) {
     return absoluteTrigger;
   }
 
-  final offset = _parseCalDavDuration(trigger.value);
+  final offset = parseCalDavDuration(trigger.value);
   if (offset == null) {
     return null;
   }
@@ -484,7 +489,7 @@ DateTime? _parseCalDavReminderAt(Map<String, ICalContentLine> properties) {
     final durationValue = properties['DURATION']?.value;
     final duration = durationValue == null
         ? null
-        : _parseCalDavDuration(durationValue);
+        : parseCalDavDuration(durationValue);
     if (start != null && duration != null && !duration.isNegative) {
       anchorProperty = properties['DTSTART'];
       anchor = _addCalDavDuration(
@@ -564,35 +569,6 @@ DateTime? _addCalDavDuration(
   }
 }
 
-Duration? _parseCalDavDuration(String value) {
-  final match = RegExp(
-    r'^([+-])?P(?:(\d+)W|(?:(\d+)D)?'
-    r'(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$',
-    caseSensitive: false,
-  ).firstMatch(value);
-  if (match == null ||
-      match.groups([2, 3, 4, 5, 6]).every((part) => part == null)) {
-    return null;
-  }
-
-  final components = match
-      .groups([2, 3, 4, 5, 6])
-      .map((part) => part == null ? BigInt.zero : BigInt.parse(part))
-      .toList(growable: false);
-  final [weeks, days, hours, minutes, seconds] = components;
-  final totalSeconds =
-      (weeks * BigInt.from(7) + days) * BigInt.from(86400) +
-      hours * BigInt.from(3600) +
-      minutes * BigInt.from(60) +
-      seconds;
-  // Bound before converting to native integers: Duration arithmetic can wrap.
-  // Larger offsets cannot represent a useful reminder in DateTime's range.
-  if (totalSeconds > BigInt.from(8640000000000)) {
-    return null;
-  }
-  final duration = Duration(seconds: totalSeconds.toInt());
-  return match[1] == '-' ? -duration : duration;
-}
 
 DateTime? _parseCalDavDateTimeInTimeZone({
   required String timeZoneId,
@@ -1376,6 +1352,7 @@ class HttpCalDavDiscoveryService
         task.copyWith(
           etag: etag,
           recurrenceRule: rule,
+          clearPendingRepeatStart: true,
           remoteCollectionId: task.collectionId,
           sourceCalendarData: body,
           sourceTodoIndex:
@@ -1817,6 +1794,8 @@ class HttpCalDavDiscoveryService
   }
 
   Result<_SerializedTask> _serializeTask(Task task) {
+    final exclusions = <String>[];
+    task = calendarMasterForWrite(task, extraProperties: exclusions);
     final now = DateTime.now().toUtc();
     final source = SourceCalendarParts.parse(
       task.sourceCalendarData,
@@ -1865,6 +1844,7 @@ class HttpCalDavDiscoveryService
       ...source.todosBefore,
       'BEGIN:VTODO',
       ..._taskPropertyLines(task, source, sourceProperties, schedule, now),
+      ...exclusions,
       ..._childComponentLines(
         task,
         source,
@@ -1897,7 +1877,18 @@ class HttpCalDavDiscoveryService
     DateTime? sourceReminder,
   ) {
     final reminder = task.reminderAt;
-    final unchanged = _sameInstant(reminder, sourceReminder);
+    // Advancing a repeat moves the displayed reminder, but an unchanged
+    // relative alarm still has the same offset. Keep its action and metadata.
+    final trigger = source.reminderTriggerLine;
+    final field = trigger == null ? null : parseContentLine(trigger);
+    final unchanged =
+        _sameInstant(reminder, sourceReminder) ||
+        (task.pendingRepeatStart != null &&
+            reminder != null &&
+            task.dueAt != null &&
+            field?.parameter('RELATED')?.toUpperCase() == 'END' &&
+            parseCalDavDuration(field!.rawValue) ==
+                reminder.difference(task.dueAt!));
     final ownIndex = source.reminderChildIndex;
 
     final lines = <String>[];

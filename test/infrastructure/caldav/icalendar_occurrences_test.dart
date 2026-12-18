@@ -1,0 +1,315 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
+
+const _done = '''BEGIN:VTODO
+UID:series
+RECURRENCE-ID;VALUE=DATE:20261216
+DUE;VALUE=DATE:20261217
+STATUS:COMPLETED
+COMPLETED:20261217T030000Z
+END:VTODO''';
+
+Task _series({
+  String rule = 'FREQ=DAILY;COUNT=4',
+  String extra = 'EXDATE;VALUE=DATE:20261216',
+  String before = '',
+  String after = '',
+  String? trigger,
+  DateTime? reminder,
+}) {
+  final now = DateTime.utc(2026, 12, 17);
+  final data = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    before,
+    'BEGIN:VTODO',
+    'UID:series',
+    'DTSTART;VALUE=DATE:20261216',
+    'DUE;VALUE=DATE:20261217',
+    'RRULE:$rule',
+    extra,
+    if (trigger != null) ...['BEGIN:VALARM', trigger, 'END:VALARM'],
+    'END:VTODO',
+    after,
+    'END:VCALENDAR',
+  ].where((line) => line.isNotEmpty).join('\n');
+  return Task(
+    localId: 'local',
+    accountId: 'account',
+    collectionId: 'list',
+    uid: 'series',
+    title: 'Daily',
+    status: TaskStatus.needsAction,
+    createdAt: now,
+    updatedAt: now,
+    dueAt: now,
+    dueIsDateOnly: true,
+    recurrenceRule: rule,
+    reminderAt: reminder,
+    syncStatus: TaskSyncStatus.synced,
+    sourceCalendarData: data,
+    sourceTodoIndex: before.isEmpty ? 0 : 1,
+  );
+}
+
+void main() {
+  test('Betterbird exclusion and completed override skip one start only', () {
+    final master = _series(
+      before: _done,
+      trigger: 'TRIGGER;RELATED=END:-PT30M',
+      reminder: DateTime.utc(2026, 12, 16, 23, 30),
+    );
+    final current = projectCalendarOccurrence(master);
+    expect(current.dueAt, DateTime.utc(2026, 12, 18));
+    expect(current.reminderAt, DateTime.utc(2026, 12, 17, 23, 30));
+    expect(current.status, TaskStatus.needsAction);
+    expect(current.recurrenceRule, master.recurrenceRule);
+    expect(current.sourceCalendarData, master.sourceCalendarData);
+    expect(current.sourceTodoIndex, 1);
+    expect(projectCalendarOccurrence(current), same(current));
+
+    final write = calendarMasterForWrite(current.copyWith(title: 'Renamed'));
+    expect(write.title, 'Renamed');
+    expect(write.dueAt, master.dueAt);
+    expect(write.reminderAt, master.reminderAt);
+    expect(write.sourceCalendarData, master.sourceCalendarData);
+  });
+
+  test('a completed override alone skips its original start', () {
+    final master = _series(extra: '', after: _done);
+    expect(projectCalendarOccurrence(master).dueAt, DateTime.utc(2026, 12, 18));
+  });
+
+  test('recognises lowercase and folded exception names', () {
+    for (final name in ['exdate', 'exd\r\n ate']) {
+      final master = _series(extra: '$name;VALUE=DATE:20261216');
+      final current = projectCalendarOccurrence(master);
+      expect(current.dueAt, DateTime.utc(2026, 12, 18));
+      expect(calendarMasterForWrite(current).dueAt, master.dueAt);
+    }
+  });
+
+  test(
+    'weekly exclusions use the start, keep duration and skip no open day',
+    () {
+      final master = _series(
+        rule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR',
+        extra:
+            'EXDATE;VALUE=DATE:20261216,20261218\n'
+            'EXDATE;VALUE=DATE:20261223',
+        trigger: 'TRIGGER:PT2H',
+        reminder: DateTime.utc(2026, 12, 16, 2),
+      );
+      final current = projectCalendarOccurrence(master);
+      expect(current.dueAt, DateTime.utc(2026, 12, 22));
+      expect(current.reminderAt, DateTime.utc(2026, 12, 21, 2));
+    },
+  );
+
+  test('absolute alarms remain one-shot', () {
+    final master = _series(
+      trigger: 'TRIGGER;VALUE=DATE-TIME:20261216T180000Z',
+      reminder: DateTime.utc(2026, 12, 16, 18),
+    );
+    final current = projectCalendarOccurrence(master);
+    expect(current.dueAt, DateTime.utc(2026, 12, 18));
+    expect(current.reminderAt, master.reminderAt);
+  });
+
+  for (final end in ['COUNT=2', 'UNTIL=20261217']) {
+    test('an exhausted $end is complete only in the read view', () {
+      final master = _series(
+        rule: 'FREQ=DAILY;$end',
+        extra: 'EXDATE;VALUE=DATE:20261216,20261217',
+        trigger: 'TRIGGER;RELATED=END:PT0S',
+        reminder: DateTime.utc(2026, 12, 17),
+      );
+      final current = projectCalendarOccurrence(master);
+      expect(current.isCompleted, isTrue);
+      expect(current.dueAt, DateTime.utc(2026, 12, 18));
+      expect(current.reminderAt, isNull);
+      expect(projectCalendarOccurrence(current), same(current));
+      final write = calendarMasterForWrite(current);
+      expect(write.status, master.status);
+      expect(write.dueAt, master.dueAt);
+      expect(write.reminderAt, master.reminderAt);
+      expect(write.completedAt, isNull);
+    });
+  }
+
+  test('a projected edit cannot accidentally rewrite the series', () {
+    final current = projectCalendarOccurrence(_series());
+    for (final changed in [
+      current.copyWith(dueAt: DateTime.utc(2026, 12, 25), dueIsDateOnly: true),
+      current.copyWith(clearDueAt: true),
+      current.copyWith(clearRecurrenceRule: true),
+      current.copyWith(status: TaskStatus.completed),
+      current.copyWith(reminderAt: DateTime.utc(2026, 12, 18, 6)),
+    ]) {
+      expect(projectCalendarOccurrence(changed), same(changed));
+      expect(() => calendarMasterForWrite(changed), throwsFormatException);
+    }
+  });
+
+  group('completing an occurrence with existing exceptions', () {
+    test('skips a future exclusion and only adds the displayed start', () {
+      final master = _series(
+        before: _done,
+        extra: 'EXDATE;VALUE=DATE:20261216,20261218',
+        trigger: 'TRIGGER;RELATED=END:-PT30M',
+        reminder: DateTime.utc(2026, 12, 16, 23, 30),
+      );
+      final current = projectCalendarOccurrence(master);
+      final next = advanceExcludedOccurrence(current)!;
+      expect(next.pendingRepeatStart, DateTime.utc(2026, 12, 19));
+      expect(next.dueAt, DateTime.utc(2026, 12, 20));
+      expect(next.reminderAt, DateTime.utc(2026, 12, 19, 23, 30));
+      expect(next.recurrenceRule, master.recurrenceRule);
+      expect(next.sourceCalendarData, master.sourceCalendarData);
+      expect(projectCalendarOccurrence(next), same(next));
+      expect(advanceExcludedOccurrence(next), isNull);
+
+      final extra = <String>[];
+      for (var attempt = 0; attempt < 2; attempt++) {
+        final wire = calendarMasterForWrite(next, extraProperties: extra);
+        expect(wire.dueAt, master.dueAt);
+        expect(wire.reminderAt, master.reminderAt);
+        expect(wire.pendingRepeatStart, isNull);
+        expect(wire.sourceCalendarData, master.sourceCalendarData);
+        expect(wire.recurrenceRule, master.recurrenceRule);
+        expect(extra, ['EXDATE;VALUE=DATE:20261217']);
+      }
+      final saved = master.copyWith(
+        sourceCalendarData: master.sourceCalendarData!.replaceFirst(
+          'RRULE:',
+          '${extra.single}\nRRULE:',
+        ),
+        sourceTodoIndex: master.sourceTodoIndex,
+      );
+      expect(projectCalendarOccurrence(saved).dueAt, next.dueAt);
+      final retry = <String>[];
+      calendarMasterForWrite(
+        next.copyWith(
+          sourceCalendarData: saved.sourceCalendarData,
+          sourceTodoIndex: saved.sourceTodoIndex,
+        ),
+        extraProperties: retry,
+      );
+      expect(retry, isEmpty);
+    });
+
+    test('multiple offline taps preserve COUNT and complete the last in place', () {
+      final master = _series(after: _done, extra: '');
+      final current = projectCalendarOccurrence(master);
+      final second = advanceExcludedOccurrence(current)!;
+      final last = advanceExcludedOccurrence(second)!;
+      expect(advanceExcludedOccurrence(last), isNull);
+      final stamp = DateTime.utc(2026, 12, 20, 3);
+      final finished = last.copyWith(
+        status: TaskStatus.completed,
+        completedAt: stamp,
+      );
+      final extra = <String>[];
+      final wire = calendarMasterForWrite(finished, extraProperties: extra);
+      expect(extra, [
+        'EXDATE;VALUE=DATE:20261217',
+        'EXDATE;VALUE=DATE:20261218',
+      ]);
+      expect(wire.dueAt, master.dueAt);
+      expect(wire.recurrenceRule, 'FREQ=DAILY;COUNT=4');
+      expect(wire.isCompleted, isTrue);
+      expect(wire.completedAt, stamp);
+      expect(wire.pendingRepeatStart, isNull);
+
+      final saved = wire.copyWith(
+        sourceCalendarData: wire.sourceCalendarData!.replaceFirst(
+          'RRULE:',
+          '${extra.join('\n')}\nSTATUS:COMPLETED\nCOMPLETED:20261220T030000Z\nRRULE:',
+        ),
+      );
+      final display = projectCalendarOccurrence(saved);
+      expect(display.isCompleted, isTrue);
+      expect(display.completedAt, stamp);
+      expect(display.dueAt, last.dueAt);
+      expect(calendarMasterForWrite(display).dueAt, master.dueAt);
+      final reopened = calendarMasterForWrite(
+        display.copyWith(
+          status: TaskStatus.needsAction,
+          clearCompletedAt: true,
+        ),
+      );
+      expect(reopened.dueAt, master.dueAt);
+      expect(reopened.isCompleted, isFalse);
+      expect(reopened.completedAt, isNull);
+    });
+
+    test('a future-only exclusion skips the next weekly occurrence', () {
+      final master = _series(
+        rule: 'FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3',
+        extra: 'EXDATE;VALUE=DATE:20261221',
+      );
+      final next = advanceExcludedOccurrence(master)!;
+      expect(next.dueAt, DateTime.utc(2026, 12, 24));
+      final extra = <String>[];
+      calendarMasterForWrite(next, extraProperties: extra);
+      expect(extra, ['EXDATE;VALUE=DATE:20261216']);
+      expect(advanceExcludedOccurrence(next), isNull);
+    });
+
+    test('rejects invalid pending starts or unsafe schedule edits', () {
+      final current = projectCalendarOccurrence(_series());
+      final next = advanceExcludedOccurrence(current)!;
+      expect(() => calendarMasterForWrite(next), throwsFormatException);
+      for (final task in [
+        current.copyWith(
+          status: TaskStatus.completed,
+          completedAt: DateTime.utc(2026),
+        ),
+        next.copyWith(pendingRepeatStart: DateTime.utc(2026, 12, 16)),
+        next.copyWith(pendingRepeatStart: DateTime.utc(2026, 12, 21)),
+        next.copyWith(recurrenceRule: 'FREQ=WEEKLY'),
+        next.copyWith(
+          sourceCalendarData: next.sourceCalendarData!.replaceFirst(
+            'EXDATE;VALUE=DATE:20261216',
+            'EXDATE;VALUE=DATE:20260230',
+          ),
+        ),
+      ]) {
+        final extra = <String>[];
+        expect(() => advanceExcludedOccurrence(task), throwsFormatException);
+        expect(
+          () => calendarMasterForWrite(task, extraProperties: extra),
+          throwsFormatException,
+        );
+        expect(extra, isEmpty);
+      }
+    });
+  });
+
+  test(
+    'unrelated, ambiguous or unsupported masters and exceptions stay intact',
+    () {
+      for (final task in [
+        _series(extra: 'EXDATE;VALUE=DATE:20261217'),
+        _series(extra: 'EXDATE;VALUE=DATE:20260230'),
+        _series(extra: 'EXDATE:20261216T100000Z'),
+        _series(extra: 'EXDATE;VALUE=DATE:20261216\nRDATE;VALUE=DATE:20261217'),
+        _series(rule: 'FREQ=DAILY;BYHOUR=9'),
+        _series(after: _done.replaceFirst('UID:series', 'UID:other')),
+        _series(
+          after: _done.replaceFirst('STATUS:COMPLETED', 'STATUS:NEEDS-ACTION'),
+        ),
+        _series(
+          after: _done.replaceFirst(';VALUE', ';RANGE=THISANDFUTURE;VALUE'),
+        ),
+        _series(before: _done).copyWith(sourceTodoIndex: 0),
+        _series().copyWith(sourceTodoIndex: 8),
+        _series().copyWith(clearSourceCalendarData: true),
+      ]) {
+        expect(projectCalendarOccurrence(task), same(task));
+        expect(calendarMasterForWrite(task), same(task));
+      }
+    },
+  );
+}

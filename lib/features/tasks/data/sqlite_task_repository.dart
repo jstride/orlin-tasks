@@ -9,6 +9,7 @@ import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
 import 'package:material_color_utilities/hct/hct.dart';
 
@@ -16,6 +17,7 @@ class SqliteTaskRepository
     implements
         TaskRepository,
         TaskBatchWriter,
+        RecurringTaskWriter,
         TaskCollectionRemover,
         TaskMoveJournal {
   static const _missingRemoteGracePeriod = Duration(minutes: 2);
@@ -43,8 +45,8 @@ INSERT INTO tasks (
   description, status, due_at, due_is_date_only,
   reminder_at, recurrence_rule, priority,
   completed_at, created_at, updated_at, last_synced_at, manual_order,
-  source_calendar_data, source_todo_index, sync_status, remote_collection_id, repeat_start_date
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  source_calendar_data, source_todo_index, sync_status, remote_collection_id, repeat_start_date, pending_repeat_start
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(local_id) DO UPDATE SET
   account_id = excluded.account_id,
   collection_id = excluded.collection_id,
@@ -60,6 +62,7 @@ ON CONFLICT(local_id) DO UPDATE SET
   reminder_at = excluded.reminder_at,
   recurrence_rule = excluded.recurrence_rule,
   repeat_start_date = excluded.repeat_start_date,
+  pending_repeat_start = excluded.pending_repeat_start,
   priority = excluded.priority,
   completed_at = excluded.completed_at,
   created_at = excluded.created_at,
@@ -106,7 +109,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start
 FROM tasks
 WHERE sync_status != ?
 ORDER BY completed_at IS NOT NULL, due_at IS NULL, due_at, updated_at DESC
@@ -135,7 +138,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start
 FROM tasks
 WHERE sync_status IN (?, ?, ?)
 ORDER BY updated_at
@@ -667,6 +670,59 @@ INSERT INTO task_move_copies (
     return _rebaseEdit(current, uploaded);
   });
 
+  @override
+  Future<Result<Task>> saveOccurrence({
+    required Task expected,
+    required Task series,
+    required Task? history,
+  }) => _replaceTaskAtomically(expected.localId, (current) {
+    if (current == null ||
+        current.conflictDraft != null ||
+        current.etag != expected.etag ||
+        current.remoteUri != expected.remoteUri ||
+        current.sourceCalendarData != expected.sourceCalendarData ||
+        current.sourceTodoIndex != expected.sourceTodoIndex ||
+        !sameTaskEdit(current, expected) ||
+        series.localId != current.localId ||
+        series.uid != current.uid ||
+        series.accountId != current.accountId ||
+        series.collectionId != current.collectionId) {
+      throw StateError('The series changed before completion.');
+    }
+    if (history != null) {
+      if (history.accountId != current.accountId ||
+          history.collectionId != current.collectionId ||
+          history.syncStatus != TaskSyncStatus.pendingCreate) {
+        throw StateError('Cannot safely create an occurrence.');
+      }
+      final matches = database.raw.select(
+        'SELECT * FROM tasks WHERE account_id = ? AND collection_id = ? AND uid = ? LIMIT 2',
+        [history.accountId, history.collectionId, history.uid],
+      );
+      if (matches.isNotEmpty) {
+        // A previous attempt may have uploaded the completed copy before
+        // a conflict on the master. Reuse that history without overwriting it.
+        final previous = _taskFromRow(matches.single);
+        if (previous.syncStatus == TaskSyncStatus.synced &&
+            previous.conflictDraft == null &&
+            previous.isCompleted &&
+            previous.completedAt != null &&
+            previous.recurrenceRule == null &&
+            previous.dueAt == history.dueAt &&
+            previous.dueIsDateOnly == history.dueIsDateOnly &&
+            previous.remoteUri?.pathSegments.lastOrNull == '${history.uid}.ics') {
+          return series;
+        }
+        throw StateError('The previous occurrence needs review.');
+      }
+      if (_taskRow(history.localId) != null) {
+        throw StateError('The occurrence identifier is already in use.');
+      }
+      _upsertTask(history);
+    }
+    return series;
+  });
+
   /// Keep the user's changed fields, but use the latest server identity,
   /// source object and validator for the next conditional write.
   Task _rebaseEdit(Task edit, Task server) => edit.copyWith(
@@ -943,7 +999,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start
 FROM tasks
 WHERE collection_id IN ($placeholders)
    OR (sync_status != 'synced' AND remote_collection_id IN ($placeholders))
@@ -1106,6 +1162,7 @@ WHERE collection_id IN ($placeholders)
       task.syncStatus.name,
       task.remoteCollectionId,
       _dateToTextOrNull(task.repeatStartDate),
+      _dateToTextOrNull(task.pendingRepeatStart),
     ];
   }
 
@@ -1204,35 +1261,39 @@ LIMIT 1
 
   Task _taskFromRow(Map<String, Object?> row) {
     final conflict = row['conflict_data'] as String?;
-    return Task(
-      conflictDraft: conflict == null
-          ? null
-          : _taskFromRow(jsonDecode(conflict) as Map<String, Object?>),
-      localId: row['local_id'] as String,
-      accountId: row['account_id'] as String,
-      collectionId: row['collection_id'] as String,
-      remoteUri: _uriOrNull(row['remote_uri']),
-      remoteCollectionId: row['remote_collection_id'] as String?,
-      uid: row['uid'] as String,
-      etag: row['etag'] as String?,
-      title: row['title'] as String,
-      description: row['description'] as String?,
-      status: _taskStatus(row['status'] as String),
-      dueAt: _dateFromTextOrNull(row['due_at']),
-      dueIsDateOnly:
-          row['due_at'] != null && (row['due_is_date_only'] as int? ?? 0) != 0,
-      reminderAt: _dateFromTextOrNull(row['reminder_at']),
-      recurrenceRule: row['recurrence_rule'] as String?,
-      repeatStartDate: _dateFromTextOrNull(row['repeat_start_date']),
-      priority: row['priority'] as int?,
-      completedAt: _dateFromTextOrNull(row['completed_at']),
-      createdAt: DateTime.parse(row['created_at'] as String).toUtc(),
-      updatedAt: DateTime.parse(row['updated_at'] as String).toUtc(),
-      lastSyncedAt: _dateFromTextOrNull(row['last_synced_at']),
-      manualOrder: row['manual_order'] as int?,
-      sourceCalendarData: row['source_calendar_data'] as String?,
-      sourceTodoIndex: row['source_todo_index'] as int?,
-      syncStatus: _taskSyncStatus(row['sync_status'] as String),
+    return projectCalendarOccurrence(
+      Task(
+        conflictDraft: conflict == null
+            ? null
+            : _taskFromRow(jsonDecode(conflict) as Map<String, Object?>),
+        localId: row['local_id'] as String,
+        accountId: row['account_id'] as String,
+        collectionId: row['collection_id'] as String,
+        remoteUri: _uriOrNull(row['remote_uri']),
+        remoteCollectionId: row['remote_collection_id'] as String?,
+        uid: row['uid'] as String,
+        etag: row['etag'] as String?,
+        title: row['title'] as String,
+        description: row['description'] as String?,
+        status: _taskStatus(row['status'] as String),
+        dueAt: _dateFromTextOrNull(row['due_at']),
+        dueIsDateOnly:
+            row['due_at'] != null &&
+            (row['due_is_date_only'] as int? ?? 0) != 0,
+        reminderAt: _dateFromTextOrNull(row['reminder_at']),
+        recurrenceRule: row['recurrence_rule'] as String?,
+        repeatStartDate: _dateFromTextOrNull(row['repeat_start_date']),
+        pendingRepeatStart: _dateFromTextOrNull(row['pending_repeat_start']),
+        priority: row['priority'] as int?,
+        completedAt: _dateFromTextOrNull(row['completed_at']),
+        createdAt: DateTime.parse(row['created_at'] as String).toUtc(),
+        updatedAt: DateTime.parse(row['updated_at'] as String).toUtc(),
+        lastSyncedAt: _dateFromTextOrNull(row['last_synced_at']),
+        manualOrder: row['manual_order'] as int?,
+        sourceCalendarData: row['source_calendar_data'] as String?,
+        sourceTodoIndex: row['source_todo_index'] as int?,
+        syncStatus: _taskSyncStatus(row['sync_status'] as String),
+      ),
     );
   }
 

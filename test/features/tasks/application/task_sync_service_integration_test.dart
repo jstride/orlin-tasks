@@ -10,6 +10,7 @@ import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/core/security/secure_credential_store.dart';
 import 'package:orlin_tasks/features/account_setup/data/sqlite_account_repository.dart';
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
+import 'package:orlin_tasks/features/tasks/application/task_completion.dart';
 import 'package:orlin_tasks/features/tasks/application/task_sync_service.dart';
 import 'package:orlin_tasks/features/tasks/data/sqlite_task_repository.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
@@ -38,6 +39,337 @@ void main() {
     collectionId: 'tasks',
     collectionName: 'Tasks',
   );
+
+  test(
+    'C02 completes the next open day and keeps Betterbird history',
+    () async {
+      final fixture = await demoAccount();
+      final repository = harness.taskRepository;
+      const override =
+          'BEGIN:VTODO\r\nUID:series\r\n'
+          'RECURRENCE-ID;VALUE=DATE:20261216\r\n'
+          'DTSTART;VALUE=DATE:20261216\r\nDUE;VALUE=DATE:20261217\r\n'
+          'STATUS:COMPLETED\r\nCOMPLETED:20261217T110006Z\r\nEND:VTODO\r\n';
+      fixture.remoteCollection.addTask(
+        objectName: 'series.ics',
+        calendarData:
+            'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\n'
+            'UID:series\r\nSUMMARY:Series\r\nSTATUS:NEEDS-ACTION\r\n'
+            'DTSTART;VALUE=DATE:20261216\r\nDUE;VALUE=DATE:20261217\r\n'
+            'RRULE:FREQ=DAILY;COUNT=3\r\nEXDATE;VALUE=DATE:20261216\r\n'
+            'END:VTODO\r\n${override}END:VCALENDAR\r\n',
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      final task = _taskByUid(await repository.loadTasks(), 'series');
+      expect(task.dueAt, DateTime.utc(2026, 12, 18));
+      final result = await setTaskCompletion(
+        repository,
+        task,
+        completed: true,
+        now: DateTime.utc(2026, 12, 18, 9),
+      );
+      expect(result, isA<Success<Task>>());
+      for (final pushes in [2, 0]) {
+        final sync = await harness.syncService.syncAccount(fixture.account);
+        final summary = (sync as Success<TaskSyncSummary>).value;
+        expect(summary.hasWarnings, isFalse);
+        expect(summary.pushedChanges, pushes);
+        final tasks =
+            (await repository.loadTasks() as Success<List<Task>>).value;
+        expect(tasks, hasLength(2));
+        expect(tasks.singleWhere((t) => t.isCompleted).dueAt, task.dueAt);
+        expect(
+          tasks.singleWhere((t) => t.uid == 'series').dueAt,
+          DateTime.utc(2026, 12, 19),
+        );
+        final data =
+            fixture.remoteCollection.objects['series.ics']!.calendarData;
+        expect(data, contains(override));
+        expect(data, contains('RRULE:FREQ=DAILY;COUNT=3'));
+        expect(data, contains('EXDATE;VALUE=DATE:20261216'));
+        expect(data, contains('EXDATE;VALUE=DATE:20261217'));
+        expect(data, contains('DUE;VALUE=DATE:20261217'));
+      }
+    },
+  );
+
+  test(
+    'advancing keeps an existing due-relative alarm and its metadata',
+    () async {
+      final fixture = await demoAccount();
+      final repository = harness.taskRepository;
+      const alarm =
+          'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Alert\r\n'
+          'TRIGGER;RELATED=END:-PT15M\r\nX-ALARM-ID:keep\r\nEND:VALARM\r\n';
+      fixture.remoteCollection.addTask(
+        objectName: 'series.ics',
+        calendarData:
+            'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\n'
+            'UID:series\r\nSUMMARY:Series\r\nSTATUS:NEEDS-ACTION\r\n'
+            'DTSTART:20261217T085959Z\r\nDUE:20261217T090000Z\r\n'
+            'RRULE:FREQ=DAILY\r\n${alarm}END:VTODO\r\nEND:VCALENDAR\r\n',
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      final task = _taskByUid(await repository.loadTasks(), 'series');
+      await setTaskCompletion(
+        repository,
+        task,
+        completed: true,
+        now: DateTime.utc(2026, 12, 17, 9),
+      );
+      final sync = await harness.syncService.syncAccount(fixture.account);
+      expect((sync as Success<TaskSyncSummary>).value.pushedChanges, 2);
+      final data = fixture.remoteCollection.objects['series.ics']!.calendarData;
+      expect(data, contains(alarm));
+      final saved = _taskByUid(await repository.loadTasks(), 'series');
+      expect(saved.reminderAt, DateTime.utc(2026, 12, 18, 8, 45));
+    },
+  );
+
+  group('C03 daily completion', () {
+    late _AccountFixture fixture;
+    late SqliteTaskRepository repository;
+    const uid = 'daily';
+
+    Future<TaskSyncSummary> sync() async {
+      final result = await harness.syncService.syncAccount(fixture.account);
+      final summary = (result as Success<TaskSyncSummary>).value;
+      expect(summary.hasWarnings, isFalse);
+      return summary;
+    }
+
+    setUp(() async {
+      fixture = await demoAccount();
+      repository = harness.taskRepository;
+      await repository.createTask(
+        _localTask(
+          localId: 'draft',
+          accountId: fixture.account.accountId,
+          collectionId: fixture.collection.collectionId,
+          uid: uid,
+          title: 'Three daily occurrences',
+          now: DateTime.utc(2026, 12, 16),
+          dueAt: DateTime.utc(2026, 12, 17),
+          recurrenceRule: 'FREQ=DAILY;COUNT=3',
+        ).copyWith(dueIsDateOnly: true),
+      );
+      expect((await sync()).pushedChanges, 1);
+      final data = fixture.remoteCollection.objects['daily.ics']!.calendarData;
+      expect(data, contains('DTSTART;VALUE=DATE:20261216'));
+      expect(data, contains('DUE;VALUE=DATE:20261217'));
+      expect(data, contains('RRULE:FREQ=DAILY;COUNT=3'));
+    });
+
+    Future<Task> completeOffline(int day) async {
+      final series = _taskByUid(await repository.loadTasks(), uid);
+      expect(series.dueAt, DateTime.utc(2026, 12, day));
+      expect(series.isCompleted, isFalse);
+      harness.server.requests.clear();
+      final result = await setTaskCompletion(
+        repository,
+        series,
+        completed: true,
+        now: DateTime.utc(2026, 12, day, 9),
+      );
+      expect(result, isA<Success<Task>>());
+      expect(harness.server.requests, isEmpty);
+      return series;
+    }
+
+    test(
+      'sync advances once per tap and preserves all three completions',
+      () async {
+        final objects = fixture.remoteCollection.objects;
+        final history = <int, String>{};
+        for (var day = 17; day <= 19; day++) {
+          final previous = await completeOffline(day);
+          final finalDay = day == 19;
+          final pending =
+              (await repository.loadPendingSyncTasks() as Success<List<Task>>)
+                  .value;
+          expect(pending, hasLength(finalDay ? 1 : 2));
+          final master = pending.singleWhere((task) => task.uid == uid);
+          expect(master.syncStatus, TaskSyncStatus.pendingUpdate);
+          expect(master.etag, previous.etag);
+          expect(master.isCompleted, finalDay);
+          if (!finalDay) {
+            final done = pending.singleWhere((task) => task.uid != uid);
+            expect(done.syncStatus, TaskSyncStatus.pendingCreate);
+            expect(done.remoteUri, isNull);
+            expect(done.isCompleted, isTrue);
+            expect(done.dueAt, previous.dueAt);
+            expect(done.recurrenceRule, isNull);
+            history[day] = done.uid;
+          }
+
+          expect((await sync()).pushedChanges, pending.length);
+          expect((await sync()).pushedChanges, 0);
+          final puts = harness.server.requests.where((r) => r.method == 'PUT');
+          expect(puts, hasLength(pending.length));
+          final update = puts.singleWhere(
+            (r) => r.path == previous.remoteUri!.path,
+          );
+          expect(update.headers['if-match'], previous.etag);
+          if (!finalDay) {
+            final create = puts.singleWhere((r) => r != update);
+            expect(create.headers['if-none-match'], '*');
+          }
+
+          expect(objects, hasLength(history.length + 1));
+          final data = objects['daily.ics']!.calendarData;
+          final due = finalDay ? day : day + 1;
+          expect(data, contains('UID:daily\r\n'));
+          expect(data, contains('DTSTART;VALUE=DATE:202612${due - 1}'));
+          expect(data, contains('DUE;VALUE=DATE:202612$due'));
+          if (finalDay) {
+            expect(data, contains('STATUS:COMPLETED'));
+            expect(data, contains('COMPLETED:20261219T090000Z'));
+          } else {
+            expect(data, contains('STATUS:NEEDS-ACTION'));
+            expect(data, contains('RRULE:FREQ=DAILY;COUNT=${19 - day}'));
+            expect(data, isNot(contains('COMPLETED:')));
+          }
+          for (final entry in history.entries) {
+            final copy = objects['${entry.value}.ics']!.calendarData;
+            expect(copy, contains('UID:${entry.value}\r\n'));
+            expect(copy, contains('DUE;VALUE=DATE:202612${entry.key}'));
+            expect(copy, contains('STATUS:COMPLETED'));
+            expect(copy, contains('COMPLETED:202612${entry.key}T090000Z'));
+            expect(copy, isNot(contains('RRULE:')));
+          }
+          final saved =
+              (await repository.loadTasks() as Success<List<Task>>).value;
+          expect(
+            saved.map((t) => t.uid),
+            unorderedEquals([uid, ...history.values]),
+          );
+          expect(
+            saved.every((t) => t.syncStatus == TaskSyncStatus.synced),
+            isTrue,
+          );
+          expect(saved.where((t) => t.isCompleted), hasLength(day - 16));
+          expect(
+            saved.singleWhere((t) => t.uid == uid).pendingRepeatStart,
+            isNull,
+          );
+        }
+      },
+    );
+
+    test(
+      'keeping a conflicting master allows retry without new history',
+      () async {
+        await completeOffline(17);
+        final remote = fixture.remoteCollection;
+        final original = remote.objects['daily.ics']!.calendarData;
+        remote.putObject(
+          objectName: 'daily.ics',
+          calendarData: original.replaceFirst('SUMMARY:', 'SUMMARY:Edited '),
+        );
+        final failed = await harness.syncService.syncAccount(fixture.account);
+        expect((failed as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
+        final conflict = _taskByUid(await repository.loadTasks(), uid);
+        expect(conflict.conflictDraft, isNotNull);
+        final done = remote.objects.keys.singleWhere(
+          (key) => key != 'daily.ics',
+        );
+        final tag = remote.objects[done]!.etag;
+        await repository.resolveTaskConflict(conflict, keepLocal: false);
+        await completeOffline(17);
+        expect((await sync()).pushedChanges, 1);
+        expect(remote.objects, hasLength(2));
+        expect(remote.objects[done]!.etag, tag);
+        expect(
+          _taskByUid(await repository.loadTasks(), uid).dueAt,
+          DateTime.utc(2026, 12, 18),
+        );
+      },
+    );
+
+    for (final changed in [false, true]) {
+      test('lost history PUT response with server edit = $changed', () async {
+        await completeOffline(17);
+        final remote = fixture.remoteCollection;
+        final pending =
+            (await repository.loadPendingSyncTasks() as Success<List<Task>>)
+                .value;
+        final history = pending.singleWhere((t) => t.isCompleted);
+        final name = '${history.uid}.ics';
+        harness.server.beforeRequest = (request) {
+          if (request.method != 'PUT' || !request.path.contains('orlin-done-')) {
+            return;
+          }
+          harness.server.fail(
+            method: 'PUT',
+            path: request.path,
+            statusCode: 504,
+          );
+          remote.putObject(
+            objectName: name,
+            calendarData: changed
+                ? request.body.replaceFirst('SUMMARY:', 'SUMMARY:Edited ')
+                : request.body,
+          );
+        };
+        expect(
+          await harness.syncService.syncAccount(fixture.account),
+          isA<Failure<TaskSyncSummary>>(),
+        );
+        harness.server.beforeRequest = null;
+        harness.server.clearFailures();
+        final applied = remote.objects[name]!;
+        final retry = await harness.syncService.syncAccount(fixture.account);
+        expect((retry as Success<TaskSyncSummary>).value.hasWarnings, changed);
+        expect(remote.objects, hasLength(2));
+        expect(remote.objects[name]!.etag, applied.etag);
+        final saved = _taskByUid(await repository.loadTasks(), history.uid);
+        expect(saved.conflictDraft != null, changed);
+        expect(saved.isCompleted, isTrue);
+        expect(
+          _taskByUid(await repository.loadTasks(), uid).dueAt,
+          DateTime.utc(2026, 12, 18),
+        );
+      });
+    }
+
+    test('a lost series PUT response cannot advance a second time', () async {
+      final previous = await completeOffline(17);
+      final remote = fixture.remoteCollection;
+      final path = previous.remoteUri!.path;
+      // The origin stored the update, but its gateway timed out replying.
+      harness.server.fail(method: 'PUT', path: path, statusCode: 504);
+      harness.server.beforeRequest = (request) {
+        if (request.method == 'PUT' && request.path == path) {
+          remote.putObject(objectName: 'daily.ics', calendarData: request.body);
+        }
+      };
+      expect(
+        await harness.syncService.syncAccount(fixture.account),
+        isA<Failure<TaskSyncSummary>>(),
+      );
+      harness.server.beforeRequest = null;
+      harness.server.clearFailures();
+      final applied = remote.objects['daily.ics']!;
+      expect(applied.calendarData, contains('DUE;VALUE=DATE:20261218'));
+      expect(applied.calendarData, contains('RRULE:FREQ=DAILY;COUNT=2'));
+
+      await sync();
+      expect((await sync()).pushedChanges, 0);
+      expect(remote.objects, hasLength(2));
+      expect(remote.objects['daily.ics']!.etag, applied.etag);
+      final saved = (await repository.loadTasks() as Success<List<Task>>).value;
+      expect(saved, hasLength(2));
+      expect(saved.every((t) => t.syncStatus == TaskSyncStatus.synced), isTrue);
+      expect(
+        saved.singleWhere((t) => !t.isCompleted).dueAt,
+        DateTime.utc(2026, 12, 18),
+      );
+      expect(
+        saved.singleWhere((t) => t.isCompleted).dueAt,
+        DateTime.utc(2026, 12, 17),
+      );
+    });
+  });
 
   test(
     'a repeat without a deadline keeps its chosen start across sync',

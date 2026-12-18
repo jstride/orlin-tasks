@@ -456,6 +456,7 @@ Suggested fields:
 - `reminderAt`
 - `recurrenceRule`
 - `repeatStartDate` (date-only start for an undated series)
+- `pendingRepeatStart` (start of the next dated occurrence awaiting upload)
 - `priority`
 - `completedAt`
 - `createdAt`
@@ -792,8 +793,50 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   confirmation to remove both fields. Bulk clearing skips undated tasks.
   Turning off Repeat alone leaves the due date intact. The detail editor
   checks for intervening schedule changes before applying a picker result
-  or Undo. Completing a task still updates its status. Orlin does not
-  create a second task to simulate the next occurrence.
+  or Undo.
+- **Complete the displayed occurrence once.** The
+  [completion service](../lib/features/tasks/application/task_completion.dart)
+  uses the [same schedule](../lib/infrastructure/caldav/icalendar_schedule.dart)
+  as the writer, even for an unsynced draft. The
+  [step calculation](../lib/features/tasks/domain/recurrence_step.dart)
+  advances one scheduled start at a time, including overdue days. Supported
+  rules include daily, weekly with selected weekdays, simple monthly and
+  yearly repeats. Invalid calendar dates are skipped. A named zone keeps
+  the local start time across daylight saving changes. The deadline moves
+  by the same elapsed interval and a due-relative reminder keeps its offset.
+  See [RFC 5545 §3.8.5.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3).
+- **Keep one active series.** A simple series retains its UID, source,
+  location and ETag. Move its start and deadline together and decrement
+  `COUNT` when present. Compare the next start with the inclusive `UNTIL`
+  in the rule's time basis ([§3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10)).
+  For a generated monthly all-day deadline on the first, use
+  `BYMONTHDAY=-1` with the preceding day as the start, so February also
+  produces a deadline on 1 March. At the last occurrence, mark the series
+  complete in place. Existing completed series stay complete.
+- **Keep history separate.** When another occurrence exists, add a completed
+  VTODO with its own stable UID derived from the series UID and occurrence
+  date. Copy the title, notes, deadline and priority. Leave alarms, repeat
+  rules, overrides and server metadata on the series. Reopening this history
+  makes it a standalone task and leaves the active schedule alone.
+- **Commit locally before syncing.** The repository compares the displayed
+  revision with the stored row and writes both changes in one SQLite
+  transaction. `pending_repeat_start` survives a restart until the server
+  acknowledges the new schedule. Notifications reconcile after commit.
+  The server receives two separate conditional writes, so one can succeed
+  before the other. Sync retries saved values without calculating another
+  occurrence. A lost history creation response can be reconciled only for
+  the expected resource, UID, fields and timestamps. A different edit
+  requires review. Retrying after keeping the server series can reuse an
+  already synced completed copy for that date without overwriting it.
+- **Preserve exceptions.** [Occurrence projection](../lib/infrastructure/caldav/icalendar_occurrences.dart)
+  finds the first open start of supported all-day series with `EXDATE`
+  or completed overrides. An exclusion and a completed `RECURRENCE-ID`
+  for one start consume it once. Existing overrides stay in the original
+  resource. The writer keeps the master dates and full rule, adding only
+  the newly completed starts as exclusions. A title change alone adds
+  none. Stop after 4,096 steps. Unsupported selectors, ambiguous overrides
+  or unsafe schedule changes cannot silently end a series. The checkbox
+  reports a failure if it cannot calculate the next occurrence safely.
 - **Deadlines follow starts strictly** (RFC 5545 §3.8.2.3).
   [CalendarSchedule](../lib/infrastructure/caldav/icalendar_schedule.dart)
   compares calendar days, floating clocks or instants at whole-second
@@ -916,8 +959,8 @@ Do not design or build these yet:
 - Calendar events
 - Notes
 - Contacts
-- Advanced recurring task behaviour beyond preserving and editing basic vTODO
-  `RRULE` values
+- Advanced recurrence editing beyond simple VTODO rules and completing
+  supported occurrences
 - Sharing
 - Collaboration
 - Server-side push notifications

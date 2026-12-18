@@ -6,7 +6,11 @@ import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 
 class NotificationReconcilingTaskRepository
-    implements TaskRepository, TaskCollectionRemover, TaskMoveJournal {
+    implements
+        TaskRepository,
+        TaskCollectionRemover,
+        TaskMoveJournal,
+        RecurringTaskWriter {
   const NotificationReconcilingTaskRepository({
     required this.delegate,
     required this.notificationService,
@@ -130,6 +134,34 @@ class NotificationReconcilingTaskRepository
     final result = await delegate.updateTask(task);
     if (result case Success(value: final savedTask)) {
       await _reconcileBudget(changedTaskIds: {savedTask.localId});
+    }
+    return result;
+  }
+
+  @override
+  Future<Result<Task>> saveOccurrence({
+    required Task expected,
+    required Task series,
+    required Task? history,
+  }) async {
+    final Object source = delegate;
+    if (source is! RecurringTaskWriter) {
+      return const Failure(
+        AppError(
+          code: AppErrorCode.localCacheError,
+          message: 'Could not save this repeat safely on this device.',
+        ),
+      );
+    }
+    final result = await source.saveOccurrence(
+      expected: expected,
+      series: series,
+      history: history,
+    );
+    if (result is Success<Task>) {
+      await _reconcileBudget(
+        changedTaskIds: {series.localId, ?history?.localId},
+      );
     }
     return result;
   }

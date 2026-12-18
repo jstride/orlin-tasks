@@ -1823,6 +1823,13 @@ labels an imported start as **Starts**.
   dialog. Ask **Remove due date and repeat?** and explain the effect on
   other devices after sync. Offer **Cancel** and **Remove both**. For a
   selection, count only tasks with dates and leave undated tasks alone.
+- The checkbox completes the displayed occurrence. Keep the usual completion
+  animation. In the list, show the finished task under **Completed** and
+  the next task unchecked with its new due date. A filtered view only
+  shows the next date if it still belongs there. The last occurrence
+  stays in **Completed**. Reopening a separate history item leaves the
+  active repeat alone. If the repeat cannot be advanced safely, restore
+  the checkbox and explain the problem in the standard snackbar.
 - At larger text sizes, give **Ends** its own line and let the menu items
   grow to fit their labels. Keep **Cancel** and **Save** visible while
   scrolling the options.
@@ -2826,6 +2833,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.54 | 2026-12 | **Completing repeats.** Keep one next occurrence active and the finished occurrence in Completed. |
 | 9.53 | 2026-12 | **Repeat and Due.** Show the proposed due date before saving a repeat, retain existing deadlines and confirm when clearing a deadline would also remove a repeat. |
 | 9.52 | 2026-12 | **§task item — rows line up with the title on phones.** On single-pane pages (Today, a list, a smart list) the checkbox box sat 29dp inside the title and section headers 14dp inside it. Rows now reach 16dp past the page margin so the **checkbox box, section headers and divider line start on the title's keyline**; the divider ends on the trailing margin and the list dot stays under the ⋮. Titles gain ~29dp before truncating. The 48dp checkbox target is unchanged; two-pane layouts are unchanged |
 | 9.51 | 2026-12 | **§FAB — a pushed list page has its own add button.** On a phone a list opened from Lists covered the home FAB, leaving no way to add a task without going back; the page now has its own FAB, which opens New task with that list selected (smart lists open it with the usual default). Its scroll body ends with the same 88dp FAB clearance |

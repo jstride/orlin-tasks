@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   reminder_at TEXT,
   recurrence_rule TEXT,
   repeat_start_date TEXT,
+  pending_repeat_start TEXT,
   priority INTEGER,
   completed_at TEXT,
   created_at TEXT NOT NULL,
@@ -149,6 +150,7 @@ CREATE TABLE IF NOT EXISTS app_preferences (
     _addColumnIfMissing('tasks', 'reminder_at', 'TEXT');
     _addColumnIfMissing('tasks', 'recurrence_rule', 'TEXT');
     _addColumnIfMissing('tasks', 'repeat_start_date', 'TEXT');
+    _addColumnIfMissing('tasks', 'pending_repeat_start', 'TEXT');
     _addColumnIfMissing('tasks', 'priority', 'INTEGER');
     _addColumnIfMissing('tasks', 'manual_order', 'INTEGER');
     _addColumnIfMissing('tasks', 'source_calendar_data', 'TEXT');

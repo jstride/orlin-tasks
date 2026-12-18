@@ -29,6 +29,7 @@ class Task {
     this.reminderAt,
     this.recurrenceRule,
     this.repeatStartDate,
+    this.pendingRepeatStart,
     this.priority,
     this.completedAt,
     this.lastSyncedAt,
@@ -70,6 +71,10 @@ class Task {
   /// First calendar day of a repeat without a deadline. Stored as UTC
   /// midnight like an all-day due date. Timed starts stay in the source.
   final DateTime? repeatStartDate;
+
+  /// Explicit next DTSTART for a dated repeat awaiting upload. The source
+  /// calendar remains the last confirmed revision while edits are queued.
+  final DateTime? pendingRepeatStart;
   final int? priority;
   final DateTime? completedAt;
   final DateTime createdAt;
@@ -128,6 +133,8 @@ class Task {
     String? recurrenceRule,
     bool clearRecurrenceRule = false,
     DateTime? repeatStartDate,
+    DateTime? pendingRepeatStart,
+    bool clearPendingRepeatStart = false,
     int? priority,
     bool clearPriority = false,
     DateTime? completedAt,
@@ -169,6 +176,15 @@ class Task {
       repeatStartDate: clearRecurrenceRule || dueAt != null
           ? null
           : repeatStartDate ?? this.repeatStartDate,
+      pendingRepeatStart:
+          clearPendingRepeatStart || clearRecurrenceRule || clearDueAt
+          ? null
+          : pendingRepeatStart ??
+                (dueAt != null &&
+                        (dueAt != this.dueAt ||
+                            dueIsDateOnly != this.dueIsDateOnly)
+                    ? null
+                    : this.pendingRepeatStart),
       priority: clearPriority ? null : priority ?? this.priority,
       completedAt: clearCompletedAt ? null : completedAt ?? this.completedAt,
       createdAt: createdAt ?? this.createdAt,

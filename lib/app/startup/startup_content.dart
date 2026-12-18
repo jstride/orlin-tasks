@@ -32,6 +32,7 @@ import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_models.dart';
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_service.dart';
 import 'package:orlin_tasks/features/tasks/application/repeat_start.dart';
+import 'package:orlin_tasks/features/tasks/application/task_completion.dart';
 import 'package:orlin_tasks/features/tasks/application/task_list_removal_service.dart';
 import 'package:orlin_tasks/features/tasks/application/task_sync_service.dart';
 import 'package:orlin_tasks/features/tasks/domain/quick_add_parser.dart';
@@ -2792,20 +2793,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final repository = await ref.read(taskRepositoryProvider.future);
     final now = DateTime.now().toUtc();
     final wasSelected = _selectedTaskId == task.localId;
-    final result = await repository.updateTask(
-      task.copyWith(
-        status: isCompleting ? TaskStatus.completed : TaskStatus.needsAction,
-        completedAt: isCompleting ? now : null,
-        clearCompletedAt: !isCompleting,
-        updatedAt: now,
-        clearLastSyncedAt: true,
-        syncStatus: task.syncStatusAfterEdit,
-      ),
+    final result = await setTaskCompletion(
+      repository,
+      task,
+      completed: isCompleting,
+      now: now,
     );
 
     switch (result) {
       case Success(value: final savedTask):
         final syncAccount = _accountForTask(savedTask);
+        if (!mounted) return true;
+        if (savedTask.isCompleted != isCompleting) {
+          _taskCompletionViewState.clear(task.localId);
+        }
         setState(() {
           if (wasSelected) {
             _selectedTaskId = savedTask.localId;
@@ -5758,6 +5759,10 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
           .where(_weekdays.contains)
           .join(',');
       parts.add('BYDAY=$orderedDays');
+    }
+    if (frequency == 'MONTHLY' &&
+        _parseRecurrenceRule(widget.initialValue)['BYMONTHDAY'] == '-1') {
+      parts.add('BYMONTHDAY=-1');
     }
     switch (_repeatEnd) {
       case _RepeatEnd.never:

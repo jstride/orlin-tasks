@@ -11834,6 +11834,84 @@ void main() {
       expect(task.recurrenceRule, 'FREQ=DAILY');
     });
 
+    for (final last in [false, true]) {
+      testWidgets(
+        last
+            ? 'list checkbox ends a daily repeat at COUNT=1'
+            : 'list checkbox advances a daily repeat and keeps history',
+        (tester) async {
+          final tasks = await openEditor(tester, add: true);
+          await tap(tester, find.text('Repeat'));
+          await tap(tester, find.text('Daily'));
+          if (last) {
+            await tap(tester, find.byKey(const ValueKey('repeat-ends-never')));
+            await tap(tester, find.text('After'));
+            await tester.enterText(
+              find.byKey(const ValueKey('repeat-occurrence-field')),
+              '1',
+            );
+          }
+          await tap(tester, save());
+          await tap(tester, save());
+          final original = await stored(tasks);
+          final day = today();
+          expect(original.dueAt, day);
+          expect(original.dueIsDateOnly, isTrue);
+          expect(
+            original.recurrenceRule,
+            last ? 'FREQ=DAILY;COUNT=1' : 'FREQ=DAILY',
+          );
+
+          tester.view.physicalSize = const Size(1280, 900);
+          await tester.pumpAndSettle();
+          await tap(tester, find.text('Lists').first);
+          await tap(tester, find.byTooltip('Back'));
+          await tap(tester, find.text(original.collectionId).first);
+          await tester.tap(
+            find.byKey(ValueKey('task-row-checkbox-${original.localId}')),
+          );
+          // Let both the acknowledgement and departure animations finish.
+          await tester.pump(OrlinMotion.complete);
+          await tester.pump(OrlinMotion.complete);
+          await tester.pump(OrlinMotion.state);
+          await tester.pumpAndSettle();
+
+          final saved = (await tasks.loadTasks() as Success<List<Task>>).value;
+          final active = saved.where((task) => !task.isCompleted);
+          if (last) {
+            expect(active, isEmpty);
+            expect(find.text('ACTIVE · 0'), findsOneWidget);
+          } else {
+            final next = active.single;
+            expect(next.uid, original.uid);
+            expect(next.dueAt, day.add(const Duration(days: 1)));
+            expect(next.dueIsDateOnly, isTrue);
+            expect(next.recurrenceRule, 'FREQ=DAILY');
+            expect(find.text('ACTIVE · 1'), findsOneWidget);
+            expect(
+              find.descendant(
+                of: find.byKey(ValueKey('task-row-card-${next.localId}')),
+                matching: find.text('Tomorrow'),
+              ),
+              findsOneWidget,
+            );
+          }
+          final history = saved.singleWhere((task) => task.isCompleted);
+          expect(history.title, original.title);
+          expect(history.dueAt, day);
+          expect(history.completedAt, isNotNull);
+          await tap(tester, find.text('COMPLETED · 1'));
+          expect(
+            find.descendant(
+              of: find.byKey(ValueKey('task-row-card-${history.localId}')),
+              matching: find.text(original.title),
+            ),
+            findsOneWidget,
+          );
+        },
+      );
+    }
+
     testWidgets('compact Repeat keeps its date and actions at large text', (
       tester,
     ) async {
@@ -13571,8 +13649,24 @@ void main() {
 
     final completedTasksResult = await taskRepository.loadTasks();
     final completedTasks = (completedTasksResult as Success<List<Task>>).value;
-    expect(completedTasks.single.status, TaskStatus.completed);
-    expect(completedTasks.single.completedAt, isNotNull);
+    expect(completedTasks, hasLength(2));
+    final history = completedTasks.singleWhere((task) => task.isCompleted);
+    final next = completedTasks.singleWhere((task) => !task.isCompleted);
+    expect(history.completedAt, isNotNull);
+    expect(history.dueAt, editedTasks.single.dueAt);
+    expect(history.description, 'Updated inline notes.');
+    expect(history.recurrenceRule, isNull);
+    expect(history.reminderAt, isNull);
+    expect(next.uid, editedTasks.single.uid);
+    expect(next.recurrenceRule, editedTasks.single.recurrenceRule);
+    expect(next.dueAt!.toLocal().weekday, createdDue.weekday);
+    expect(next.dueAt!.isAfter(editedTasks.single.dueAt!), isTrue);
+    expect(
+      next.reminderAt,
+      editedTasks.single.reminderAt!.add(
+        next.dueAt!.difference(editedTasks.single.dueAt!),
+      ),
+    );
     expect(syncService.syncCount, 0);
     expect(syncService.pushCount, 5);
 

@@ -9,9 +9,11 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 ## CalDAV compliance
 
 - [ ] Work through the [CalDAV compliance checklist](TODO/CALDAV-COMPLIANCE.md).
-      Phase 1 and Batches 2A and 2B passed local checks. Next are task
-      identity and revision timestamps (C11 and C12). Recheck completion
-      of dated repeats in iOS Reminders and Betterbird on the updated build.
+      Phase 1 and Batches 2A and 2B passed local checks. Batch 2C covers
+      recurring completion (R20). The [device checks](TODO/CALDAV-COMPLIANCE.md#repeat-compatibility)
+      confirmed the three-occurrence limit and date advances. Follow up on the D02
+      date difference and D05 duplicate history before task identity and
+      revision timestamps (C11 and C12).
 
 ## Open: device checks and store submission
 

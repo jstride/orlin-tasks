@@ -26,6 +26,7 @@ class CalendarSchedule {
     Task task,
     SourceCalendarParts source, {
     required tz.Location? deviceZone,
+    bool advancing = false,
   }) {
     final seen = <String>{};
     ICalContentLine? sourceDue;
@@ -77,8 +78,14 @@ class CalendarSchedule {
         task.dueIsDateOnly,
         prior,
       );
+      final pending = task.pendingRepeatStart;
       final zone = retained == null
-          ? _dueZone(instant, task.dueIsDateOnly, deviceZone, prior)
+          ? _dueZone(
+              instant,
+              task.dueIsDateOnly,
+              pending != null && prior?.tzid != null ? null : deviceZone,
+              prior,
+            )
           : retained.tzid == null
           ? null
           : resolveCalendarZone(retained.tzid!);
@@ -100,7 +107,19 @@ class CalendarSchedule {
 
       due = retained == null ? property('DUE', clock) : sourceDue!.line;
       final parts = rule?.toUpperCase().split(';');
-      if (prior == null
+      if (pending != null) {
+        // A completion explicitly moved both dates. Keeping the older
+        // DTSTART would increase the duration on every sync.
+        final first = floating ? _localClock(pending) : pending.toUtc();
+        if (!repeating || !first.isBefore(clock)) throw _invalid;
+        start = property('DTSTART', first);
+        if (_excludesStart(_readDate(start), parts, null)) {
+          start = property(
+            'DTSTART',
+            _earlierStart(clock, task.dueIsDateOnly, zone, parts),
+          );
+        }
+      } else if (prior == null
           ? repeating
           : !_before(prior, clock, task.dueIsDateOnly) ||
                 _excludesStart(
@@ -112,7 +131,7 @@ class CalendarSchedule {
         start = property('DTSTART', first);
       }
     }
-    if (original != null && start != original && _dependsOnStart(source)) {
+    if (original != null && start != original && dependsOnStart(source)) {
       // A silent re-anchor would move an alarm or detach an exception.
       throw _invalid;
     }
@@ -132,9 +151,26 @@ class CalendarSchedule {
       throw _invalid;
     }
     if (id != null && location != null) zones[id] = location;
-    final normalized = repeating
+    var normalized = repeating
         ? normalizeRuleUntil(rule, kind: actual.kind, zone: location)
         : null;
+    // A first-of-month deadline has a start on the previous month's last
+    // day. Pin that generated day explicitly or February may be skipped.
+    // Existing imports keep their own recurrence semantics.
+    if (normalized != null &&
+        task.dueIsDateOnly &&
+        deadline?.day == 1 &&
+        ((sourceRule == null && prior == null) ||
+            (advancing &&
+                task.uid.startsWith('orlin-') &&
+                source.calendarProperties.contains(
+                  'PRODID:-//Orlin//Orlin Tasks//EN',
+                ))) &&
+        normalized.startsWith('FREQ=MONTHLY') &&
+        !normalized.toUpperCase().contains(';BY') &&
+        actual.value == _day(deadline!.subtract(const Duration(days: 1)))) {
+      normalized = '$normalized;BYMONTHDAY=-1';
+    }
     return CalendarSchedule._(start, due, normalized, zones);
   }
 }
@@ -301,7 +337,7 @@ DateTime _earlierStart(
   throw _invalid;
 }
 
-bool _dependsOnStart(SourceCalendarParts source) {
+bool dependsOnStart(SourceCalendarParts source) {
   if (source.todosBefore.isNotEmpty ||
       source.todosAfter.isNotEmpty ||
       source.properties.any(

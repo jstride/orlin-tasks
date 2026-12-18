@@ -55,9 +55,20 @@ bool sameTaskEdit(Task a, Task b) =>
     a.reminderAt == b.reminderAt &&
     a.recurrenceRule == b.recurrenceRule &&
     a.repeatStartDate == b.repeatStartDate &&
+    a.pendingRepeatStart == b.pendingRepeatStart &&
     a.priority == b.priority &&
     a.completedAt == b.completedAt &&
     a.updatedAt == b.updatedAt;
+
+/// Compare and save the active series and its completed occurrence together.
+/// A stale checkbox event must never advance a newer occurrence.
+abstract interface class RecurringTaskWriter {
+  Future<Result<Task>> saveOccurrence({
+    required Task expected,
+    required Task series,
+    required Task? history,
+  });
+}
 
 /// Optional atomic write capability for UI operations that update a selection.
 ///

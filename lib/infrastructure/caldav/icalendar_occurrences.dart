@@ -1,0 +1,357 @@
+import 'package:orlin_tasks/features/tasks/domain/recurrence_step.dart';
+import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
+
+/// Show the first unexcluded occurrence without altering the source or RRULE.
+/// Only project an exact master schedule, never an already projected row or
+/// an offline edit that has a different schedule.
+Task projectCalendarOccurrence(Task task) {
+  if (!task.dueIsDateOnly ||
+      task.recurrenceRule == null ||
+      task.pendingRepeatStart != null) {
+    return task;
+  }
+  final view = _projection(task);
+  if (view == null || _sameSchedule(task, view.current)) return task;
+  return _sameSchedule(task, view.master) ? view.current : task;
+}
+
+/// Keep the original DTSTART and full rule. The pending date marks the next
+/// open start, including when completing several occurrences offline.
+Task? advanceExcludedOccurrence(Task task) {
+  final view = _projection(task, findNext: true);
+  if (view == null || task.isCompleted || !_sameSchedule(task, view.current)) {
+    throw _unsupported;
+  }
+  return view.next;
+}
+
+/// Rebuild only the new exclusions from the last confirmed server copy.
+/// A rename or retry must not turn a displayed deadline into the master DUE.
+Task calendarMasterForWrite(Task task, {List<String>? extraProperties}) {
+  final view = _projection(task, findNext: task.isCompleted);
+  if (view == null) {
+    if (task.pendingRepeatStart != null &&
+        _exceptionMarker.hasMatch(task.sourceCalendarData ?? '')) {
+      throw _unsupported;
+    }
+    return task;
+  }
+  if (_sameSchedule(task, view.master)) return task;
+  var master = view.master;
+  var current = view.current;
+  if (task.isCompleted &&
+      !current.isCompleted &&
+      view.next == null &&
+      task.completedAt != null) {
+    // Complete the last open occurrence in place. Its start remains visible
+    // on re-read since only earlier completed occurrences are excluded.
+    Task finish(Task value) => value.copyWith(
+      status: TaskStatus.completed,
+      completedAt: task.completedAt,
+    );
+    master = finish(master);
+    current = finish(current);
+  } else if (master.isCompleted &&
+      task.status == TaskStatus.needsAction &&
+      task.completedAt == null) {
+    // Reopening the last occurrence only reverses the status change.
+    // Previously excluded occurrences stay excluded.
+    Task reopen(Task value) =>
+        value.copyWith(status: TaskStatus.needsAction, clearCompletedAt: true);
+    master = reopen(master);
+    current = reopen(current);
+  }
+  if (!_sameSchedule(task, current)) throw _unsupported;
+  if (view.consumed.isNotEmpty) {
+    if (extraProperties == null) throw _unsupported;
+    final seen = extraProperties.toSet();
+    for (final start in view.consumed) {
+      final date = formatFloatingDateTime(start).substring(0, 8);
+      final line = 'EXDATE;VALUE=DATE:$date';
+      if (seen.add(line)) extraProperties.add(line);
+    }
+  }
+  return master;
+}
+
+bool _sameSchedule(Task task, Task other) =>
+    task.dueIsDateOnly == other.dueIsDateOnly &&
+    task.dueAt == other.dueAt &&
+    task.recurrenceRule == other.recurrenceRule &&
+    task.repeatStartDate == other.repeatStartDate &&
+    task.pendingRepeatStart == other.pendingRepeatStart &&
+    task.reminderAt == other.reminderAt &&
+    task.status == other.status &&
+    task.completedAt == other.completedAt;
+
+const _unsupported = FormatException('Unsupported recurrence exceptions.');
+
+// Most cached tasks have no exceptions. Also allow the start of a folded
+// property name through this inexpensive check before parsing the resource.
+final _exceptionMarker = RegExp(
+  r'^(?:EXDATE|RECURRENCE-ID|[ER][A-Z-]*\r?\n[ \t])',
+  multiLine: true,
+  caseSensitive: false,
+);
+
+typedef _Projection = ({
+  Task master,
+  Task current,
+  Task? next,
+  List<DateTime> consumed,
+});
+
+_Projection? _projection(Task task, {bool findNext = false}) {
+  final data = task.sourceCalendarData;
+  if (data == null || !_exceptionMarker.hasMatch(data)) return null;
+  try {
+    final source = SourceCalendarParts.parse(
+      data,
+      todoIndex: task.sourceTodoIndex,
+    );
+    final skipped = <DateTime>{};
+    final fields = _fields(source.properties, skipped);
+    if (fields['UID']?.value != task.uid ||
+        fields.containsKey('RECURRENCE-ID')) {
+      return null;
+    }
+    final rule = fields['RRULE']?.rawValue;
+    if (rule == null) return null;
+    final status = switch (fields['STATUS']?.value.toUpperCase()) {
+      null || 'NEEDS-ACTION' => TaskStatus.needsAction,
+      'IN-PROCESS' => TaskStatus.inProcess,
+      'COMPLETED' => TaskStatus.completed,
+      _ => null,
+    };
+    final stamp = fields['COMPLETED'];
+    if (status == null || stamp != null && status != TaskStatus.completed) {
+      return null;
+    }
+    final first = _day(fields['DTSTART']);
+    final due = _day(fields['DUE']);
+    if (!due.isAfter(first)) return null;
+
+    final completed = <DateTime, DateTime?>{};
+    for (final lines in [source.todosBefore, source.todosAfter]) {
+      for (final override in _overrides(lines)) {
+        final id = _day(override['RECURRENCE-ID']);
+        final stamp = override['COMPLETED'];
+        final state = override['STATUS']?.value.toUpperCase();
+        if (override['UID']?.value != task.uid ||
+            override.containsKey('RRULE') ||
+            completed.containsKey(id) ||
+            state != 'COMPLETED' && !(state == null && stamp != null)) {
+          return null;
+        }
+        completed[id] = stamp == null ? null : _utcTime(stamp);
+        skipped.add(id);
+      }
+    }
+    if (skipped.isEmpty) return null;
+    final trigger = source.reminderTriggerLine;
+    DateTime? reminder;
+    var relative = false;
+    if (trigger != null) {
+      final alarm = parseContentLine(trigger);
+      if (alarm == null) return null;
+      final offset = parseCalDavDuration(alarm.rawValue);
+      if (offset != null) {
+        final end = alarm.parameter('RELATED')?.toUpperCase() == 'END';
+        reminder = (end ? due : first).add(offset);
+        relative = true;
+      } else {
+        // An absolute trigger fires only once (RFC 5545 §3.8.6.3).
+        reminder = _utcTime(alarm);
+      }
+    }
+    final master = task.copyWith(
+      dueAt: due,
+      dueIsDateOnly: true,
+      recurrenceRule: rule,
+      reminderAt: reminder,
+      clearReminderAt: reminder == null,
+      status: status,
+      completedAt: stamp == null ? null : _utcTime(stamp),
+      clearCompletedAt: stamp == null,
+      clearPendingRepeatStart: true,
+    );
+    return _locate(
+      master,
+      first,
+      skipped,
+      completed,
+      relative,
+      target: task.pendingRepeatStart,
+      findNext: findNext && !master.isCompleted,
+    );
+  } on FormatException {
+    return null;
+  } on RangeError {
+    return null;
+  }
+}
+
+// Both EXDATE and RECURRENCE-ID identify starts. Consume each RRULE step
+// once, even when the server uses both forms for the same occurrence.
+_Projection _locate(
+  Task master,
+  DateTime first,
+  Set<DateTime> skipped,
+  Map<DateTime, DateTime?> completed,
+  bool relative, {
+  required DateTime? target,
+  required bool findNext,
+}) {
+  final consumed = <DateTime>[];
+  var occurrence = (start: first, rule: master.recurrenceRule!);
+  Task? current;
+  Task display({DateTime? pending}) {
+    final shift = occurrence.start.difference(first);
+    final due = master.dueAt!.add(shift);
+    if (due.year > 9999) throw _unsupported;
+    return master.copyWith(
+      dueAt: due,
+      dueIsDateOnly: true,
+      reminderAt: relative ? master.reminderAt!.add(shift) : master.reminderAt,
+      pendingRepeatStart: pending,
+    );
+  }
+
+  // A corrupt pending start or a very large remote exclusion set must not
+  // cause unbounded expansion on every SQLite read or write.
+  var steps = 0;
+  while (true) {
+    if (++steps > 4096) throw _unsupported;
+    final day = occurrence.start;
+    if (!skipped.contains(day)) {
+      if (current != null) {
+        return (
+          master: master,
+          current: current,
+          next: display(pending: day),
+          consumed: consumed,
+        );
+      }
+      if (target != null && day.isBefore(target)) {
+        consumed.add(day);
+      } else {
+        if (target != null && day != target) throw _unsupported;
+        current = display(pending: target);
+        if (!findNext) break;
+      }
+    }
+    final next = nextRecurrence(start: day, rule: occurrence.rule);
+    if (next == null) {
+      if (current == null) {
+        if (target != null) throw _unsupported;
+        current = display().copyWith(
+          status: TaskStatus.completed,
+          completedAt: completed[day],
+          clearReminderAt: true,
+        );
+      }
+      break;
+    }
+    occurrence = next;
+  }
+  return (master: master, current: current, next: null, consumed: consumed);
+}
+
+DateTime _day(ICalContentLine? field, [String? value]) {
+  if (field == null ||
+      field.parameter('TZID') != null ||
+      field.parameter('RANGE') != null ||
+      (field.parameter('VALUE') ?? 'DATE').toUpperCase() != 'DATE') {
+    throw _unsupported;
+  }
+  final raw = value ?? field.rawValue;
+  if (raw.length != 8) throw _unsupported;
+  return parseCalendarFields(raw) ?? (throw _unsupported);
+}
+
+DateTime _utcTime(ICalContentLine field) {
+  if (!field.rawValue.endsWith('Z')) throw _unsupported;
+  return parseCalendarFields(field.rawValue) ?? (throw _unsupported);
+}
+
+Map<String, ICalContentLine> _fields(
+  List<String> lines, [
+  Set<DateTime>? excluded,
+]) {
+  final fields = <String, ICalContentLine>{};
+  for (final line in lines) {
+    final field = parseContentLine(line);
+    if (field == null) throw _unsupported;
+    switch (field.name) {
+      case 'EXDATE':
+        if (excluded == null) throw _unsupported;
+        for (final value in field.rawValue.split(',')) {
+          excluded.add(_day(field, value));
+        }
+      case 'RDATE' || 'EXRULE' || 'DURATION':
+        throw _unsupported;
+      case 'UID' ||
+          'STATUS' ||
+          'COMPLETED' ||
+          'DTSTART' ||
+          'DUE' ||
+          'RRULE' ||
+          'RECURRENCE-ID':
+        if (fields.containsKey(field.name)) throw _unsupported;
+        fields[field.name] = field;
+    }
+  }
+  return fields;
+}
+
+/// The other VTODOs are already unfolded and structurally validated by
+/// SourceCalendarParts. Ignore properties nested inside alarms and extensions.
+Iterable<Map<String, ICalContentLine>> _overrides(List<String> lines) sync* {
+  var depth = 0;
+  final direct = <String>[];
+  for (final line in lines) {
+    final upper = line.toUpperCase();
+    if (upper.startsWith('BEGIN:')) {
+      depth++;
+    } else if (upper.startsWith('END:')) {
+      if (--depth == 0) {
+        yield _fields(direct);
+        direct.clear();
+      }
+    } else if (depth == 1 && line.isNotEmpty) {
+      direct.add(line);
+    }
+  }
+}
+
+Duration? parseCalDavDuration(String value) {
+  final match = RegExp(
+    r'^([+-])?P(?:(\d+)W|(?:(\d+)D)?'
+    r'(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$',
+    caseSensitive: false,
+  ).firstMatch(value);
+  if (match == null ||
+      match.groups([2, 3, 4, 5, 6]).every((part) => part == null)) {
+    return null;
+  }
+
+  final components = match
+      .groups([2, 3, 4, 5, 6])
+      .map((part) => part == null ? BigInt.zero : BigInt.parse(part))
+      .toList(growable: false);
+  final [weeks, days, hours, minutes, seconds] = components;
+  final totalSeconds =
+      (weeks * BigInt.from(7) + days) * BigInt.from(86400) +
+      hours * BigInt.from(3600) +
+      minutes * BigInt.from(60) +
+      seconds;
+  // Bound before converting to native integers: Duration arithmetic can wrap.
+  // Larger offsets cannot represent a useful reminder in DateTime's range.
+  if (totalSeconds > BigInt.from(8640000000000)) {
+    return null;
+  }
+  final duration = Duration(seconds: totalSeconds.toInt());
+  return match[1] == '-' ? -duration : duration;
+}
