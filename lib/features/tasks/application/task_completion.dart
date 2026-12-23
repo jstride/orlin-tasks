@@ -1,7 +1,6 @@
-import 'dart:convert';
-
 import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/result/result.dart';
+import 'package:orlin_tasks/features/tasks/domain/completed_occurrence_uid.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_advance.dart';
@@ -79,9 +78,7 @@ const _unsupported = AppError(
 Task _history(Task task, DateTime now) {
   final day = task.dueAt ?? task.repeatStartDate;
   if (day == null) throw const FormatException('Missing occurrence date.');
-  final key = base64Url.encode(utf8.encode(task.uid)).replaceAll('=', '');
-  final uid = 'orlin-done-${day.microsecondsSinceEpoch}-$key@local';
-  if (uid.length > 240) throw const FormatException('Series UID too long.');
+  final uid = completedOccurrenceUid(task.uid, day);
   return Task(
     localId: 'local-${task.accountId}-${task.collectionId}-$uid',
     accountId: task.accountId,

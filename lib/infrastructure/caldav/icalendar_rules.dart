@@ -145,6 +145,15 @@ class ICalContentLine {
     return null;
   }
 
+  bool hasRepeatedParameter(String name) {
+    final prefix = '${name.toUpperCase()}=';
+    return _fields
+            .skip(1)
+            .where((field) => field.toUpperCase().startsWith(prefix))
+            .length >
+        1;
+  }
+
   String headerWithout(String parameter) {
     final prefix = '${parameter.toUpperCase()}=';
     return _fields

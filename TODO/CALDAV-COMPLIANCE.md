@@ -358,8 +358,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [offline checks](../test/features/tasks/application/task_completion_test.dart)
       and [sync retries](../test/features/tasks/application/task_sync_service_integration_test.dart).
       The [device checks](#repeat-compatibility) confirmed the count limit
-      and weekly, monthly and yearly advances. Keep the Betterbird override
-      check (D02) and concurrent completion case (D05) open.
+      and weekly, monthly and yearly advances. Local tests cover D02 and
+      D05. The device checks below remain open for the updated build.
 
 ### P2 — Cross-client behaviour
 
@@ -406,6 +406,27 @@ The local server tests include lost replies to both uploads and a real
 edit between retries. SQLite and widget tests cover restart, rollback,
 stale clicks, the list and detail checkboxes, and stopping at the last
 occurrence. The updated build still needs the device checks below.
+
+**Batch 2C follow-up · 18 December 2026** — `flutter analyze --no-pub`
+found no issues. `flutter test --no-pub` passed 858 tests with the live
+CalDAV check disabled.
+
+- [D02 rename](../test/infrastructure/caldav/icalendar_component_preservation_test.dart)
+  retained the original master, exclusion and completed override in both
+  component orders. Orlin still showed the first open deadline of
+  18 December after the save and two further reads. The test cannot
+  establish how Reminders displays that resource.
+- [D05 concurrent completion](../test/features/tasks/application/task_sync_service_integration_test.dart)
+  used two independent Orlin caches and a loopback server. Completing the
+  same occurrence 25 seconds apart left one active series and one completed
+  copy without a conflict. With simulated Reminders writes in either order,
+  two distinct history UIDs stayed separate. Repeated syncs created no more
+  copies. Reopening a standalone copy left the series intact.
+- [D05 alarm checks](../test/infrastructure/caldav/caldav_etag_test.dart)
+  cover a client returning identical timed starts and deadlines. A rename
+  and the next completion keep the 09:00 deadline, 08:45 reminder and alarm
+  metadata. An independent reschedule or a switch to a one-off alarm
+  requires review even when the visible deadline is unchanged.
 
 - [x] Update [fake server](../test/support/fake_caldav_server.dart) and
       [discovery fixtures](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
@@ -574,15 +595,62 @@ completed entries in Reminders showed 09:00 and 08:45 on 18 December.
 Both cached records were due at 09:00 and only one retained the 08:45
 alarm. The displayed times do not establish when an alert fired.
 
+**Two further syncs · 18 December 2026, Perth.** Orlin still showed seven
+active and 15 completed tasks. All seven active deadlines matched the
+table above. After the title edit, Orlin showed D02 Renamed due 18 December
+with a daily repeat. D03 was unchanged.
+
+**Reminders at 20:35, 18 December 2026, Perth.** D02 Renamed appeared
+with the new title and a daily repeat, but still showed Yesterday
+(17 December). D03 showed Today (18 December). The completed count
+remained at 15. E01 showed Tomorrow (19 December), 08:45, Daily before
+completion. That matches the intended reminder time. The list alone
+cannot confirm the saved deadline or when the alert fires.
+
+**First E01 completion check at 20:44, 18 December 2026, Perth.**
+After the reported tick in Reminders, Orlin and Betterbird still showed
+E01 due 19 December at 09:00. Orlin still showed 8 active and 15 completed.
+Both manual syncs checked list metadata and reused the cache without
+fetching tasks or reporting warnings. The cache held one active E01 with
+an 08:45 reminder and no completed E01.
+
+**E01 follow-up on 18 December 2026, Perth.** At 20:53 Orlin refreshed
+one changed list without warnings. The 20:57 sync found no further
+changes. Orlin and Betterbird showed E01 due 20 December at 09:00.
+Orlin showed 8 active and 16 completed. Its cache held exactly one
+completed E01 due 19 December and one daily E01 due 20 December with
+an 08:45 reminder. Both were synced without conflicts. The checks
+confirm the saved reminder time. Alert delivery remains a separate test.
+
+**E01 completed in Orlin on 18 December 2026, Perth.** Before completion,
+Reminders showed E01 Renamed for 20 December at 08:45 with a daily repeat.
+After two syncs and a restart, Orlin showed 8 active and 17 completed.
+The cache held one completed E01 due 19 December, one completed E01 Renamed
+due 20 December and one active daily E01 Renamed due 21 December at 09:00
+with an 08:45 reminder. All three were synced without conflicts. The
+Reminders screenshot confirms the rename only, before the second completion.
+
+**E02 deadline check on 18 December 2026, Perth.** Betterbird showed
+E02 due at 23:07 before the rename. Orlin showed E02 iOS due at 23:07
+afterwards. The cached task had no repeat rule or reminder, and its
+calendar data had no RRULE or VALARM. Orlin scheduled a Windows alert for
+23:07 at both 22:38 and 22:42. Windows Notification Centre showed
+Orlin's “Task due” alert for E02 iOS at 23:07. This confirms delivery
+at the deadline. Whether a relative reminder and daily repeat survive
+a rename remains open for E03.
+
 Use disposable tasks for the following checks on the updated build.
 
 - [x] Compare D01–D03 across clients by first incomplete deadline and
       check the separate completed copies in Orlin and Reminders.
 - [ ] Restart Orlin and verify the D01–D03 dates and history remain
       unchanged. Confirm D03 was completed offline before reconnecting.
-- [ ] Rename D02 in Orlin without changing its schedule. After the new
-      title appears in Reminders, compare the date again and verify
-      Betterbird still shows the completed occurrence and the next one.
+- [x] Rename D02 in Orlin without changing its schedule and compare the
+      date in Reminders after the rename arrives. The discrepancy persists.
+- [x] Verify the earliest visible incomplete D02 Renamed in Betterbird
+      is due 18 December. Orlin's cached data retained the completed
+      17 December occurrence.
+- [ ] Check Betterbird's completed tasks for the 17 December D02 occurrence.
 - [x] Check the first D04–D08 advances in Orlin, including D05's
       completed copy and the reminder on the next occurrence.
 - [x] Verify in Orlin that D04 stops after three occurrences, D06 follows
@@ -591,14 +659,27 @@ Use disposable tasks for the following checks on the updated build.
       a first incomplete D06 due 25 December and D07 due 1 April.
 - [x] Check whether D05 advanced twice or recorded the same deadline twice.
       Orlin had one active series and two completed copies due 18 December.
-- [ ] Reproduce D05 with two independent clients in a sync test. Check
+- [x] Reproduce D05 with two independent clients in a sync test. Check
       that retries leave one active series and create no further history.
       Protect unrelated tasks with the same title and deadline. Preserve
       both resources when evidence of a shared occurrence is insufficient.
-- [ ] For R18, use a separate disposable task with the same schedule as
-      D05. Rename only the title in Reminders, sync and compare the
-      saved deadline and alarm offset before and after. Record the
-      notification time separately from the time displayed in Details.
+- [x] Verify the E01 schedule in Orlin. It showed a daily task due
+      19 December at 09:00 with a reminder 15 minutes before (08:45).
+      The list showed 8 active and 15 completed tasks.
+- [x] Complete E01 once in Reminders. Sync Orlin twice and check for one
+      completed copy and one active task due 20 December at 09:00 with
+      an 08:45 reminder.
+- [x] Rename the active task to E01 Renamed in Orlin, sync and complete
+      it once in Orlin. After two more syncs and a restart, verify two
+      completed copies, one active daily task due 21 December at 09:00
+      with an 08:45 reminder and no new conflicts.
+- [x] Verify Orlin's Windows notification for E02 iOS at 23:07.
+- [ ] Record whether Betterbird and Reminders alerted for E02 and when.
+- [ ] For R18, create E03 with a timed deadline, a daily repeat and a
+      reminder 15 minutes before the deadline. Verify all three in Orlin
+      before renaming only the title in Reminders. Sync and compare the
+      deadline, repeat and reminder with the original settings. Record
+      notification delivery separately from the time displayed in Details.
 - [ ] Reopen a standalone completed copy and verify it does not reschedule
       the series.
 - [x] Check the initial due date and repeat label for B01–B09 in Reminders,

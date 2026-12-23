@@ -11,8 +11,9 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 - [ ] Work through the [CalDAV compliance checklist](TODO/CALDAV-COMPLIANCE.md).
       Phase 1 and Batches 2A and 2B passed local checks. Batch 2C covers
       recurring completion (R20). The [device checks](TODO/CALDAV-COMPLIANCE.md#repeat-compatibility)
-      confirmed the three-occurrence limit and date advances. Follow up on the D02
-      date difference and D05 duplicate history before task identity and
+      confirmed the three-occurrence limit and date advances. Local tests
+      cover D02 overrides and D05 concurrent completion. Verify the D02
+      rename and D05 alarm on devices before moving to task identity and
       revision timestamps (C11 and C12).
 
 ## Open: device checks and store submission

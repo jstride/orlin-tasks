@@ -109,6 +109,110 @@ void main() {
     });
   }
 
+  group('D05 timed series returned by a second client', () {
+    const trigger = 'TRIGGER;RELATED=START;X-TEST="a:b":-PT15M';
+    const schedule =
+        'DTSTART:20261219T090000Z\r\nDUE:20261219T090000Z\r\n'
+        'RRULE:FREQ=DAILY\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n'
+        'DESCRIPTION:Leave soon\r\n$trigger\r\nEND:VALARM';
+    Task timed([String fields = schedule]) => edit.copyWith(
+      dueAt: DateTime.utc(2026, 12, 19, 9),
+      reminderAt: DateTime.utc(2026, 12, 19, 8, 45),
+      recurrenceRule: 'FREQ=DAILY',
+      sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+        'END:VTODO',
+        '$fields\r\nEND:VTODO',
+      ),
+    );
+    Task advance() => timed().copyWith(
+      pendingRepeatStart: DateTime.utc(2026, 12, 20, 8, 59, 59),
+      dueAt: DateTime.utc(2026, 12, 20, 9),
+      reminderAt: DateTime.utc(2026, 12, 20, 8, 45),
+    );
+
+    test(
+      'explicit START keeps trigger parameters and the exact offset',
+      () async {
+        respond = (_) => http.Response('', 204, headers: {'etag': '"new"'});
+        expect(await update(timed()), isA<Success<Task>>());
+        expect(
+          requests.single.body,
+          contains('TRIGGER;X-TEST="a:b";RELATED=END:-PT15M'),
+        );
+      },
+    );
+
+    test(
+      'changing or removing the reminder before sync respects the edit',
+      () async {
+        respond = (_) => http.Response('', 204, headers: {'etag': '"new"'});
+        expect(
+          await update(advance().copyWith(clearReminderAt: true)),
+          isA<Success<Task>>(),
+        );
+        expect(requests.last.body, isNot(contains('VALARM')));
+        expect(
+          await update(
+            advance().copyWith(reminderAt: DateTime.utc(2026, 12, 20, 8, 30)),
+          ),
+          isA<Success<Task>>(),
+        );
+        expect(requests.last.body, contains('TRIGGER;RELATED=END:-PT30M'));
+        expect(requests.last.body, isNot(contains('-PT15M')));
+      },
+    );
+
+    test(
+      'ambiguous or dependent schedules are never repaired by guesswork',
+      () async {
+        for (final fields in [
+          schedule.replaceFirst(
+            'DTSTART:20261219T090000Z',
+            'DTSTART:20261219T091500Z',
+          ),
+          schedule.replaceFirst(trigger, '$trigger\r\nTRIGGER:-PT15M'),
+          schedule.replaceFirst(
+            trigger,
+            'TRIGGER;RELATED=START;RELATED=END:-PT15M',
+          ),
+          schedule.replaceFirst(trigger, 'TRIGGER:-P1D'),
+          '$schedule\r\nEXDATE:20261221T090000Z',
+          '$schedule\r\nRDATE:20261221T090000Z',
+          '$schedule\r\nEXRULE:FREQ=WEEKLY',
+          '$schedule\r\nDURATION:PT1H',
+          '$schedule\r\nBEGIN:VALARM\r\nTRIGGER:-PT15M\r\nEND:VALARM',
+        ]) {
+          final result = await update(timed(fields));
+          expect((result as Failure<Task>).error, invalidTaskSchedule);
+          expect(requests, isEmpty);
+        }
+      },
+    );
+
+    test('GET after PUT checks the start and recurring alarm, even with identical due and reminder times', () async {
+      for (final (from, to) in [
+        ('DTSTART:20261220T085959Z', 'DTSTART:20261220T080000Z'),
+        (
+          'TRIGGER;X-TEST="a:b";RELATED=END:-PT15M',
+          'TRIGGER;VALUE=DATE-TIME:20261220T084500Z',
+        ),
+      ]) {
+        requests.clear();
+        respond = (request) {
+          if (request.method == 'PUT') return http.Response('', 204);
+          expect(requests.first.body, contains(from));
+          return http.Response.bytes(
+            utf8.encode(requests.first.body.replaceFirst(from, to)),
+            200,
+            headers: {'etag': '"other"'},
+          );
+        };
+        final result = await update(advance());
+        expect((result as Failure<Task>).error.code, AppErrorCode.syncConflict);
+      }
+    });
+  });
+
   test(
     'a strong PUT stores the normalized rule and preserves the next edit',
     () async {

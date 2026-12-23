@@ -16,14 +16,9 @@ Task? advanceCalendarTask(Task task) {
     task.sourceCalendarData,
     todoIndex: task.sourceTodoIndex,
   );
-  if (source.properties.any(
-    (line) => parseContentLine(line)?.name == 'EXRULE',
-  )) {
-    throw _unsafe;
-  }
   // An exception's RECURRENCE-ID refers to the original DTSTART. Keep
   // that anchor, excluding only the start that was actually completed.
-  if (dependsOnStart(source)) return advanceExcludedOccurrence(task);
+  if (hasOccurrenceReferences(source)) return advanceExcludedOccurrence(task);
   final zoneName = task.dueIsDateOnly || task.dueAt == null
       ? null
       : detectDeviceTimeZoneId();

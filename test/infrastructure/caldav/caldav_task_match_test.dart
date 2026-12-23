@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orlin_tasks/features/tasks/domain/completed_occurrence_uid.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 
@@ -79,6 +80,101 @@ void main() {
       serverHasTaskUpdate(
         server.copyWith(dueAt: now, dueIsDateOnly: true),
         draft.copyWith(dueAt: now),
+      ),
+      isFalse,
+    );
+  });
+
+  test('only matching standalone occurrence creates can differ in time', () {
+    final due = DateTime.utc(2026, 12, 18, 1);
+    final later = now.add(const Duration(seconds: 25));
+    final uid = completedOccurrenceUid('series/📚', due);
+    Task copy(String id) => server.copyWith(
+      uid: id,
+      remoteUri: server.remoteUri!.resolve('$id.ics'),
+      dueAt: due,
+      sourceCalendarData: data.replaceFirst(
+        'UID:one',
+        'UID:$id\r\nCREATED:20261217T000000Z\r\nCOMPLETED:20261217T000000Z\r\n'
+            'STATUS:COMPLETED\r\nDUE:20261218T010000Z',
+      ),
+    );
+    Task pending(String id) => Task(
+      localId: 'local-account-list-$id',
+      uid: id,
+      accountId: 'account',
+      collectionId: 'list',
+      title: 'Example',
+      status: TaskStatus.completed,
+      createdAt: later,
+      updatedAt: later,
+      completedAt: later,
+      dueAt: due,
+      syncStatus: TaskSyncStatus.pendingCreate,
+    );
+    final saved = copy(uid);
+    final local = pending(uid);
+    expect(serverHasTaskUpdate(saved, local), isTrue);
+    for (final other in [
+      copy(completedOccurrenceUid('different', due)),
+      saved.copyWith(remoteUri: server.remoteUri),
+      saved.copyWith(description: 'Edited'),
+      saved.copyWith(status: TaskStatus.needsAction, clearCompletedAt: true),
+      saved.copyWith(completedAt: later),
+      saved.copyWith(clearSourceCalendarData: true),
+      for (final extra in [
+        'RECURRENCE-ID:20261218T010000Z',
+        'STATUS:NEEDS-ACTION',
+        'DUE:20261218T020000Z',
+        'SUMMARY:Other',
+        'END:VTODO\r\nBEGIN:VTODO\r\nUID:$uid',
+        'BEGIN:VALARM\r\nTRIGGER:-PT5M\r\nEND:VALARM',
+        'RDATE:20261219T010000Z',
+      ])
+        saved.copyWith(
+          sourceCalendarData: saved.sourceCalendarData!.replaceFirst(
+            'END:VTODO',
+            '$extra\r\nEND:VTODO',
+          ),
+        ),
+    ]) {
+      expect(serverHasTaskUpdate(other, local), isFalse);
+    }
+    for (final invalid in [
+      'orlin-done-unrelated@local',
+      'orlin-done-${due.microsecondsSinceEpoch}-!@local',
+      completedOccurrenceUid('series/📚', now),
+    ]) {
+      expect(serverHasTaskUpdate(copy(invalid), pending(invalid)), isFalse);
+    }
+  });
+
+  test('a matching deadline does not prove the same series advance', () {
+    Task daily(Task task, String day, {String due = '18', String extra = ''}) =>
+        task.copyWith(
+          status: TaskStatus.needsAction,
+          clearCompletedAt: true,
+          recurrenceRule: 'FREQ=DAILY',
+          dueAt: DateTime.utc(2026, 12, 18),
+          dueIsDateOnly: true,
+          sourceCalendarData: data.replaceFirst(
+            'END:VTODO',
+            'DTSTART;VALUE=DATE:202612$day\r\n'
+                'DUE;VALUE=DATE:202612$due\r\n'
+                'RRULE:FREQ=DAILY\r\n${extra}END:VTODO',
+          ),
+        );
+    final advancing = daily(
+      draft,
+      '16',
+      due: '17',
+    ).copyWith(pendingRepeatStart: now);
+    expect(serverHasTaskUpdate(daily(server, '17'), advancing), isTrue);
+    expect(serverHasTaskUpdate(daily(server, '16'), advancing), isFalse);
+    expect(
+      serverHasTaskUpdate(
+        daily(server, '17', extra: 'EXDATE;VALUE=DATE:20261220\r\n'),
+        advancing,
       ),
       isFalse,
     );

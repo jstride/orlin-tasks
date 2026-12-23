@@ -10,6 +10,7 @@ import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 import 'package:orlin_tasks/infrastructure/caldav/dav_multistatus.dart';
 import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
@@ -1383,7 +1384,9 @@ class HttpCalDavDiscoveryService
         calendarData: body,
         syncedAt: now,
       );
-      if (!_sameEditableFields(submitted, value)) {
+      if (!_sameEditableFields(submitted, value) ||
+          (task.pendingRepeatStart != null &&
+              !sameUploadedSchedule(submitted, value))) {
         return const Failure(
           AppError(
             code: AppErrorCode.syncConflict,
@@ -1849,6 +1852,7 @@ class HttpCalDavDiscoveryService
         task,
         source,
         _parseCalDavReminderAt(sourceProperties),
+        schedule.repairedTrigger,
       ),
       'END:VTODO',
       ...source.todosAfter,
@@ -1868,33 +1872,41 @@ class HttpCalDavDiscoveryService
   /// The task's child components, in their original order.
   ///
   /// Alarms from other clients are kept: Orlin edits only the one it shows as
-  /// the reminder (the last with a `TRIGGER`). If the reminder is unchanged the
-  /// server's alarms go back as they came, except that an absolute trigger
-  /// written earlier with a `TZID` (not valid) is repaired to UTC.
+  /// the reminder (the last with a `TRIGGER`). Preserve the alarm when
+  /// correcting an invalid absolute trigger to UTC or moving an equivalent
+  /// start-relative trigger to the deadline.
   List<String> _childComponentLines(
     Task task,
     SourceCalendarParts source,
     DateTime? sourceReminder,
+    String? repairedTrigger,
   ) {
     final reminder = task.reminderAt;
     // Advancing a repeat moves the displayed reminder, but an unchanged
     // relative alarm still has the same offset. Keep its action and metadata.
     final trigger = source.reminderTriggerLine;
     final field = trigger == null ? null : parseContentLine(trigger);
-    final unchanged =
-        _sameInstant(reminder, sourceReminder) ||
-        (task.pendingRepeatStart != null &&
-            reminder != null &&
-            task.dueAt != null &&
-            field?.parameter('RELATED')?.toUpperCase() == 'END' &&
-            parseCalDavDuration(field!.rawValue) ==
-                reminder.difference(task.dueAt!));
+    final sameOffset =
+        reminder != null &&
+        task.dueAt != null &&
+        field != null &&
+        parseCalDavDuration(field.rawValue) == reminder.difference(task.dueAt!);
+    final unchanged = repairedTrigger != null
+        ? sameOffset
+        : _sameInstant(reminder, sourceReminder) ||
+              (task.pendingRepeatStart != null &&
+                  field?.parameter('RELATED')?.toUpperCase() == 'END' &&
+                  sameOffset);
     final ownIndex = source.reminderChildIndex;
 
     final lines = <String>[];
     for (final (index, child) in source.children.indexed) {
       if (index != ownIndex) {
         lines.addAll(child);
+      } else if (unchanged && repairedTrigger != null) {
+        lines.addAll(
+          child.map((line) => line == trigger ? repairedTrigger : line),
+        );
       } else if (unchanged) {
         lines.addAll(_withUtcTrigger(child, reminder));
       } else if (reminder != null) {

@@ -126,6 +126,186 @@ void main() {
     },
   );
 
+  for (final (renameFirst, remindersUploadedFirst) in [
+    (true, false),
+    (false, false),
+    (false, true),
+  ]) {
+    test(
+      'D05 concurrent Reminders completion '
+      '(rename first: $renameFirst, Reminders uploaded first: $remindersUploadedFirst)',
+      () async {
+        final fixture = await demoAccount();
+        final repository = harness.taskRepository;
+        final remote = fixture.remoteCollection;
+        final objects = remote.objects;
+        const uid = 'timed-series';
+        const path = '$uid.ics';
+        const zone = 'TZID=Australia/Perth';
+
+        Future<void> sync(int pushes) async {
+          final result = await harness.syncService.syncAccount(fixture.account);
+          final summary = (result as Success<TaskSyncSummary>).value;
+          expect(summary.rejected.map((w) => w.message), isEmpty);
+          expect(summary.warnings.map((w) => w.message), isEmpty);
+          expect(summary.pushedChanges, pushes);
+        }
+
+        Future<Task> active(int day) async {
+          final rows =
+              (await repository.loadTasks() as Success<List<Task>>).value;
+          final task = rows.singleWhere((t) => !t.isCompleted);
+          expect(task.uid, uid);
+          expect(task.recurrenceRule, 'FREQ=DAILY');
+          // Perth 09:00 due, 08:45 reminder.
+          expect(task.dueAt, DateTime.utc(2026, 12, day, 1));
+          expect(task.reminderAt, DateTime.utc(2026, 12, day, 0, 45));
+          return task;
+        }
+
+        Future<void> tick(Task task, DateTime now) async {
+          final result = await setTaskCompletion(
+            repository,
+            task,
+            completed: true,
+            now: now,
+          );
+          expect(result, isA<Success<Task>>());
+        }
+
+        await repository.createTask(
+          _localTask(
+            localId: 'draft',
+            accountId: fixture.account.accountId,
+            collectionId: fixture.collection.collectionId,
+            uid: uid,
+            title: 'D05',
+            now: DateTime.utc(2026, 12, 17),
+            dueAt: DateTime.utc(2026, 12, 18, 1),
+            reminderAt: DateTime.utc(2026, 12, 18, 0, 45),
+            recurrenceRule: 'FREQ=DAILY',
+          ),
+        );
+        await sync(1);
+        await tick(await active(18), DateTime.utc(2026, 12, 17, 14, 39, 14));
+        if (!remindersUploadedFirst) await sync(2);
+        await active(19);
+
+        // A second client also completed 18 December from its stale view.
+        // Its separate history UID is not evidence to delete either resource.
+        final other = remote.putObject(
+          objectName: 'reminders-done.ics',
+          calendarData: _vtodo(
+            uid: 'reminders-done',
+            summary: 'D05',
+            status: 'COMPLETED',
+            completedAt: '20261217T143939Z',
+            customProperties: const [
+              'DTSTART;$zone:20261218T090000',
+              'DUE;$zone:20261218T090000',
+            ],
+          ),
+        );
+        final advanced = remote.putObject(
+          objectName: path,
+          calendarData: _vtodo(
+            uid: uid,
+            summary: 'D05',
+            customProperties: const [
+              'DTSTART;$zone:20261219T090000',
+              'DUE;$zone:20261219T090000',
+              'RRULE:FREQ=DAILY',
+              'BEGIN:VALARM',
+              'ACTION:DISPLAY',
+              'DESCRIPTION:Leave soon',
+              'TRIGGER:-PT15M',
+              'X-WR-ALARMUID:preserve-me',
+              'END:VALARM',
+            ],
+          ),
+        );
+        // If Reminders uploaded first, Orlin's master PUT gets 412. Its own
+        // new history still has a distinct identity and must be preserved.
+        if (remindersUploadedFirst) await sync(1);
+        expect(objects[path], same(advanced));
+        final first = objects.values.singleWhere(
+          (o) => o.objectName.startsWith('orlin-done-'),
+        );
+        final requests = harness.server.requests..clear();
+        await sync(0);
+        await sync(0);
+        final series = await active(19);
+        expect(series.sourceCalendarData, contains('TRIGGER:-PT15M'));
+        expect(requests.where((r) => r.method == 'PUT'), isEmpty);
+        final loaded =
+            (await repository.loadTasks() as Success<List<Task>>).value;
+        final history = loaded.where((task) => task.isCompleted);
+        expect(history.map((task) => task.uid).toSet(), hasLength(2));
+        for (final task in history) {
+          expect(task.title, 'D05');
+          expect(task.dueAt, DateTime.utc(2026, 12, 18, 1));
+        }
+
+        void checkMaster(int day) {
+          final data = objects[path]!.calendarData;
+          expect(data, contains('DTSTART;$zone:202612${day}T085959'));
+          expect(data, contains('DUE;$zone:202612${day}T090000'));
+          expect(data, contains('TRIGGER;RELATED=END:-PT15M'));
+          expect(data, contains('ACTION:DISPLAY'));
+          expect(data, contains('DESCRIPTION:Leave soon'));
+          expect(data, contains('X-WR-ALARMUID:preserve-me'));
+          expect('BEGIN:VALARM'.allMatches(data), hasLength(1));
+        }
+
+        if (renameFirst) {
+          await repository.updateTask(
+            series.copyWith(
+              title: 'Renamed',
+              syncStatus: TaskSyncStatus.pendingUpdate,
+              clearLastSyncedAt: true,
+            ),
+          );
+          await sync(1);
+          checkMaster(19);
+        }
+        final before = await active(19);
+        final count = requests.length;
+        await tick(before, DateTime.utc(2026, 12, 19, 1));
+        expect(requests, hasLength(count));
+        expect((await active(20)).syncStatus, TaskSyncStatus.pendingUpdate);
+        await sync(2);
+        remote.bumpVersion();
+        await sync(0);
+        await sync(0);
+        checkMaster(20);
+        expect((await active(20)).title, renameFirst ? 'Renamed' : 'D05');
+        expect(requests.where((r) => r.method == 'DELETE'), isEmpty);
+        expect(
+          requests.where((r) => r.method == 'PUT'),
+          hasLength(renameFirst ? 3 : 2),
+        );
+        expect(objects, hasLength(4));
+        expect(objects[first.objectName], same(first));
+        expect(objects[other.objectName], same(other));
+        final rows =
+            (await repository.loadTasks() as Success<List<Task>>).value;
+        expect(rows.map((t) => t.uid).toSet(), hasLength(4));
+        expect(
+          rows.every((t) => t.syncStatus == TaskSyncStatus.synced),
+          isTrue,
+        );
+        expect(
+          rows.where((t) => t.isCompleted).map((t) => t.dueAt),
+          unorderedEquals([
+            DateTime.utc(2026, 12, 18, 1),
+            DateTime.utc(2026, 12, 18, 1),
+            DateTime.utc(2026, 12, 19, 1),
+          ]),
+        );
+      },
+    );
+  }
+
   group('C03 daily completion', () {
     late _AccountFixture fixture;
     late SqliteTaskRepository repository;
@@ -251,6 +431,122 @@ void main() {
           expect(
             saved.singleWhere((t) => t.uid == uid).pendingRepeatStart,
             isNull,
+          );
+        }
+      },
+    );
+
+    test('reopening a synced copy leaves the daily series untouched', () async {
+      await completeOffline(17);
+      await sync();
+      final objects = fixture.remoteCollection.objects;
+      final advanced = objects['daily.ics']!;
+      final tasks = (await repository.loadTasks() as Success<List<Task>>).value;
+      final copy = tasks.singleWhere((task) => task.isCompleted);
+      expect(
+        await setTaskCompletion(
+          repository,
+          copy,
+          completed: false,
+          now: DateTime.utc(2026, 12, 18),
+        ),
+        isA<Success<Task>>(),
+      );
+      expect((await sync()).pushedChanges, 1);
+      fixture.remoteCollection.bumpVersion();
+      expect((await sync()).pushedChanges, 0);
+      final reopened = _taskByUid(await repository.loadTasks(), copy.uid);
+      expect(reopened.isCompleted, isFalse);
+      expect(reopened.recurrenceRule, isNull);
+      expect(reopened.dueAt, copy.dueAt);
+      expect(objects['daily.ics'], same(advanced));
+      expect(objects, hasLength(2));
+    });
+
+    test(
+      'D05 two Orlin devices complete the same day 25 seconds apart',
+      () async {
+        final database = AppDatabase.inMemory();
+        addTearDown(database.close);
+        final client = harness.server.createClient();
+        addTearDown(client.close);
+        final other = SqliteTaskRepository(database: database);
+        await SqliteAccountRepository(database: database)
+            .saveAccount(fixture.account);
+        await other.saveRemoteSnapshot(
+          collections: [fixture.collection],
+          tasks: const [],
+        );
+        final service = TaskSyncService(
+          taskRepository: other,
+          calDavService: HttpCalDavDiscoveryService(
+            client: client,
+            localTimeZoneId: 'Australia/Perth',
+          ),
+          credentialStore: harness.credentialStore,
+        );
+        Future<void> syncOther() async {
+          final result = await service.syncAccount(fixture.account);
+          expect(
+            (result as Success<TaskSyncSummary>).value.hasWarnings,
+            isFalse,
+          );
+        }
+
+        await syncOther();
+        final before = await completeOffline(17);
+        final second = _taskByUid(await other.loadTasks(), uid);
+        expect(second.etag, before.etag);
+        expect(
+          await setTaskCompletion(
+            other,
+            second,
+            completed: true,
+            now: DateTime.utc(2026, 12, 17, 9, 0, 25),
+          ),
+          isA<Success<Task>>(),
+        );
+        expect(harness.server.requests, isEmpty);
+        await sync();
+        final remote = fixture.remoteCollection.objects;
+        final tags = remote.map((name, object) => MapEntry(name, object.etag));
+        harness.server.requests.clear();
+        await syncOther();
+        final puts = harness.server.requests.where((r) => r.method == 'PUT');
+        expect(
+          puts.map((r) => r.headers['if-match'] ?? r.headers['if-none-match']),
+          unorderedEquals([before.etag, '*']),
+        );
+        harness.server.requests.clear();
+        for (var i = 0; i < 2; i++) {
+          await sync();
+          await syncOther();
+        }
+        expect(
+          harness.server.requests.where(
+            (r) => const {'PUT', 'DELETE'}.contains(r.method),
+          ),
+          isEmpty,
+        );
+        expect(remote.map((name, object) => MapEntry(name, object.etag)), tags);
+        expect(remote, hasLength(2));
+        for (final device in [repository, other]) {
+          final tasks = (await device.loadTasks() as Success<List<Task>>).value;
+          expect(tasks, hasLength(2));
+          expect(
+            tasks.every(
+              (t) =>
+                  t.syncStatus == TaskSyncStatus.synced &&
+                  t.conflictDraft == null,
+            ),
+            isTrue,
+          );
+          final done = tasks.singleWhere((t) => t.isCompleted);
+          expect(done.dueAt, before.dueAt);
+          expect(done.completedAt, DateTime.utc(2026, 12, 17, 9));
+          expect(
+            tasks.singleWhere((t) => !t.isCompleted).dueAt,
+            DateTime.utc(2026, 12, 18),
           );
         }
       },

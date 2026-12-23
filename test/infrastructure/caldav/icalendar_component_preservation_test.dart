@@ -436,11 +436,19 @@ END:VTODO''', resource: 'completed.ics');
     },
   );
 
-  test('Betterbird completion advances the displayed due without moving the master on rename', () async {
+  group('D02 Betterbird title-only sync', () {
     const schedule = '''DTSTART;VALUE=DATE:20261216
 DUE;VALUE=DATE:20261217
 RRULE:FREQ=DAILY
 EXDATE;VALUE=DATE:20261216''';
+    const master =
+        '''BEGIN:VTODO
+UID:daily
+DTSTAMP:20261216T110000Z
+SUMMARY:Read a chapter
+STATUS:NEEDS-ACTION
+$schedule
+END:VTODO''';
     const completed = '''BEGIN:VTODO
 UID:daily
 DTSTAMP:20261217T110000Z
@@ -452,23 +460,52 @@ STATUS:COMPLETED
 PERCENT-COMPLETE:100
 COMPLETED:20261217T110000Z
 END:VTODO''';
-    final nextDue = DateTime.utc(2026, 12, 18);
-    final (:task, :body) = await _editTitle('''BEGIN:VTODO
-UID:daily
-DTSTAMP:20261216T110000Z
-SUMMARY:Read a chapter
-$schedule
-END:VTODO
-$completed''', checkSaved: (saved) => expect(saved.dueAt, nextDue));
-    expect(task.isCompleted, isFalse);
-    expect(task.dueIsDateOnly, isTrue);
-    expect(task.dueAt, nextDue);
-    expect(task.recurrenceRule, 'FREQ=DAILY');
-    expect(body, contains('SUMMARY:Edited'));
-    expect(body, contains(schedule));
-    expect(body, contains(completed));
-    expect('BEGIN:VTODO'.allMatches(body), hasLength(2));
-    expect(body, isNot(contains('DUE;VALUE=DATE:20261218')));
+
+    for (final masterFirst in [true, false]) {
+      test(
+        'keeps 18 December open across two REPORTs (master first: $masterFirst)',
+        () async {
+          void checkSeries(Task task) {
+            expect(task.uid, 'daily');
+            expect(task.sourceTodoIndex, masterFirst ? 0 : 1);
+            expect(task.status, TaskStatus.needsAction);
+            expect(task.completedAt, isNull);
+            expect(task.dueIsDateOnly, isTrue);
+            expect(task.dueAt, DateTime.utc(2026, 12, 18));
+            expect(task.recurrenceRule, 'FREQ=DAILY');
+            expect(task.pendingRepeatStart, isNull);
+            expect(task.syncStatus, TaskSyncStatus.synced);
+            final source = unfoldContentLines(task.sourceCalendarData!)
+                .join('\n');
+            expect(source, contains(schedule));
+            expect(source, contains(completed));
+          }
+
+          void checkRenamed(Task task) {
+            checkSeries(task);
+            expect(task.title, 'Edited');
+            expect(task.etag, '"edited"');
+          }
+
+          final (:task, :body) = await _editTitle(
+            masterFirst ? '$master\n$completed' : '$completed\n$master',
+            checkSaved: checkRenamed,
+            checkReloaded: checkRenamed,
+          );
+          checkSeries(task);
+          expect(task.title, 'Read a chapter');
+          expect(
+            body,
+            contains('SUMMARY:Edited\nSTATUS:NEEDS-ACTION\n$schedule'),
+          );
+          expect(body, contains(completed));
+          expect('BEGIN:VTODO'.allMatches(body), hasLength(2));
+          expect('EXDATE;'.allMatches(body), hasLength(1));
+          expect('RECURRENCE-ID;'.allMatches(body), hasLength(1));
+          expect(body, isNot(contains('DUE;VALUE=DATE:20261218')));
+        },
+      );
+    }
   });
 
   for (final masterFirst in [true, false]) {
@@ -589,12 +626,20 @@ Future<({Task task, String body})> _editTitle(
   bool legacyFirstOverride = false,
   Task Function(Task task)? edit,
   void Function(Task task)? checkSaved,
+  void Function(Task task)? checkReloaded,
 }) async {
   final serverUrl = Uri.parse('https://example.com/');
-  late String body;
+  final requests = <String>[];
+  var etag = '"original"';
+  var calendarData = '''BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Example//Tests//EN
+$todos
+END:VCALENDAR''';
   final service = HttpCalDavDiscoveryService(
     localTimeZoneId: 'UTC',
     client: MockClient((request) async {
+      requests.add(request.method);
       if (request.method == 'REPORT') {
         return http.Response(
           '''
@@ -603,12 +648,8 @@ Future<({Task task, String body})> _editTitle(
     <d:href>/tasks/$resource</d:href>
     <d:propstat>
       <d:prop>
-        <d:getetag>"original"</d:getetag>
-        <c:calendar-data><![CDATA[BEGIN:VCALENDAR
-VERSION:2.0
-PRODID:-//Example//Tests//EN
-$todos
-END:VCALENDAR]]></c:calendar-data>
+        <d:getetag>$etag</d:getetag>
+        <c:calendar-data><![CDATA[$calendarData]]></c:calendar-data>
       </d:prop>
       <d:status>HTTP/1.1 200 OK</d:status>
     </d:propstat>
@@ -621,25 +662,30 @@ END:VCALENDAR]]></c:calendar-data>
       expect(request.method, 'PUT');
       expect(request.url, serverUrl.resolve('tasks/$resource'));
       expect(request.headers['if-match'], '"original"');
-      body = unfoldContentLines(request.body).join('\n');
-      return http.Response('', 204, headers: {'etag': '"edited"'});
+      calendarData = request.body;
+      etag = '"edited"';
+      return http.Response('', 204, headers: {'etag': etag});
     }),
   );
-  final loaded = await service.loadTasks(
-    serverUrl: serverUrl,
-    accountId: 'a',
-    collections: [
-      TaskCollection(
-        accountId: 'a',
-        collectionId: 'c',
-        collectionUrl: serverUrl.resolve('tasks/'),
-        displayName: 'Tasks',
-      ),
-    ],
-    username: 'demo',
-    password: 'test',
-  );
-  final fetched = (loaded as Success<List<Task>>).value.single;
+  Future<Task> load() async {
+    final loaded = await service.loadTasks(
+      serverUrl: serverUrl,
+      accountId: 'a',
+      collections: [
+        TaskCollection(
+          accountId: 'a',
+          collectionId: 'c',
+          collectionUrl: serverUrl.resolve('tasks/'),
+          displayName: 'Tasks',
+        ),
+      ],
+      username: 'demo',
+      password: 'test',
+    );
+    return (loaded as Success<List<Task>>).value.single;
+  }
+
+  final fetched = await load();
   final task = legacyFirstOverride
       ? fetched.copyWith(
           sourceTodoIndex: 0,
@@ -657,5 +703,10 @@ END:VCALENDAR]]></c:calendar-data>
   );
   expect(updated, isA<Success<Task>>());
   checkSaved?.call((updated as Success<Task>).value);
-  return (task: task, body: body);
+  if (checkReloaded != null) {
+    checkReloaded(await load());
+    checkReloaded(await load());
+    expect(requests, ['REPORT', 'PUT', 'REPORT', 'REPORT']);
+  }
+  return (task: task, body: unfoldContentLines(calendarData).join('\n'));
 }

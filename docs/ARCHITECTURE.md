@@ -574,8 +574,9 @@ Safe default:
   edits are checked again inside the transaction.
 - A saved review that already appears to match triggers a fresh read on the
   next sync even with an unchanged list token. Only a confirmed match clears
-  it. Creates, deletions and moves still awaiting relocation require review
-  if they conflict.
+  it. Conflicting creates require review except for the verified completion
+  history case below. Conflicting deletions and moves still awaiting
+  relocation require review.
 - A remaining 409 or 412 saves the server version with the unsent local row in
   `tasks.conflict_data` inside the snapshot transaction. If the refresh or
   transaction fails, the queued edit survives. **Compare versions** in task
@@ -824,10 +825,24 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   acknowledges the new schedule. Notifications reconcile after commit.
   The server receives two separate conditional writes, so one can succeed
   before the other. Sync retries saved values without calculating another
-  occurrence. A lost history creation response can be reconciled only for
-  the expected resource, UID, fields and timestamps. A different edit
-  requires review. Retrying after keeping the server series can reuse an
+  occurrence. Retrying after keeping the server series can reuse an
   already synced completed copy for that date without overwriting it.
+- **Reconcile the same completion.** Two Orlin devices use the same
+  [history UID](../lib/features/tasks/domain/completed_occurrence_uid.dart)
+  for a given series and deadline. After a conditional create fails,
+  [check the server copy](../lib/infrastructure/caldav/caldav_task_match.dart)
+  against the generated path, account, list, UID and editable fields. Each
+  copy must be a standalone completion with matching creation and completion
+  times of its own. If the UID encodes the deadline, retain the first stored
+  timestamp even when the devices ticked at different times. A start-only
+  repeat has no deadline on the copy, so the timestamps must also match
+  across clients to the second. Distinct UIDs stay separate even if titles
+  and deadlines match.
+- **Verify the next occurrence.** After a conditional update fails or a PUT
+  returns no strong ETag, check the expected start, deadline, time zone,
+  exclusions and overrides for an advanced series. A timed reminder must
+  still repeat at the same offset. If the server schedule differs, retain
+  both versions for review.
 - **Preserve exceptions.** [Occurrence projection](../lib/infrastructure/caldav/icalendar_occurrences.dart)
   finds the first open start of supported all-day series with `EXDATE`
   or completed overrides. An exclusion and a completed `RECURRENCE-ID`
@@ -854,6 +869,15 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   This is an Orlin default. Recurrence limits apply to starts, so a final
   deadline can fall after the last permitted start. The client checklist
   covers this distinction and month boundaries.
+- **Preserve the alarm when repairing identical timed dates.** A client
+  can return a repeat with the same timed start and deadline and an alarm
+  relative to the start. With one unambiguous time offset and identical
+  source clocks and zones, Orlin can use the deadline as the anchor when
+  writing an edit. This keeps a 09:00 deadline and 08:45 reminder intact
+  when the start moves to 08:59:59. Only the trigger's `RELATED` parameter
+  changes in an otherwise unchanged alarm. A refresh alone never writes a
+  repair. See [RFC 5545 §3.8.2.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.2.3)
+  and [§3.8.6.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.6.3).
 - **Unsafe repairs stay local.** Orlin sets aside ambiguous schedules,
   including a change of start that could move a relative alarm or break a
   recurrence exception. The local edit stays available for correction and
@@ -902,8 +926,8 @@ read. These rules are covered by `test/infrastructure/caldav/`.
 - **Keep task fields separate from children.** Orlin writes task properties
   before child components and retains unmodelled task properties, embedded
   time zones, and other VTODOs. It edits only the last direct alarm with a
-  trigger. An unchanged alarm is preserved except for the existing repair
-  of invalid absolute triggers that carry a time zone.
+  trigger. An unchanged alarm is preserved except for the identical-date
+  repair above and conversion of invalid zoned absolute triggers to UTC.
 - **Lines fold on whole characters, at 75 octets** (§3.1). Folding by UTF-16
   units can split an emoji and corrupt the title.
 - **`SEQUENCE` is not changed.** RFC 5545 §3.8.7.4 ties it to an organizer

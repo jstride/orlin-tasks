@@ -1,4 +1,5 @@
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -6,12 +7,19 @@ import 'package:timezone/timezone.dart' as tz;
 /// Validate and write the related VTODO properties together. In particular,
 /// the zone for UNTIL comes from DTSTART, which can differ from DUE.
 class CalendarSchedule {
-  const CalendarSchedule._(this.start, this.due, this.rule, this.zones);
+  const CalendarSchedule._(
+    this.start,
+    this.due,
+    this.rule,
+    this.zones, {
+    this.repairedTrigger,
+  });
 
   final String? start;
   final String? due;
   final String? rule;
   final Map<String, tz.Location> zones;
+  final String? repairedTrigger;
 
   /// Include the first occurrence even if the series began years ago.
   int zoneStartYear(DateTime now) {
@@ -131,9 +139,26 @@ class CalendarSchedule {
         start = property('DTSTART', first);
       }
     }
-    if (original != null && start != original && dependsOnStart(source)) {
-      // A silent re-anchor would move an alarm or detach an exception.
-      throw _invalid;
+    String? repairedTrigger;
+    if (advancing || (original != null && start != original)) {
+      if (hasOccurrenceReferences(source)) throw _invalid;
+      if (_hasStartAlarm(source)) {
+        // Never move an alarm with the start. For an imported zero-length
+        // repeat only, the original end is an equivalent alarm anchor.
+        if (!repeating ||
+            sourceRule == null ||
+            prior == null ||
+            sourceDue == null ||
+            (task.pendingRepeatStart == null && due != sourceDue.line)) {
+          throw _invalid;
+        }
+        repairedTrigger = _dueTrigger(
+          task,
+          source,
+          prior,
+          _readDate(sourceDue.line),
+        );
+      }
     }
     if (start == null) return CalendarSchedule._(null, due, null, zones);
     final actual = _readDate(start);
@@ -171,7 +196,13 @@ class CalendarSchedule {
         actual.value == _day(deadline!.subtract(const Duration(days: 1)))) {
       normalized = '$normalized;BYMONTHDAY=-1';
     }
-    return CalendarSchedule._(start, due, normalized, zones);
+    return CalendarSchedule._(
+      start,
+      due,
+      normalized,
+      zones,
+      repairedTrigger: repairedTrigger,
+    );
   }
 }
 
@@ -185,7 +216,12 @@ ICalDateLine _readDate(String line) {
       (date.tzid != null) != (date.kind == ICalDateKind.zoned)) {
     throw _invalid;
   }
-  final type = parseContentLine(line)?.parameter('VALUE')?.toUpperCase();
+  final field = parseContentLine(line)!;
+  if (field.hasRepeatedParameter('VALUE') ||
+      field.hasRepeatedParameter('TZID')) {
+    throw _invalid;
+  }
+  final type = field.parameter('VALUE')?.toUpperCase();
   if (type != null &&
       type != (date.kind == ICalDateKind.date ? 'DATE' : 'DATE-TIME')) {
     throw _invalid;
@@ -337,25 +373,67 @@ DateTime _earlierStart(
   throw _invalid;
 }
 
-bool dependsOnStart(SourceCalendarParts source) {
-  if (source.todosBefore.isNotEmpty ||
-      source.todosAfter.isNotEmpty ||
-      source.properties.any(
-        (line) => const {
-          'RECURRENCE-ID',
-          'EXDATE',
-          'RDATE',
-        }.contains(parseContentLine(line)?.name),
-      )) {
-    return true;
-  }
+bool hasOccurrenceReferences(SourceCalendarParts source) =>
+    source.todosBefore.isNotEmpty ||
+    source.todosAfter.isNotEmpty ||
+    source.properties.any(
+      (line) => const {
+        'RECURRENCE-ID',
+        'EXDATE',
+        'RDATE',
+        'EXRULE',
+      }.contains(parseContentLine(line)?.name),
+    );
+
+bool _hasStartAlarm(SourceCalendarParts source) {
   for (final line in source.children.expand((child) => child)) {
     final property = parseContentLine(line);
     if (property?.name == 'TRIGGER' &&
-        property!.parameter('RELATED')?.toUpperCase() != 'END' &&
+        (property!.hasRepeatedParameter('RELATED') ||
+            property.parameter('RELATED')?.toUpperCase() != 'END') &&
         RegExp(r'^[+-]?P', caseSensitive: false).hasMatch(property.value)) {
       return true;
     }
   }
   return false;
+}
+
+// Some clients return identical timed DTSTART and DUE with an implicit
+// START trigger. Keep the entire VALARM and its offset when correcting
+// DTSTART (RFC 5545 §§3.8.2.3, 3.8.6.3). Reject ambiguous anchors.
+String _dueTrigger(
+  Task task,
+  SourceCalendarParts source,
+  ICalDateLine start,
+  ICalDateLine due,
+) {
+  if (start.kind == ICalDateKind.date ||
+      start.kind != due.kind ||
+      start.tzid != due.tzid ||
+      start.value != due.value ||
+      task.dueIsDateOnly ||
+      task.dueAt == null ||
+      source.properties.any(
+        (line) => parseContentLine(line)?.name == 'DURATION',
+      )) {
+    throw _invalid;
+  }
+  final trigger = source.children
+      .expand((child) => child)
+      .map(parseContentLine)
+      .whereType<ICalContentLine>()
+      .where((field) => field.name == 'TRIGGER')
+      .singleOrNull;
+  if (trigger == null ||
+      trigger.line != source.reminderTriggerLine ||
+      trigger.hasRepeatedParameter('RELATED') ||
+      trigger.hasRepeatedParameter('VALUE') ||
+      trigger.parameter('TZID') != null ||
+      (trigger.parameter('RELATED') ?? 'START').toUpperCase() != 'START' ||
+      (trigger.parameter('VALUE') ?? 'DURATION').toUpperCase() != 'DURATION' ||
+      !RegExp(r'^[+-]?PT', caseSensitive: false).hasMatch(trigger.rawValue) ||
+      parseCalDavDuration(trigger.rawValue) == null) {
+    throw _invalid;
+  }
+  return "${trigger.headerWithout('RELATED')};RELATED=END:${trigger.rawValue}";
 }
