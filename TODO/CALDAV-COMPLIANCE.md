@@ -27,6 +27,7 @@ checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
 R20 following the [completion checks](#repeat-compatibility). Batch 2D
 covers C11 and C12. Batch 2E covers R09–R11 and R16. Batch 3A covers
 C13 and C14. Batch 3B covers C15 and C16. Batch 3C covers C17 and C18.
+Batch 4A covers C20.
 Run the remaining R20 device checks with E03–E07 in [verification](#verification).
 
 For each remaining change, reproduce the case in a regression test,
@@ -203,11 +204,13 @@ at the review baseline unless a different file is named.
       [WebDAV §19](https://www.rfc-editor.org/rfc/rfc4918.html#section-19).
       **Verified** [XML tests][dav] cover UTF-8, both UTF-16 byte orders, declared
       charsets, emoji and invalid input.
-- [ ] **C20 · P1 — Suspend automatic retries after HTTP 507.** For a request
-      prompted by a user action, keep the failed operation intact across
-      startup and periodic sync until the user requests it again. Test a
-      pending delete as well as an edit. Lines 1905–1910 and
-      [retry handling](../lib/features/tasks/application/task_sync_service.dart#L307).
+- [x] **C20 · P1 — Suspend automatic retries after HTTP 507.** Batch 4A
+      keeps the original task or list operation in SQLite. Startup,
+      periodic refresh and automatic pushes skip it until **Sync now** or
+      **Retry**. Unrelated changes can still sync. [Request tests][request]
+      cover direct and nested storage failures. [Sync tests][sync] cover
+      edits, creates, deletes, moves, list metadata and restart.
+      [Widget tests][widget] cover retry intent and hidden deletes.
       [WebDAV §11.5](https://www.rfc-editor.org/rfc/rfc4918.html#section-11.5).
 - [ ] **C21 · P1 — Support Digest authentication and validate Basic input.**
       Test a Digest-only challenge and a rejected password over HTTPS. For
@@ -335,12 +338,15 @@ is valid. RFC links here explain the relevant data model or recommendation.
       denied write, invalid calendar data, a UID collision, a size limit and a
       stale ETag. Keep rejected work recoverable and show the appropriate action.
       [CalDAV §5.3.2.1](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.2.1).
-      **Partial** [Request tests][request] cover HTTP 408, 429, 5xx and stalled
-      requests. The write rejection cases above remain open.
-- [ ] **R13 — Keep delete intent through retries.** A rejected delete with
-      a URL becomes an update on [retry](../lib/features/tasks/application/task_sync_service.dart#L307).
-      Test a rejected delete across restart and a 202 response followed by a
-      resource still present. Confirm deletion before dropping the queue entry.
+      **Partial** [Request tests][request] cover HTTP 408, 429, transient
+      5xx responses, insufficient storage (C20) and stalled requests.
+      The write rejection cases above remain open.
+- [ ] **R13 — Keep delete intent through retries.** Batch 4A preserves a
+      delete across HTTP 507, restart and manual retry. Other rejections
+      stored as `syncError` can still become updates on
+      [retry](../lib/features/tasks/application/task_sync_service.dart#L395).
+      Test those cases and a 202 response followed by a resource still
+      present. Confirm deletion before dropping the queue entry.
       [HTTP §9.3.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5).
 - [x] **R14 — Detect an unauthenticated principal.** A 207 with
       `DAV:unauthenticated` must fail setup and [reconnection](../lib/app/startup/startup_content.dart#L2577)
@@ -488,6 +494,14 @@ live CalDAV check. Local checks cover embedded definitions, concurrent
 advances, nominal day alarms, the repeat end day, cache version 7 and
 outgoing transitions beyond 2037. E06 and E07 remain open for external
 clients.
+
+**Batch 4A · 23 December 2026** — `flutter analyze --no-pub` found no
+issues. `flutter test --no-pub` passed 984 tests and skipped the opt-in
+live CalDAV check. The local server simulated HTTP 507, including a
+failed retry followed by a restart. Tests verified the original method,
+destination and conditional headers, continued sync of unrelated tasks
+and the Retry action for hidden deletes. There is no need to fill a live
+account to test C20. R12 and R13 remain open for other server responses.
 
 - [x] Update [fake server](../test/support/fake_caldav_server.dart) and
       [discovery fixtures](../test/infrastructure/caldav/caldav_discovery_service_test.dart)

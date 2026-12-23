@@ -47,8 +47,9 @@ INSERT INTO tasks (
   description, status, due_at, due_is_date_only,
   reminder_at, recurrence_rule, priority,
   completed_at, created_at, updated_at, last_synced_at, last_pushed_at_ms, manual_order,
-  source_calendar_data, source_todo_index, sync_status, remote_collection_id, repeat_start_date, pending_repeat_start
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  source_calendar_data, source_todo_index, sync_status, remote_collection_id, repeat_start_date, pending_repeat_start,
+  storage_blocked
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(local_id) DO UPDATE SET
   account_id = excluded.account_id,
   collection_id = excluded.collection_id,
@@ -80,7 +81,8 @@ ON CONFLICT(local_id) DO UPDATE SET
     THEN tasks.source_todo_index
     ELSE excluded.source_todo_index
   END,
-  sync_status = excluded.sync_status
+  sync_status = excluded.sync_status,
+  storage_blocked = excluded.storage_blocked
 WHERE tasks.conflict_data IS NULL OR excluded.sync_status = 'syncConflict'
 ''';
 
@@ -112,7 +114,8 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start,
+       storage_blocked
 FROM tasks
 WHERE sync_status != ?
 ORDER BY completed_at IS NOT NULL, due_at IS NULL, due_at, updated_at DESC
@@ -141,7 +144,8 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start,
+       storage_blocked
 FROM tasks
 WHERE sync_status IN (?, ?, ?)
 ORDER BY updated_at
@@ -174,10 +178,13 @@ SELECT collection_id, account_id, display_name, collection_url,
        calendar_color_hex, color_palette_key, color_custom_hue,
        sync_token, ctag, last_synced_at, metadata_sync_status
 FROM task_collections
-WHERE metadata_sync_status = ?
+WHERE metadata_sync_status IN (?, ?)
 ORDER BY display_name COLLATE NOCASE
 ''',
-        [TaskCollectionMetadataSyncStatus.pendingUpdate.name],
+        [
+          TaskCollectionMetadataSyncStatus.pendingUpdate.name,
+          TaskCollectionMetadataSyncStatus.storageBlocked.name,
+        ],
       );
 
       return Success(resultSet.map(_collectionFromRow).toList(growable: false));
@@ -455,6 +462,29 @@ AND (last_pushed_at_ms IS NULL OR last_pushed_at_ms NOT BETWEEN ? AND ?)
     TaskCollection collection,
   ) async {
     try {
+      if (collection.metadataSyncStatus ==
+          TaskCollectionMetadataSyncStatus.storageBlocked) {
+        // A refusal should never recreate a removed list or replace a
+        // newer name or colour saved while PROPPATCH was in flight.
+        database.raw.execute(
+          '''
+UPDATE task_collections SET metadata_sync_status = ?
+WHERE collection_id = ? AND account_id = ? AND collection_url = ?
+  AND display_name = ? AND calendar_color_hex IS ?
+  AND metadata_sync_status IN ('pendingUpdate', 'storageBlocked')
+''',
+          [
+            collection.metadataSyncStatus.name,
+            collection.collectionId,
+            collection.accountId,
+            collection.collectionUrl.toString(),
+            collection.displayName,
+            collection.calendarColorHex,
+          ],
+        );
+        if (database.raw.updatedRows != 1) throw StateError('The list changed.');
+        return Success(collection);
+      }
       database.raw.execute(
         _upsertCollectionSql,
         _collectionSqlValues(collection),
@@ -652,14 +682,16 @@ INSERT INTO task_move_copies (
                 current.etag != submitted.etag))) {
       throw StateError('The upload no longer matches the local task.');
     }
-    if (uploaded.syncStatus == TaskSyncStatus.syncError) {
+    if (uploaded.storageBlocked ||
+        uploaded.syncStatus == TaskSyncStatus.syncError) {
       // A rejected upload hasn't changed the server. Only mark the exact
       // version that was refused, never a newer edit or a deleted draft.
       if (current == null || !sameTaskEdit(current, submitted)) {
         throw StateError('The rejected task has changed.');
       }
       return current.copyWith(
-        syncStatus: TaskSyncStatus.syncError,
+        syncStatus: uploaded.syncStatus,
+        storageBlocked: uploaded.storageBlocked,
         remoteCollectionId: submitted.remoteCollectionId,
       );
     }
@@ -980,7 +1012,8 @@ LIMIT 1
         database.raw.execute(
           '''
 UPDATE tasks
-SET sync_status = ?, updated_at = ?, last_synced_at = NULL
+SET sync_status = ?, updated_at = ?, last_synced_at = NULL,
+    storage_blocked = CASE WHEN sync_status = 'pendingDelete' THEN storage_blocked ELSE 0 END
 WHERE local_id = ?
 ''',
           [
@@ -1102,7 +1135,8 @@ AND (collection_id = ? OR remote_collection_id = ?)
             '''
 UPDATE tasks SET local_id = ?, collection_id = ?, updated_at = ?,
   remote_uri = NULL, remote_collection_id = NULL, etag = NULL,
-  last_synced_at = NULL, last_pushed_at_ms = NULL, sync_status = 'pendingCreate'
+  last_synced_at = NULL, last_pushed_at_ms = NULL, sync_status = 'pendingCreate',
+  storage_blocked = 0
 WHERE local_id = ?
 ''',
             [draftId, target.collectionId, now, task.localId],
@@ -1175,7 +1209,8 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        description, status, due_at, due_is_date_only,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
-       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start
+       source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start,
+       storage_blocked
 FROM tasks
 WHERE collection_id IN ($placeholders)
    OR (sync_status != 'synced' AND remote_collection_id IN ($placeholders))
@@ -1328,6 +1363,7 @@ WHERE collection_id IN ($placeholders)
       task.remoteCollectionId,
       _dateToTextOrNull(task.repeatStartDate),
       _dateToTextOrNull(task.pendingRepeatStart),
+      task.storageBlocked ? 1 : 0,
     ];
   }
 
@@ -1364,8 +1400,8 @@ LIMIT 1
       return remoteCollection;
     }
     final cachedCollection = _collectionFromRow(existing.single);
-    if (cachedCollection.metadataSyncStatus !=
-        TaskCollectionMetadataSyncStatus.pendingUpdate) {
+    if (cachedCollection.metadataSyncStatus ==
+        TaskCollectionMetadataSyncStatus.synced) {
       return remoteCollection.copyWith(
         colorSelection:
             remoteCollection.colorSelection ??
@@ -1458,6 +1494,7 @@ LIMIT 1
         sourceCalendarData: row['source_calendar_data'] as String?,
         sourceTodoIndex: row['source_todo_index'] as int?,
         syncStatus: _taskSyncStatus(row['sync_status'] as String),
+        storageBlocked: row['storage_blocked'] == 1,
       ),
       localTimeZoneId: database.localTimeZoneId,
     );

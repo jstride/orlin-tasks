@@ -2618,12 +2618,17 @@ A tinted chip competes with the priority flag and shouts a routine state; the
 trailing hierarchy (flag 18 / recurrence 14–16 / dot 9) already owns that group.
 In practice most rows show **no** pending marker — the ambient indicator suffices.
 
-**Failure is the one prominent moment.** Two shapes, by duration:
+**Failure is the one prominent moment.** Match the action to the cause.
 
 - **Transient failure** (an attempt failed, will retry) → an M3 **snackbar**:
   standard `inverseSurface` pill, `inverseOnSurface` text, a single
   `inversePrimary` **Retry** action. Copy: "Sync failed. Check your server
   connection." One line, one action, auto-dismiss.
+- **Server storage full** keeps the failed sync indicator and **Retry**
+  action visible, including for a hidden delete or a list change. Explain
+  that the user needs to free space on the server before retrying. Mark
+  affected task rows with the error glyph. Automatic refreshes leave the
+  operation paused without repeating the snackbar.
 - **Persistent failure** (auth expired, server unreachable) → an inline `error`
   notice on the **Settings account row** (and a small `error` dot on the ambient
   indicator), because it needs a deliberate fix, not a fleeting toast.

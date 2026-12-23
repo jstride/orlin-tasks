@@ -385,7 +385,8 @@ Offline behaviour:
 - Local changes are written to SQLite.
 - Pending changes are queued.
 - UI clearly indicates unsynced changes where needed.
-- Sync retries later.
+- Sync retries transient failures later. A server storage refusal requires
+  an explicit retry.
 
 ## Source of truth model
 
@@ -669,12 +670,26 @@ Safe default:
   created in a list that no longer exists) does **not** abort the sync. The task is
   kept on the device, marked `syncError` and reported on the sync summary; a
   manual sync resets it to pending and tries again, an automatic one does not (or
-  it would fail on every pass). Timeouts, 5xx and authentication failures still
-  stop the sync, because they may pass.
+  it would fail on every pass). Authentication failures still stop the sync
+  for the affected account.
+- A write refused for insufficient server storage (HTTP 507, including
+  a DAV status inside a 207 response) pauses only that operation until
+  **Sync now** or **Retry** under
+  [RFC 4918 §11.5](https://www.rfc-editor.org/rfc/rfc4918.html#section-11.5).
+  SQLite adds `tasks.storage_blocked` with a default of zero for existing
+  rows. A pending delete stays hidden and a partially applied move retains
+  its recorded progress. List metadata uses `storageBlocked` in the existing
+  metadata status column. The refusal applies only to the submitted version.
+  Startup, timers and automatic pushes skip paused writes and report them
+  in the sync summary. A manual retry keeps the pause on disk while the
+  request is in flight, so a timeout or restart cannot release it.
+- A multi-status response to a single-task PUT, MOVE or DELETE without
+  a storage error leaves the write unconfirmed and queued for normal retry.
 - The CalDAV request itself establishes server availability. A 60-second
-  deadline covers response headers and body. HTTP 408, 429, 5xx and transport
-  failures leave work queued for a later sync. There is no connectivity probe
-  to a third party or immediate replay of a timed-out write.
+  deadline covers response headers and body. HTTP 408, 429, other 5xx and
+  transport failures stop the pass and leave work queued for a later sync.
+  There is no third-party connectivity probe or immediate replay of a
+  timed-out write.
 - A missing list is **never deleted automatically**. If no known list remains,
   the IDs disagree with the URLs or any check fails, sync keeps the previous
   snapshot. Otherwise an authenticated, same-origin depth-zero PROPFIND must

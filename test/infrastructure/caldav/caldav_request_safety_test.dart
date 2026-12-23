@@ -164,9 +164,9 @@ void main() {
     });
   }
 
-  for (final status in [408, 429, 500, 503, null]) {
+  for (final status in [408, 429, 500, 503, 507, null]) {
     final label = status == null ? 'transport timeout' : 'HTTP $status';
-    test('treats $label as temporary without retry', () async {
+    test('classifies $label without retrying or falling back', () async {
       respond = (_) {
         if (status == null) throw TimeoutException('Timed out');
         return http.Response('', status);
@@ -180,6 +180,11 @@ void main() {
       );
       Future<void> check<T>(Future<Result<T>> operation) async {
         final error = (await operation as Failure<T>).error;
+        if (status == 507) {
+          expect(error.code, AppErrorCode.insufficientStorage);
+          expect(error.message, contains('Free up space'));
+          return;
+        }
         expect(error.code, AppErrorCode.serverUnavailable);
         if (status == null) {
           expect(error.cause, isA<TimeoutException>());
@@ -239,6 +244,100 @@ void main() {
       ]);
     });
   }
+
+  test('a 507 during source recovery stops the conditional update', () async {
+    respond = (_) => http.Response('', 507);
+    final result = await service.updateTask(
+      serverUrl: server,
+      task: task.copyWith(
+        remoteUri: server.resolve('/home/tasks/item.ics'),
+        etag: '"v1"',
+      ),
+      username: 'demo',
+      password: 'secret',
+    );
+    expect(
+      (result as Failure<Task>).error.code,
+      AppErrorCode.insufficientStorage,
+    );
+    expect(requests.single.method, 'GET');
+  });
+
+  test('PROPPATCH reports the 507 behind a rolled-back property', () async {
+    respond = (_) => http.Response('''
+<d:multistatus xmlns:d="DAV:" xmlns:a="http://apple.com/ns/ical/">
+  <d:response><d:href>/home/tasks/</d:href>
+    <d:propstat><d:prop><d:displayname/></d:prop>
+      <d:status>HTTP/1.1 424 Failed Dependency</d:status></d:propstat>
+    <d:propstat><d:prop><a:calendar-color/></d:prop>
+      <d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:propstat>
+  </d:response>
+</d:multistatus>''', 207);
+    final result = await service.updateTaskCollection(
+      serverUrl: server,
+      collection: list.copyWith(calendarColorHex: '#228833'),
+      username: 'demo',
+      password: 'secret',
+    );
+    expect(
+      (result as Failure<TaskCollection>).error.code,
+      AppErrorCode.insufficientStorage,
+    );
+    expect(requests.single.method, 'PROPPATCH');
+  });
+
+  test('DELETE never accepts a 507 inside a 207 response as success', () async {
+    respond = (_) => http.Response('''
+<multistatus xmlns="DAV:"><response>
+  <href>/home/tasks/item.ics</href>
+  <status>HTTP/1.1 507 Insufficient Storage</status>
+</response></multistatus>''', 207);
+    final result = await service.deleteTask(
+      serverUrl: server,
+      task: task.copyWith(
+        remoteUri: server.resolve('/home/tasks/item.ics'),
+        etag: '"v1"',
+      ),
+      username: 'demo',
+      password: 'secret',
+    );
+    expect(
+      (result as Failure<void>).error.code,
+      AppErrorCode.insufficientStorage,
+    );
+    expect(requests.single.method, 'DELETE');
+  });
+
+  test(
+    'MOVE reports storage failure even after another resource failed',
+    () async {
+      respond = (_) => http.Response('''
+<multistatus xmlns="DAV:">
+  <response><href>/home/old/item.ics</href>
+    <status>HTTP/1.1 424 Failed Dependency</status></response>
+  <response><href>/home/tasks/item.ics</href>
+    <status>HTTP/1.1 507 Insufficient Storage</status></response>
+</multistatus>''', 207);
+      final result = await service.moveTask(
+        serverUrl: server,
+        task: task.copyWith(
+          remoteUri: server.resolve('/home/old/item.ics'),
+          etag: '"v1"',
+          sourceCalendarData:
+              'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:item\r\n'
+              'SUMMARY:Local edit\r\nEND:VTODO\r\nEND:VCALENDAR\r\n',
+        ),
+        destination: list,
+        username: 'demo',
+        password: 'secret',
+      );
+      expect(
+        (result as Failure<Task>).error.code,
+        AppErrorCode.insufficientStorage,
+      );
+      expect(requests.single.method, 'MOVE');
+    },
+  );
 
   for (final status in [301, 302, 303, 307, 308]) {
     test('validates the CalDAV endpoint after a same-origin $status', () async {

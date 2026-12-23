@@ -20,6 +20,7 @@ class Task {
     required this.createdAt,
     required this.updatedAt,
     required this.syncStatus,
+    this.storageBlocked = false,
     this.remoteUri,
     this.remoteCollectionId,
     this.etag,
@@ -97,6 +98,10 @@ class Task {
   final Task? conflictDraft;
   final TaskSyncStatus syncStatus;
 
+  /// A server storage refusal pauses this queued write without losing its
+  /// operation. In particular, a pending delete must stay a delete.
+  final bool storageBlocked;
+
   bool get isCompleted => status == TaskStatus.completed;
 
   /// A rejected create still has no server resource to update. An edit,
@@ -144,6 +149,7 @@ class Task {
     DateTime? lastSyncedAt,
     bool clearLastSyncedAt = false,
     TaskSyncStatus? syncStatus,
+    bool? storageBlocked,
     int? manualOrder,
     bool clearManualOrder = false,
     String? sourceCalendarData,
@@ -193,6 +199,10 @@ class Task {
           ? null
           : lastSyncedAt ?? this.lastSyncedAt,
       syncStatus: syncStatus ?? this.syncStatus,
+      storageBlocked:
+          storageBlocked ??
+          (this.storageBlocked &&
+              (syncStatus == null || syncStatus == this.syncStatus)),
       manualOrder: clearManualOrder ? null : manualOrder ?? this.manualOrder,
       sourceCalendarData: clearSourceCalendarData
           ? null

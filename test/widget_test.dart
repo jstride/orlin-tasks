@@ -3055,6 +3055,107 @@ void main() {
     return (database: database, account: account, lists: lists);
   }
 
+  Future<_StorageBlockedSyncService> pumpBlockedTask(
+    WidgetTester tester, {
+    required bool deleted,
+  }) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final home = await twoListCache();
+    final now = DateTime.now();
+    await SqliteTaskRepository(database: home.database).createTask(
+      Task(
+        localId: 'draft',
+        accountId: home.account.accountId,
+        collectionId: 'Inbox',
+        uid: 'draft',
+        title: 'Blocked task',
+        status: TaskStatus.needsAction,
+        dueAt: now,
+        createdAt: now,
+        updatedAt: now,
+        syncStatus: deleted
+            ? TaskSyncStatus.pendingDelete
+            : TaskSyncStatus.pendingUpdate,
+        storageBlocked: true,
+      ),
+    );
+    final sync = _StorageBlockedSyncService();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWith((ref) async => home.database),
+          taskSyncServiceProvider.overrideWith((ref) async => sync),
+        ],
+        child: MaterialApp(
+          theme: OrlinTheme.light,
+          home: HomeScreen(account: home.account, syncOnStartup: deleted),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return sync;
+  }
+
+  testWidgets('storage warning for a hidden delete offers a manual retry', (
+    tester,
+  ) async {
+    final sync = await pumpBlockedTask(tester, deleted: true);
+    expect(find.text('Blocked task'), findsNothing);
+    expect(sync.requests, [false]);
+    await tester.pump(const Duration(minutes: 30));
+    await tester.pumpAndSettle();
+    expect(sync.requests, [false, false]);
+    await tester.tap(find.byKey(const ValueKey('sync-glance-button')));
+    await tester.pumpAndSettle();
+    expect(find.text(TaskSyncSummary.storageWarning), findsOneWidget);
+    expect(find.text('Reconnect account'), findsNothing);
+    sync.delay = Completer<void>();
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    await tester.pump(const Duration(minutes: 30));
+    expect(sync.requests, [false, false, true]);
+    // The periodic refresh queued during Retry must remain automatic.
+    sync.delay!.complete();
+    await tester.pumpAndSettle();
+    expect(sync.requests, [false, false, true, false]);
+    expect(find.text('Synced.'), findsNothing);
+  });
+
+  testWidgets('storage warning on a cached task offers Retry sync', (
+    tester,
+  ) async {
+    final sync = await pumpBlockedTask(tester, deleted: false);
+    expect(sync.requests, isEmpty);
+    expect(find.byTooltip(TaskSyncSummary.storageWarning), findsOneWidget);
+    await tester.tap(find.text('Blocked task'));
+    await tester.pumpAndSettle();
+    expect(find.text(TaskSyncSummary.storageWarning), findsOneWidget);
+    await tester.tap(find.text('Retry sync'));
+    await tester.pumpAndSettle();
+    expect(sync.requests, [true]);
+    expect(find.text('Synced.'), findsNothing);
+
+    // The retry action stays disabled during an automatic refresh.
+    sync.delay = Completer<void>();
+    await tester.pump(const Duration(minutes: 30));
+    await tester.pump();
+    expect(sync.requests, [true, false]);
+    final button = find.ancestor(
+      of: find.text('Retry sync'),
+      matching: find.byWidgetPredicate((widget) => widget is FilledButton),
+    );
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    sync.delay!.complete();
+    await tester.pumpAndSettle();
+    expect(sync.requests, [true, false]);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(sync.requests, [true, false, true]);
+  });
+
   testWidgets('moving a rejected new task retries its creation', (
     tester,
   ) async {
@@ -15665,7 +15766,10 @@ class _StartupSnapshotSyncService extends _SuccessfulTaskSyncService {
   var started = false;
 
   @override
-  Future<Result<TaskSyncSummary>> syncAccount(CalDavAccount account) async {
+  Future<Result<TaskSyncSummary>> syncAccount(
+    CalDavAccount account, {
+    bool userInitiated = true,
+  }) async {
     final repositoryAtStart = repository;
     started = true;
     await finish.future;
@@ -15707,7 +15811,10 @@ class _SuccessfulTaskSyncService extends TaskSyncService {
   var pushCount = 0;
 
   @override
-  Future<Result<TaskSyncSummary>> syncAccount(CalDavAccount account) async {
+  Future<Result<TaskSyncSummary>> syncAccount(
+    CalDavAccount account, {
+    bool userInitiated = true,
+  }) async {
     syncCount += 1;
     return const Success(
       TaskSyncSummary(pushedChanges: 1, refreshedLists: 1, refreshedTasks: 1),
@@ -15725,6 +15832,28 @@ class _SuccessfulTaskSyncService extends TaskSyncService {
   }
 }
 
+class _StorageBlockedSyncService extends _SuccessfulTaskSyncService {
+  final requests = <bool>[];
+  Completer<void>? delay;
+
+  @override
+  Future<Result<TaskSyncSummary>> syncAccount(
+    CalDavAccount account, {
+    bool userInitiated = true,
+  }) async {
+    requests.add(userInitiated);
+    await delay?.future;
+    return const Success(
+      TaskSyncSummary(
+        pushedChanges: 0,
+        refreshedLists: 0,
+        refreshedTasks: 0,
+        storageBlockedCount: 1,
+      ),
+    );
+  }
+}
+
 /// A sync that reports one list as removed from the server.
 class _RemovedListSyncService extends _SuccessfulTaskSyncService {
   _RemovedListSyncService(this.removed);
@@ -15732,7 +15861,10 @@ class _RemovedListSyncService extends _SuccessfulTaskSyncService {
   final List<RemovedTaskList> removed;
 
   @override
-  Future<Result<TaskSyncSummary>> syncAccount(CalDavAccount account) async {
+  Future<Result<TaskSyncSummary>> syncAccount(
+    CalDavAccount account, {
+    bool userInitiated = true,
+  }) async {
     syncCount += 1;
     if (account.accountId != removed.first.collection.accountId) {
       if (syncCount > 2) {
@@ -15800,7 +15932,10 @@ class _DelayedTaskSyncService extends TaskSyncService {
   final Completer<void> completer;
 
   @override
-  Future<Result<TaskSyncSummary>> syncAccount(CalDavAccount account) async {
+  Future<Result<TaskSyncSummary>> syncAccount(
+    CalDavAccount account, {
+    bool userInitiated = true,
+  }) async {
     await completer.future;
     return const Success(
       TaskSyncSummary(pushedChanges: 0, refreshedLists: 0, refreshedTasks: 0),
@@ -15900,7 +16035,10 @@ class _WarningTaskSyncService extends TaskSyncService {
       );
 
   @override
-  Future<Result<TaskSyncSummary>> syncAccount(CalDavAccount account) async {
+  Future<Result<TaskSyncSummary>> syncAccount(
+    CalDavAccount account, {
+    bool userInitiated = true,
+  }) async {
     return const Success(
       TaskSyncSummary(
         pushedChanges: 0,
@@ -15930,7 +16068,10 @@ class _FailureTaskSyncService extends TaskSyncService {
       );
 
   @override
-  Future<Result<TaskSyncSummary>> syncAccount(CalDavAccount account) async {
+  Future<Result<TaskSyncSummary>> syncAccount(
+    CalDavAccount account, {
+    bool userInitiated = true,
+  }) async {
     return const Failure(
       AppError(code: AppErrorCode.unknown, message: 'HTTP 408 was returned.'),
     );

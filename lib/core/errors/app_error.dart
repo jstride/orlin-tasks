@@ -1,6 +1,7 @@
 enum AppErrorCode {
   authenticationFailed,
   serverUnavailable,
+  insufficientStorage,
   unsupportedServer,
   taskCollectionNotFound,
   taskMoveRejected,

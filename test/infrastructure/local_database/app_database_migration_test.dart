@@ -85,6 +85,29 @@ INSERT INTO tasks (
     return {for (final task in tasks) task.localId: task};
   }
 
+  test('adding the storage pause keeps existing deletes queued', () async {
+    createOldDatabase([(id: 'deleted', dueAt: null, source: null)]);
+    // Recreate the previous cache with all data repairs already applied.
+    final previous = AppDatabase.open(path);
+    previous.raw
+      ..execute('ALTER TABLE tasks DROP COLUMN storage_blocked')
+      ..execute("UPDATE tasks SET sync_status = 'pendingDelete', etag = 'v1'");
+    previous.close();
+
+    final database = AppDatabase.open(path);
+    addTearDown(database.close);
+    final repository = SqliteTaskRepository(database: database);
+    final queued = await repository.loadPendingSyncTasks();
+    final task = (queued as Success<List<Task>>).value.single;
+    expect(task.syncStatus, TaskSyncStatus.pendingDelete);
+    expect(task.etag, 'v1');
+    expect(task.storageBlocked, isFalse);
+    expect(
+      (await repository.loadTasks() as Success<List<Task>>).value,
+      isEmpty,
+    );
+  });
+
   test('a midnight-UTC due stays date-only, as it was displayed', () async {
     createOldDatabase([
       (id: 'midnight', dueAt: '2026-07-03T00:00:00.000Z', source: null),

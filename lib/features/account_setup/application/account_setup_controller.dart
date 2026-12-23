@@ -444,7 +444,8 @@ class AccountSetupController extends Notifier<AccountSetupState> {
       AppErrorCode.validationFailed => error.message,
       AppErrorCode.taskCollectionNotFound =>
         'Connected, but no task lists were found.',
-      AppErrorCode.serverUnavailable => error.message,
+      AppErrorCode.serverUnavailable ||
+      AppErrorCode.insufficientStorage => error.message,
       AppErrorCode.unsupportedServer ||
       AppErrorCode.syncConflict ||
       AppErrorCode.unknown => "Couldn't reach that server. Check the URL.",

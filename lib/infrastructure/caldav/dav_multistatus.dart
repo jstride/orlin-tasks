@@ -9,12 +9,21 @@ const calDavNamespace = 'urn:ietf:params:xml:ns:caldav';
 const appleCalendarNamespace = 'http://apple.com/ns/ical/';
 const calendarServerNamespace = 'http://calendarserver.org/ns/';
 
+/// A write failed for lack of space, even when the outer HTTP status was 207.
+class DavInsufficientStorage extends FormatException {
+  const DavInsufficientStorage()
+    : super('WebDAV reported insufficient storage.');
+}
+
 /// The property results returned by PROPFIND, calendar-query and PROPPATCH.
 /// Only direct children at each level carry DAV semantics (RFC 4918 §17).
 class DavMultiStatus {
   const DavMultiStatus._(this.responses);
 
-  factory DavMultiStatus.parse(http.Response response) {
+  factory DavMultiStatus.parse(
+    http.Response response, {
+    bool forWrite = false,
+  }) {
     if (response.statusCode != 207) {
       throw const FormatException('Expected a WebDAV Multi-Status response.');
     }
@@ -29,12 +38,15 @@ class DavMultiStatus {
       throw const FormatException('Missing DAV:multistatus root.');
     }
 
+    final elements = root.findElements('response', namespaceUri: davNamespace);
+    // A failed dependency can precede the actual cause. Check direct DAV
+    // resource and property statuses before reporting any generic failure.
+    if (forWrite && elements.any(_insufficientStorage)) {
+      throw const DavInsufficientStorage();
+    }
     final resources = <DavResource>[];
     final hrefs = <String>{};
-    for (final element in root.findElements(
-      'response',
-      namespaceUri: davNamespace,
-    )) {
+    for (final element in elements) {
       final resource = DavResource._parse(element);
       if (!hrefs.add(resource.href)) {
         throw const FormatException('Duplicate DAV:response href.');
@@ -45,6 +57,15 @@ class DavMultiStatus {
   }
 
   final List<DavResource> responses;
+
+  static bool _insufficientStorage(XmlElement response) {
+    final results = response.findElements(
+      'propstat',
+      namespaceUri: davNamespace,
+    );
+    if (results.isEmpty) return _status(response) == 507;
+    return results.any((result) => _status(result) == 507);
+  }
 
   /// Depth-zero queries and list updates must describe the requested resource.
   DavResource singleFor(Uri requestUrl) {

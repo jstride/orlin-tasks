@@ -39,23 +39,42 @@ class TaskSyncService {
         'Your saved lists have been kept.',
   );
 
-  Future<Result<TaskSyncSummary>> syncAccount(CalDavAccount account) async {
-    return _syncAccount(account, refreshRemoteState: true);
+  /// A full refresh can also run on startup or on a timer. Only an explicit
+  /// Sync now or Retry authorises another attempt after insufficient storage.
+  Future<Result<TaskSyncSummary>> syncAccount(
+    CalDavAccount account, {
+    bool userInitiated = true,
+  }) async {
+    return _syncAccount(
+      account,
+      refreshRemoteState: true,
+      userInitiated: userInitiated,
+    );
   }
 
   Future<Result<TaskSyncSummary>> pushAccountChanges(
     CalDavAccount account,
   ) async {
-    return _syncAccount(account, refreshRemoteState: false);
+    return _syncAccount(
+      account,
+      refreshRemoteState: false,
+      userInitiated: false,
+    );
   }
 
   Future<Result<TaskSyncSummary>> _syncAccount(
     CalDavAccount account, {
     required bool refreshRemoteState,
+    required bool userInitiated,
   }) async {
+    final mode = !refreshRemoteState
+        ? 'Push-only sync'
+        : userInitiated
+        ? 'Manual sync'
+        : 'Automatic sync';
     final stopwatch = Stopwatch()..start();
     _log.info(
-      '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} started '
+      '$mode started '
       'account=${account.accountId} '
       'server=${safeUriForLog(account.serverUrl)}',
     );
@@ -63,7 +82,7 @@ class TaskSyncService {
     final credentialsResult = await _loadCredentials(account.accountId);
     if (credentialsResult case Failure(:final error)) {
       _log.warning(
-        '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} failed '
+        '$mode failed '
         'while loading credentials: ${error.message}',
       );
       return Failure(error);
@@ -76,7 +95,7 @@ class TaskSyncService {
     );
     if (collectionsResult case Failure(:final error)) {
       _log.warning(
-        '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} failed '
+        '$mode failed '
         'while loading cached lists: ${error.message}',
       );
       return Failure(error);
@@ -87,10 +106,11 @@ class TaskSyncService {
       return const Failure(_conflictingLists);
     }
 
-    if (refreshRemoteState) {
+    if (userInitiated) {
       await _retryRejectedTasks(account.accountId);
     }
     final pushResult = await _pushPendingChanges(
+      userInitiated: userInitiated,
       serverUrl: account.serverUrl,
       accountId: account.accountId,
       collections: cachedCollections,
@@ -99,7 +119,7 @@ class TaskSyncService {
     );
     if (pushResult case Failure(:final error)) {
       _log.warning(
-        '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} failed '
+        '$mode failed '
         'while pushing changes: ${error.message}',
       );
       return Failure(error);
@@ -113,7 +133,8 @@ class TaskSyncService {
       stopwatch.stop();
       _log.info(
         'Push-only sync completed in ${stopwatch.elapsedMilliseconds}ms '
-        'pushed=${pushSummary.pushedCount} warnings=0',
+        'pushed=${pushSummary.pushedCount} '
+        'storageBlocked=${pushSummary.storageBlockedCount} warnings=0',
       );
       return Success(
         TaskSyncSummary(
@@ -121,6 +142,7 @@ class TaskSyncService {
           refreshedLists: 0,
           refreshedTasks: 0,
           rejected: pushSummary.rejected,
+          storageBlockedCount: pushSummary.storageBlockedCount,
         ),
       );
     }
@@ -141,7 +163,7 @@ class TaskSyncService {
     );
     if (collectionRefresh case Failure(:final error)) {
       _log.warning(
-        '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} failed '
+        '$mode failed '
         'while refreshing lists: ${error.message}',
       );
       return Failure(error);
@@ -176,7 +198,7 @@ class TaskSyncService {
     );
     if (selectiveRefresh case Failure(:final error)) {
       _log.warning(
-        '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} failed '
+        '$mode failed '
         'while refreshing tasks: ${error.message}',
       );
       return Failure(error);
@@ -187,13 +209,13 @@ class TaskSyncService {
         pushSummary.warnings.isEmpty) {
       stopwatch.stop();
       _log.info(
-        '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} completed in '
+        '$mode completed in '
         '${stopwatch.elapsedMilliseconds}ms '
         'pushed=${pushSummary.pushedCount} '
         'refreshedLists=0 refreshedTasks=0 '
         'cachedLists=${selectiveResult.reusedCollectionCount} '
         'cachedTasks=${selectiveResult.reusedTaskCount} '
-        'warnings=0',
+        'storageBlocked=${pushSummary.storageBlockedCount} warnings=0',
       );
       return Success(
         TaskSyncSummary(
@@ -201,6 +223,7 @@ class TaskSyncService {
           refreshedLists: 0,
           refreshedTasks: 0,
           rejected: pushSummary.rejected,
+          storageBlockedCount: pushSummary.storageBlockedCount,
           removedLists: removedLists,
         ),
       );
@@ -232,7 +255,7 @@ class TaskSyncService {
     );
     if (snapshotSave case Failure(:final error)) {
       _log.warning(
-        '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} failed '
+        '$mode failed '
         'while saving snapshot: ${error.message}',
       );
       return Failure(error);
@@ -246,18 +269,19 @@ class TaskSyncService {
         .toList(growable: false);
     stopwatch.stop();
     _log.info(
-      '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} completed in '
+      '$mode completed in '
       '${stopwatch.elapsedMilliseconds}ms '
       'pushed=${pushSummary.pushedCount} '
       'refreshedLists=${selectiveResult.refreshedCollectionCount} '
       'refreshedTasks=${selectiveResult.refreshedTaskCount} '
       'cachedLists=${selectiveResult.reusedCollectionCount} '
       'cachedTasks=${selectiveResult.reusedTaskCount} '
-      'matchedUpdates=${matched.length} warnings=${warnings.length}',
+      'matchedUpdates=${matched.length} '
+      'storageBlocked=${pushSummary.storageBlockedCount} warnings=${warnings.length}',
     );
     for (final warning in warnings) {
       _log.warning(
-        '${refreshRemoteState ? 'Manual sync' : 'Push-only sync'} warning: '
+        '$mode warning: '
         '${warning.message}',
       );
     }
@@ -268,6 +292,7 @@ class TaskSyncService {
         refreshedTasks: selectiveResult.refreshedTaskCount,
         warnings: warnings,
         rejected: pushSummary.rejected,
+        storageBlockedCount: pushSummary.storageBlockedCount,
         removedLists: removedLists,
       ),
     );
@@ -573,6 +598,7 @@ class TaskSyncService {
   }
 
   Future<Result<_PushPendingChangesResult>> _pushPendingChanges({
+    required bool userInitiated,
     required Uri serverUrl,
     required String accountId,
     required List<TaskCollection> collections,
@@ -613,11 +639,18 @@ class TaskSyncService {
       for (final collection in collections) collection.collectionId: collection,
     };
     var pushedCount = 0;
+    var storageBlockedCount = 0;
     final warnings = <TaskSyncWarning>[];
     final conflicts = <Task>[];
     final rejected = <TaskSyncWarning>[];
 
     for (final collection in pendingCollections) {
+      if (!userInitiated &&
+          collection.metadataSyncStatus ==
+              TaskCollectionMetadataSyncStatus.storageBlocked) {
+        storageBlockedCount++;
+        continue;
+      }
       _log.info(
         'Pushing local SQLite pending task list metadata to remote CalDAV '
         'collection=${collection.collectionId}',
@@ -640,12 +673,36 @@ class TaskSyncService {
           }
           pushedCount += 1;
         case Failure(:final error):
+          if (error.code == AppErrorCode.insufficientStorage) {
+            final marked = await taskRepository.saveTaskCollection(
+              collection.copyWith(
+                metadataSyncStatus:
+                    TaskCollectionMetadataSyncStatus.storageBlocked,
+              ),
+            );
+            if (marked case Failure(error: final markError)) {
+              return Failure(markError);
+            }
+            storageBlockedCount++;
+            continue;
+          }
           return Failure(error);
       }
     }
 
     for (final pending in pendingTasks) {
-      final task = _withSourceList(pending, collections);
+      if (pending.storageBlocked && !userInitiated) {
+        storageBlockedCount++;
+        continue;
+      }
+      // Clear the pause only on the submitted copy. A timeout or a restart
+      // during an explicit retry must not release the saved operation.
+      final task = _withSourceList(
+        pending.storageBlocked
+            ? pending.copyWith(storageBlocked: false)
+            : pending,
+        collections,
+      );
       _log.info(
         'Pushing local SQLite pending task to remote CalDAV '
         'action=${task.syncStatus.name} '
@@ -678,6 +735,10 @@ class TaskSyncService {
       };
 
       if (result case Failure(:final error)) {
+        if (error.code == AppErrorCode.insufficientStorage) {
+          storageBlockedCount++;
+          continue;
+        }
         if (error.code == AppErrorCode.syncConflict) {
           conflicts.add(task);
           _log.info(
@@ -707,11 +768,9 @@ class TaskSyncService {
             error == invalidTaskAlarm ||
             error == invalidTaskText ||
             error == unsafeCalendarEdit) {
-          // This change needs attention, e.g. a refused move or missing list. A
-          // timeout or a 5xx is different — it may pass, so those still stop the
-          // sync and are retried. Setting it aside — kept on the device, shown
-          // as needing attention — stops one task from blocking every other
-          // list's sync, which "return Failure" did on every attempt.
+          // Set this change aside for review so a refused move or missing
+          // list cannot block unrelated work. Transient failures still stop
+          // the pass and stay queued for the next sync.
           _log.warning(
             'Pending change needs attention and was set aside '
             'action=${task.syncStatus.name} uid=${task.uid} '
@@ -745,11 +804,25 @@ class TaskSyncService {
     return Success(
       _PushPendingChangesResult(
         pushedCount: pushedCount,
+        storageBlockedCount: storageBlockedCount,
         conflicts: conflicts,
         warnings: warnings,
         rejected: rejected,
       ),
     );
+  }
+
+  // Record a refusal against the exact submitted row. A successful MOVE
+  // can change its local ID and validator before the following PUT fails.
+  Future<Result<void>> _writeFailure(Task task, AppError error) async {
+    if (error.code == AppErrorCode.insufficientStorage) {
+      final saved = await taskRepository.applyUploadedTask(
+        submitted: task,
+        uploaded: task.copyWith(storageBlocked: true),
+      );
+      if (saved case Failure(error: final saveError)) return Failure(saveError);
+    }
+    return Failure(error);
   }
 
   Future<Result<void>> _pushCreate({
@@ -782,7 +855,7 @@ class TaskSyncService {
         'collection=${task.collectionId} code=${error.code.name} '
         'message=${error.message}',
       );
-      return Failure(error);
+      return _writeFailure(task, error);
     }
 
     final syncedTask = (createResult as Success<Task>).value;
@@ -856,7 +929,7 @@ class TaskSyncService {
         username: username,
         password: password,
       );
-      if (result case Failure(:final error)) return Failure(error);
+      if (result case Failure(:final error)) return _writeFailure(task, error);
       final moved = (result as Success<Task>).value;
       // Save the new identity before PUT. A retry must never target the old
       // URL, even if the destination cannot be read or the update fails.
@@ -893,7 +966,7 @@ class TaskSyncService {
         'etag=${task.etag ?? '<none>'} code=${error.code.name} '
         'message=${error.message}',
       );
-      return Failure(error);
+      return _writeFailure(task, error);
     }
 
     final saveResult = await taskRepository.applyUploadedTask(
@@ -926,7 +999,7 @@ class TaskSyncService {
         'etag=${task.etag ?? '<none>'} code=${error.code.name} '
         'message=${error.message}',
       );
-      return Failure(error);
+      return _writeFailure(task, error);
     }
     _log.info(
       'Remote CalDAV delete push succeeded uid=${task.uid} '
@@ -944,6 +1017,7 @@ class TaskSyncSummary {
     required this.refreshedTasks,
     this.warnings = const [],
     this.rejected = const [],
+    this.storageBlockedCount = 0,
     this.removedLists = const [],
   });
 
@@ -963,7 +1037,12 @@ class TaskSyncSummary {
   /// deleted for them; the app asks the person what to do.
   final List<RemovedTaskList> removedLists;
 
-  bool get hasWarnings => warnings.isNotEmpty || rejected.isNotEmpty;
+  /// Includes hidden deletes and list changes, even on later automatic syncs.
+  final int storageBlockedCount;
+  static String get storageWarning => insufficientStorage.message;
+
+  bool get hasWarnings =>
+      storageBlockedCount > 0 || warnings.isNotEmpty || rejected.isNotEmpty;
 }
 
 /// A list the server no longer has, with what is still stored for it here.
@@ -1004,12 +1083,14 @@ class TaskSyncWarning {
 class _PushPendingChangesResult {
   const _PushPendingChangesResult({
     required this.pushedCount,
+    required this.storageBlockedCount,
     required this.conflicts,
     required this.warnings,
     this.rejected = const [],
   });
 
   final int pushedCount;
+  final int storageBlockedCount;
   final List<Task> conflicts;
   final List<TaskSyncWarning> warnings;
   final List<TaskSyncWarning> rejected;

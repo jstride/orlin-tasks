@@ -124,7 +124,15 @@ class CalDavTaskCollectionDiscoveryResult {
   final List<TaskCollection> collections;
 }
 
+const insufficientStorage = AppError(
+  code: AppErrorCode.insufficientStorage,
+  message:
+      'The server has insufficient storage. Free up space on the server, then retry.',
+);
+
 class _CalDavUnavailable implements Exception {
+  const _CalDavUnavailable.storage() : error = insufficientStorage;
+
   _CalDavUnavailable(String message, {Object? cause})
     : error = AppError(
         code: AppErrorCode.serverUnavailable,
@@ -1040,7 +1048,7 @@ class HttpCalDavDiscoveryService
         return Failure(failure);
       }
 
-      DavMultiStatus.parse(response).verifyPatch(
+      DavMultiStatus.parse(response, forWrite: true).verifyPatch(
         collection.collectionUrl,
         includesColor: collection.calendarColorHex?.isNotEmpty == true,
       );
@@ -1050,6 +1058,8 @@ class HttpCalDavDiscoveryService
           metadataSyncStatus: TaskCollectionMetadataSyncStatus.synced,
         ),
       );
+    } on DavInsufficientStorage {
+      return const Failure(insufficientStorage);
     } on FormatException catch (error) {
       return Failure(
         AppError(
@@ -1396,8 +1406,27 @@ class HttpCalDavDiscoveryService
       final message =
           'Remote CalDAV ${request.method} ${safeUriForLog(request.url)} '
           'status=${response.statusCode} duration=${stopwatch.elapsedMilliseconds}ms';
+      if (response.statusCode == 207 &&
+          const {'PUT', 'DELETE', 'MOVE'}.contains(request.method)) {
+        // These requests address a single task. A partial result is never
+        // confirmation of the write, particularly for a fallback DELETE.
+        _log.warning(message);
+        try {
+          DavMultiStatus.parse(response, forWrite: true);
+        } on DavInsufficientStorage {
+          throw const _CalDavUnavailable.storage();
+        } on FormatException {
+          // Treat an unreadable Multi-Status as unconfirmed too.
+        }
+        throw _CalDavUnavailable('The server did not confirm the task change.');
+      }
       if (response.statusCode >= 400) {
         _log.warning(message);
+        // RFC 4918 §11.5 requires a separate user action to retry this
+        // request, including writes made during a copy/delete move.
+        if (response.statusCode == 507) {
+          throw const _CalDavUnavailable.storage();
+        }
         // A write may already have reached the server. Report the temporary
         // failure and leave any retry to the guarded sync operation.
         final status = response.statusCode;

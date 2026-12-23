@@ -600,7 +600,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Set<String>? _todayActiveFilterOverride;
   bool _isPeekingAllTodayLists = false;
   bool _isSyncing = false;
-  bool _syncAgainAfterCurrent = false;
+  String? _queuedSyncSource;
 
   /// Avoid repeating the question this session after "Decide later".
   final Set<String> _askedAboutRemovedListIds = {};
@@ -715,7 +715,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             if (notificationPreferencesAsync case AsyncData(:final value)) {
               _rehydrateNotifications(data.tasks, value, dateTimeFormatter);
             }
-            _scheduleSyncStateFromTasks(data.tasks);
+            _scheduleSyncStateFromTasks(data);
             final reviews = data.tasksToReview(accounts);
             final hiddenCollectionIds =
                 listVisibilityPreferences.hiddenCollectionIds;
@@ -1138,7 +1138,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  void _scheduleSyncStateFromTasks(List<Task> tasks) {
+  void _scheduleSyncStateFromTasks(CachedHomeData data) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _isSyncing) {
         return;
@@ -1147,8 +1147,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (current is FailedSyncState) {
         return;
       }
-      _lastSyncedAt ??= _latestTaskSyncedAt(tasks);
-      _setSettledSyncState(_queuedSyncTaskCount(tasks));
+      _lastSyncedAt ??= _latestTaskSyncedAt(data.tasks);
+      if (_hasStorageBlockedChanges(data)) {
+        ref
+            .read(syncStatusProvider.notifier)
+            .setState(
+              FailedSyncState(
+                reason: TaskSyncSummary.storageWarning,
+                isPersistent: false,
+                lastSyncedAt: _lastSyncedAt,
+              ),
+            );
+        return;
+      }
+      _setSettledSyncState(_queuedSyncTaskCount(data.tasks));
     });
   }
 
@@ -1156,18 +1168,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return tasks.where((task) => _hasQueuedSyncChange(task.syncStatus)).length;
   }
 
-  Future<int> _loadQueuedSyncTaskCount() async {
+  bool _hasStorageBlockedChanges(CachedHomeData data) {
+    bool enabled(String id) => widget.allAccounts.any(
+      (account) => account.isEnabled && account.accountId == id,
+    );
+    return data.tasks.any(
+          (task) => task.storageBlocked && enabled(task.accountId),
+        ) ||
+        data.collections.any(
+          (list) =>
+              list.metadataSyncStatus ==
+                  TaskCollectionMetadataSyncStatus.storageBlocked &&
+              enabled(list.accountId),
+        );
+  }
+
+  Future<CachedHomeData> _loadQueuedSyncState() async {
     final repository = await ref.read(taskRepositoryProvider.future);
-    final taskCount = switch (await repository.loadPendingSyncTasks()) {
-      Success(value: final tasks) => tasks.length,
+    final pending = switch (await repository.loadPendingSyncTasks()) {
+      Success(value: final tasks) => tasks,
       Failure(:final error) => throw error,
     };
-    final collectionCount = switch (await repository
-        .loadPendingSyncCollections()) {
-      Success(value: final collections) => collections.length,
+    final lists = switch (await repository.loadPendingSyncCollections()) {
+      Success(value: final collections) => collections,
       Failure(:final error) => throw error,
     };
-    return taskCount + collectionCount;
+    // A successful push for one account must not hide blocked operations
+    // from another, including deletions which have no visible task row.
+    return CachedHomeData(collections: lists, tasks: pending);
   }
 
   DateTime? _latestTaskSyncedAt(List<Task> tasks) {
@@ -2900,7 +2928,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     List<CalDavAccount>? accounts,
   }) async {
     if (_isSyncing) {
-      _syncAgainAfterCurrent = true;
+      // Preserve explicit Retry through a busy sync. A queued automatic
+      // refresh must never borrow the running request's retry permission.
+      if (_isUserInitiatedSyncSource(source)) {
+        _queuedSyncSource = source;
+      } else {
+        _queuedSyncSource ??= 'queued';
+      }
       _log.info(
         'Sync request queued because sync is already running source=$source',
       );
@@ -2923,7 +2957,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       try {
         syncResults.add((
           account: account,
-          result: await syncService.syncAccount(account),
+          result: await syncService.syncAccount(
+            account,
+            userInitiated: _isUserInitiatedSyncSource(source),
+          ),
         ));
       } on Object catch (error) {
         _log.severe(
@@ -2954,7 +2991,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required CalDavAccount account,
   }) async {
     if (_isSyncing) {
-      _syncAgainAfterCurrent = true;
+      _queuedSyncSource ??= 'queued';
       _log.info(
         'Push request queued because sync is already running source=$source',
       );
@@ -3073,6 +3110,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           );
       if (showSnackBar && !isPersistent) {
         _showTransientSyncFailureSnackBar(switch (firstErrorCode) {
+          AppErrorCode.insufficientStorage ||
           AppErrorCode.localCacheError ||
           AppErrorCode.serverUnavailable => firstErrorMessage,
           AppErrorCode.taskCollectionNotFound =>
@@ -3083,30 +3121,40 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     } else {
       _lastSyncedAt = now;
       var queuedCount = 0;
+      var storageBlocked = summaries.any((s) => s.storageBlockedCount > 0);
       try {
-        queuedCount = await _loadQueuedSyncTaskCount();
+        final queue = await _loadQueuedSyncState();
+        if (!mounted) return;
+        queuedCount = queue.tasks.length + queue.collections.length;
+        storageBlocked = storageBlocked || _hasStorageBlockedChanges(queue);
       } on Object catch (error) {
         _log.warning('Could not refresh queued sync count after sync', error);
       }
       if (!mounted) {
         return;
       }
-      _setSettledSyncState(queuedCount);
-      if (summaries.any((summary) => summary.hasWarnings)) {
+      if (storageBlocked || summaries.any((summary) => summary.hasWarnings)) {
         ref
             .read(syncStatusProvider.notifier)
             .setState(
               FailedSyncState(
-                reason: _syncWarningMessage(
-                  summaries.firstWhere((summary) => summary.hasWarnings),
-                ),
+                reason: storageBlocked
+                    ? TaskSyncSummary.storageWarning
+                    : _syncWarningMessage(
+                        summaries.firstWhere((summary) => summary.hasWarnings),
+                      ),
                 isPersistent: false,
-                conflictsOnly: summaries.every((s) => s.rejected.isEmpty),
+                conflictsOnly:
+                    !storageBlocked &&
+                    summaries.every((s) => s.rejected.isEmpty),
                 lastSyncedAt: _lastSyncedAt,
               ),
             );
-      } else if (showSnackBar && _isUserInitiatedSyncSource(source)) {
-        _showSyncSuccessSnackBar();
+      } else {
+        _setSettledSyncState(queuedCount);
+        if (showSnackBar && _isUserInitiatedSyncSource(source)) {
+          _showSyncSuccessSnackBar();
+        }
       }
     }
 
@@ -3121,10 +3169,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
     }
 
-    if (_syncAgainAfterCurrent) {
-      _syncAgainAfterCurrent = false;
-      final showSnackBar = source != 'queued';
-      await _syncNow(source: 'queued', showSnackBar: showSnackBar);
+    final queued = _queuedSyncSource;
+    if (queued != null) {
+      _queuedSyncSource = null;
+      await _syncNow(
+        source: queued,
+        showSnackBar: queued != 'queued' || source != 'queued',
+      );
     }
   }
 
@@ -3271,6 +3322,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   String _syncWarningMessage(TaskSyncSummary summary) {
+    if (summary.storageBlockedCount > 0) return TaskSyncSummary.storageWarning;
     if (summary.warnings.isEmpty) {
       final first = summary.rejected.first;
       final more = summary.rejected.length - 1;
@@ -15970,7 +16022,7 @@ class _SyncGlancePopover extends StatelessWidget {
                         Text(
                           key: const ValueKey('sync-popover-status-label'),
                           _syncStateDetailLabel(syncState, review: review),
-                          maxLines: 3,
+                          maxLines: isFailed ? 6 : 3,
                           overflow: TextOverflow.ellipsis,
                           style: textTheme.bodyMedium?.copyWith(
                             color: statusColor,
@@ -17979,15 +18031,18 @@ class _TaskRow extends StatelessWidget {
       }
     } else if (_hasQueuedSyncChange(task.syncStatus) ||
         task.syncStatus == TaskSyncStatus.syncError) {
-      final rejected = task.syncStatus == TaskSyncStatus.syncError;
-      final label = _isListMove(task)
+      final rejected =
+          task.storageBlocked || task.syncStatus == TaskSyncStatus.syncError;
+      final label = task.storageBlocked
+          ? TaskSyncSummary.storageWarning
+          : _isListMove(task)
           ? (rejected ? 'Move could not sync' : 'Move waiting to sync')
           : (rejected ? 'Changes could not sync' : 'Waiting to sync');
       children.add(
         Tooltip(
           message: label,
           child: Icon(
-            _taskSyncStatusIcon(task.syncStatus),
+            _taskSyncStatusIcon(task),
             size: 16,
             color: rejected
                 ? colorScheme.error
@@ -18428,7 +18483,7 @@ class _TaskSyncRetryPanel extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              _taskSyncStatusIcon(task.syncStatus),
+              _taskSyncStatusIcon(task),
               color: foreground,
               weight: 400,
               opticalSize: 24,
@@ -18436,7 +18491,9 @@ class _TaskSyncRetryPanel extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                _isListMove(task)
+                task.storageBlocked
+                    ? TaskSyncSummary.storageWarning
+                    : _isListMove(task)
                     ? 'This move could not sync. Check both lists before retrying.'
                     : 'This task has changes that have not synced yet.',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -18666,8 +18723,9 @@ String _relativeSyncGlanceTime(DateTime? value) {
   return '${difference.inHours} hr ago';
 }
 
-IconData _taskSyncStatusIcon(TaskSyncStatus syncStatus) {
-  return switch (syncStatus) {
+IconData _taskSyncStatusIcon(Task task) {
+  if (task.storageBlocked) return Symbols.error;
+  return switch (task.syncStatus) {
     TaskSyncStatus.synced => Symbols.cloud_done,
     TaskSyncStatus.pendingCreate ||
     TaskSyncStatus.pendingUpdate ||
@@ -20307,7 +20365,8 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                 onCompare: task.conflictDraft == null ? null : _compareVersions,
               ),
               const SizedBox(height: 18),
-            ] else if (task.syncStatus == TaskSyncStatus.syncError) ...[
+            ] else if (task.storageBlocked ||
+                task.syncStatus == TaskSyncStatus.syncError) ...[
               _TaskSyncRetryPanel(
                 task: task,
                 onRetrySync: widget.onRetrySync,

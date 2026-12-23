@@ -1055,9 +1055,14 @@ void main() {
     },
   );
 
-  for (final remove in [false, true]) {
+  for (final (status, remove) in [
+    (404, false),
+    (404, true),
+    (507, false),
+    (507, true),
+  ]) {
     test(
-      'rejected in-flight draft preserves a newer ${remove ? "deletion" : "edit"}',
+      'HTTP $status on a draft preserves a newer ${remove ? "deletion" : "edit"}',
       () async {
         final fixture = await demoAccount();
         final repository = harness.taskRepository;
@@ -1074,7 +1079,7 @@ void main() {
           method: 'PUT',
           path:
               '${fixture.remoteCollection.path}${calDavCreateFileName(draft)}',
-          statusCode: 404,
+          statusCode: status,
         );
         final sync = TaskSyncService(
           taskRepository: repository,
@@ -1100,6 +1105,7 @@ void main() {
         } else {
           expect(tasks.single.title, 'After');
           expect(tasks.single.syncStatus, TaskSyncStatus.pendingCreate);
+          expect(tasks.single.storageBlocked, isFalse);
         }
       },
     );
@@ -1766,6 +1772,63 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     });
   }
 
+  test('HTTP 507 on a list survives discovery and restart', () async {
+    final fixture = await demoAccount();
+    final account = fixture.account;
+    await harness.taskRepository.saveTaskCollection(
+      fixture.collection.copyWith(
+        displayName: 'Updated',
+        calendarColorHex: '#8DD7A5',
+        metadataSyncStatus: TaskCollectionMetadataSyncStatus.pendingUpdate,
+      ),
+    );
+    harness.server.fail(
+      method: 'PROPPATCH',
+      path: fixture.remoteCollection.path,
+      statusCode: 207,
+      body: '''
+<d:multistatus xmlns:d="DAV:" xmlns:ical="http://apple.com/ns/ical/">
+  <d:response>
+    <d:href>${fixture.remoteCollection.path}</d:href>
+    <d:propstat>
+      <d:prop><d:displayname /></d:prop>
+      <d:status>HTTP/1.1 424 Failed Dependency</d:status>
+    </d:propstat>
+    <d:propstat>
+      <d:prop><ical:calendar-color /></d:prop>
+      <d:status>HTTP/1.1 507 Insufficient Storage</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>''',
+    );
+    final first = await harness.syncService.pushAccountChanges(account);
+    expect((first as Success<TaskSyncSummary>).value.storageBlockedCount, 1);
+    harness.server.clearFailures();
+    final (repo, sync) = harness.restartFromDisk();
+    final patches = harness.server.requests.where(
+      (r) => r.method == 'PROPPATCH',
+    );
+    final automatic = await sync.syncAccount(account, userInitiated: false);
+    expect((automatic as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
+    await sync.pushAccountChanges(account);
+    expect(patches, hasLength(1));
+    final pending = await repo.loadPendingSyncCollections();
+    final list = (pending as Success<List<TaskCollection>>).value.single;
+    expect(
+      list.metadataSyncStatus,
+      TaskCollectionMetadataSyncStatus.storageBlocked,
+    );
+    expect(list.displayName, 'Updated');
+    expect(list.calendarColorHex, '#8DD7A5');
+    final retry = await sync.syncAccount(account);
+    expect((retry as Success<TaskSyncSummary>).value.hasWarnings, isFalse);
+    expect(patches, hasLength(2));
+    expect(fixture.remoteCollection.displayName, 'Updated');
+    expect(fixture.remoteCollection.color, '#8DD7A5');
+    final after = await repo.loadPendingSyncCollections();
+    expect((after as Success<List<TaskCollection>>).value, isEmpty);
+  });
+
   test('runs CRUD sync for two configured accounts', () async {
     final personal = await harness.addAccount(
       accountId: 'personal-account',
@@ -2206,6 +2269,155 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       expect(calendarData, contains('X-TEST-PARAM;VALUE=TEXT:kept'));
     },
   );
+
+  for (final method in ['PUT', 'DELETE']) {
+    test(
+      'HTTP 507 pauses only the refused $method until a manual retry',
+      () async {
+        final fixture = await demoAccount();
+        final remote = fixture.remoteCollection;
+        remote.addTask(
+          objectName: 'one.ics',
+          calendarData: _vtodo(uid: 'one', summary: 'Original'),
+        );
+        await harness.syncService.syncAccount(fixture.account);
+        final tasks = harness.taskRepository;
+        final original = _singleTask(await tasks.loadTasks());
+        final path = original.remoteUri!.path;
+        final deleting = method == 'DELETE';
+        if (deleting) {
+          await tasks.deleteTask(original.localId);
+        } else {
+          await tasks.updateTask(
+            original.copyWith(
+              title: 'Edited',
+              syncStatus: TaskSyncStatus.pendingUpdate,
+            ),
+          );
+        }
+        harness.server.fail(method: method, path: path, statusCode: 507);
+        final failed = await harness.syncService.pushAccountChanges(
+          fixture.account,
+        );
+        expect((failed as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
+        harness.server.clearFailures();
+        final (repo, sync) = harness.restartFromDisk();
+        final other = _localTask(
+          localId: newTaskLocalId(),
+          accountId: fixture.account.accountId,
+          collectionId: fixture.collection.collectionId,
+          uid: newTaskUid(),
+          title: 'Another task',
+          now: DateTime.utc(2026, 12, 23),
+        );
+        await repo.createTask(other);
+        final background = await sync.pushAccountChanges(fixture.account);
+        expect((background as Success<TaskSyncSummary>).value.pushedChanges, 1);
+        expect(
+          _objectByUid(remote, other.uid).calendarData,
+          contains('Another task'),
+        );
+        for (var i = 0; i < 2; i++) {
+          remote.bumpVersion();
+          final refresh = await sync.syncAccount(
+            fixture.account,
+            userInitiated: false,
+          );
+          expect(
+            (refresh as Success<TaskSyncSummary>).value.hasWarnings,
+            isTrue,
+          );
+        }
+        final writes = harness.server.requests.where(
+          (r) => r.path == path && (r.method == 'PUT' || r.method == 'DELETE'),
+        );
+        expect(writes.map((r) => r.method), [method]);
+        expect(remote.objects['one.ics']!.etag, original.etag);
+        final pending = _singleTask(await repo.loadPendingSyncTasks());
+        expect(pending.localId, original.localId);
+        expect(pending.etag, original.etag);
+        expect(
+          pending.syncStatus,
+          deleting
+              ? TaskSyncStatus.pendingDelete
+              : TaskSyncStatus.pendingUpdate,
+        );
+        final visible = (await repo.loadTasks() as Success<List<Task>>).value;
+        if (deleting) {
+          expect(visible.single.uid, other.uid);
+        } else {
+          expect(
+            visible.singleWhere((t) => t.uid == original.uid).title,
+            'Edited',
+          );
+        }
+        final retry = await sync.syncAccount(fixture.account);
+        expect((retry as Success<TaskSyncSummary>).value.pushedChanges, 1);
+        expect(retry.value.hasWarnings, isFalse);
+        expect(writes.map((r) => r.method), [method, method]);
+        for (final request in writes) {
+          expect(request.headers['if-match'], original.etag);
+        }
+        expect(
+          (await repo.loadPendingSyncTasks() as Success<List<Task>>).value,
+          isEmpty,
+        );
+        if (deleting) {
+          expect(remote.objects.containsKey('one.ics'), isFalse);
+        } else {
+          expect(
+            remote.objects['one.ics']!.calendarData,
+            contains('SUMMARY:Edited'),
+          );
+        }
+      },
+    );
+  }
+
+  test('HTTP 507 preserves the create target across failed retries', () async {
+    final fixture = await demoAccount();
+    final draft = _localTask(
+      localId: newTaskLocalId(),
+      accountId: fixture.account.accountId,
+      collectionId: fixture.collection.collectionId,
+      uid: newTaskUid(),
+      title: 'Queued create',
+      now: DateTime.utc(2026, 12, 23),
+    );
+    await harness.taskRepository.createTask(draft);
+    final remote = fixture.remoteCollection;
+    final path = '${remote.path}${calDavCreateFileName(draft)}';
+    harness.server.fail(method: 'PUT', path: path, statusCode: 507);
+    final puts = harness.server.requests.where((r) => r.method == 'PUT');
+    for (final attempt in [1, 2]) {
+      final result = await harness.syncService.syncAccount(fixture.account);
+      expect((result as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
+      await harness.syncService.pushAccountChanges(fixture.account);
+      expect(puts, hasLength(attempt));
+    }
+    // A temporary outage during Retry must not release the saved pause.
+    harness.server.clearFailures();
+    harness.server.fail(method: 'PUT', path: path, statusCode: 503);
+    final failed = await harness.syncService.syncAccount(fixture.account);
+    expect(failed, isA<Failure<TaskSyncSummary>>());
+    expect(puts, hasLength(3));
+    harness.server.clearFailures();
+    final (repo, sync) = harness.restartFromDisk();
+    await sync.pushAccountChanges(fixture.account);
+    await sync.syncAccount(fixture.account, userInitiated: false);
+    expect(puts, hasLength(3));
+    await sync.syncAccount(fixture.account);
+    expect(puts.map((r) => r.path), [path, path, path, path]);
+    for (final put in puts) {
+      expect(put.headers['if-none-match'], '*');
+      expect(put.body, contains('UID:${draft.uid}\r\n'));
+    }
+    expect(remote.objects, hasLength(1));
+    expect(
+      _singleTask(await repo.loadTasks()).syncStatus,
+      TaskSyncStatus.synced,
+    );
+  });
 
   for (final storedBeforeTimeout in [false, true]) {
     test('a create retries the same UID and filename after a 408 and restart '
@@ -3247,6 +3459,35 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         );
       }
 
+      test('HTTP 507 retries only the fallback DELETE', () async {
+        final original = await queueCopy();
+        final path = original.remoteUri!.path;
+        harness.server.fail(method: 'DELETE', path: path, statusCode: 507);
+        expect(
+          (await push() as Success<TaskSyncSummary>).value.hasWarnings,
+          isTrue,
+        );
+        final copy = destination.objects[filename]!;
+        harness.server.clearFailure(method: 'DELETE', path: path);
+        harness.server.requests.clear();
+        final (repo, sync) = harness.restartFromDisk();
+        await sync.syncAccount(fixture.account, userInitiated: false);
+        final writes = harness.server.requests.where(
+          (r) => const {'MOVE', 'PUT', 'DELETE'}.contains(r.method),
+        );
+        expect(writes, isEmpty);
+        expect(fixture.remoteCollection.objects, hasLength(1));
+        expect(_singleTask(await repo.loadTasks()).collectionId, destinationId);
+        final retry = await sync.syncAccount(fixture.account);
+        expect((retry as Success<TaskSyncSummary>).value.pushedChanges, 1);
+        expect(writes.single.method, 'DELETE');
+        expect(writes.single.path, path);
+        expect(writes.single.headers['if-match'], original.etag);
+        expect(fixture.remoteCollection.objects, isEmpty);
+        expect(destination.objects[filename], same(copy));
+        expect(_singleTask(await repo.loadTasks()).remoteUri, target);
+      });
+
       test(
         'an interrupted delete resumes without creating another copy',
         () async {
@@ -3638,6 +3879,41 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         contains('SUMMARY:Offline edit'),
       );
       expect(fixture.remoteCollection.objects, isEmpty);
+    });
+
+    test('HTTP 507 after MOVE pauses the PUT at the new URL', () async {
+      await queueMove(title: 'Also changed');
+      harness.server.fail(method: 'PUT', path: target.path, statusCode: 507);
+      expect(
+        (await push() as Success<TaskSyncSummary>).value.hasWarnings,
+        isTrue,
+      );
+      final moved = destination.objects[filename]!;
+      harness.server.clearFailures();
+      harness.server.requests.clear();
+      final (repo, sync) = harness.restartFromDisk();
+      await sync.pushAccountChanges(fixture.account);
+      await sync.syncAccount(fixture.account, userInitiated: false);
+      final pending = _singleTask(await repo.loadPendingSyncTasks());
+      expect(pending.remoteUri, target);
+      expect(pending.etag, moved.etag);
+      final writes = harness.server.requests.where(
+        (r) => const {'MOVE', 'PUT', 'DELETE'}.contains(r.method),
+      );
+      expect(writes, isEmpty);
+      final retry = await sync.syncAccount(fixture.account);
+      expect((retry as Success<TaskSyncSummary>).value.pushedChanges, 1);
+      expect(writes.single.method, 'PUT');
+      expect(writes.single.path, target.path);
+      expect(writes.single.headers['if-match'], moved.etag);
+      expect(
+        destination.objects[filename]!.calendarData,
+        contains('SUMMARY:Also changed'),
+      );
+      expect(
+        _singleTask(await repo.loadTasks()).syncStatus,
+        TaskSyncStatus.synced,
+      );
     });
 
     test('a failed PUT retries at the moved URL with the new tag', () async {
