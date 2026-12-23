@@ -1,6 +1,8 @@
 import 'package:orlin_tasks/features/tasks/domain/completed_occurrence_uid.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
+import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_duration.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
@@ -52,7 +54,13 @@ bool _matchesUpdate(Task server, Task draft, {required bool checkExtras}) {
     final original = _source(draft);
     if (_recurrenceId(source) != _recurrenceId(original)) return false;
     if (draft.pendingRepeatStart != null &&
-        !_sameAdvance(original, draft, source, server)) {
+        !_sameAdvance(
+          original,
+          draft,
+          source,
+          server,
+          detectDeviceTimeZoneId(),
+        )) {
       return false;
     }
     return !checkExtras || _retainsExtras(original, source, draft);
@@ -136,9 +144,19 @@ bool _retainsExtras(
 /// Check the same schedule after a PUT without a strong ETag as after a
 /// conditional write conflict. The displayed deadline alone cannot tell us
 /// whether the server kept a different start or changed future occurrences.
-bool sameUploadedSchedule(Task submitted, Task server) {
+bool sameUploadedSchedule(
+  Task submitted,
+  Task server, {
+  String? localTimeZoneId,
+}) {
   try {
-    return _sameAdvance(_source(submitted), submitted, _source(server), server);
+    return _sameAdvance(
+      _source(submitted),
+      submitted,
+      _source(server),
+      server,
+      localTimeZoneId,
+    );
   } on FormatException {
     return false;
   }
@@ -149,9 +167,14 @@ bool _sameAdvance(
   Task draft,
   SourceCalendarParts actual,
   Task server,
+  String? localTimeZoneId,
 ) {
   final exclusions = <String>[];
-  final master = calendarMasterForWrite(draft, extraProperties: exclusions);
+  final master = calendarMasterForWrite(
+    draft,
+    extraProperties: exclusions,
+    localTimeZoneId: localTimeZoneId,
+  );
   // A pending advance uses its original zone. A submitted object already
   // carries the exact time basis selected by the writer.
   final expected = CalendarSchedule.forTask(master, original, deviceZone: null);

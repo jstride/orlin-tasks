@@ -3,6 +3,7 @@ import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_advance.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 
 import '../../support/fake_caldav_server.dart';
@@ -13,15 +14,16 @@ void main() {
   late HttpCalDavDiscoveryService service;
   late TaskCollection list;
 
+  void useZone(String id) {
+    final client = server.createClient();
+    addTearDown(client.close);
+    service = HttpCalDavDiscoveryService(client: client, localTimeZoneId: id);
+  }
+
   setUp(() async {
     server = await FakeCalDavServer.start();
     addTearDown(server.close);
-    final client = server.createClient();
-    addTearDown(client.close);
-    service = HttpCalDavDiscoveryService(
-      client: client,
-      localTimeZoneId: 'Australia/Perth',
-    );
+    useZone('Australia/Perth');
     remote = server
         .addAccount(username: 'demo', password: 'secret')
         .addTaskCollection(id: 'tasks', displayName: 'Tasks');
@@ -57,7 +59,11 @@ void main() {
     toYear: 2027,
   );
 
-  Future<Task> seed(List<String> schedule, {List<String> zone = const []}) {
+  Future<Task> seed(
+    List<String> schedule, {
+    List<String> zone = const [],
+    String trigger = 'TRIGGER;RELATED=END:-PT15M',
+  }) {
     remote.addTask(
       objectName: 'series.ics',
       calendarData: [
@@ -73,7 +79,7 @@ void main() {
         'BEGIN:VALARM',
         'ACTION:DISPLAY',
         'DESCRIPTION:Reminder',
-        'TRIGGER;RELATED=END:-PT15M',
+        trigger,
         'END:VALARM',
         'END:VTODO',
         'END:VCALENDAR',
@@ -172,11 +178,140 @@ void main() {
       expect(refreshed.dueIsDateOnly, task.dueIsDateOnly);
       expect(
         refreshed.reminderAt,
-        expected.subtract(const Duration(minutes: 15)),
+        task.dueIsDateOnly
+            ? DateTime.utc(2026, 10, 6, 15, 45)
+            : expected.subtract(const Duration(minutes: 15)),
       );
       expect(refreshed.recurrenceRule, task.recurrenceRule);
     });
   }
+
+  group('relative alarms on calendar dates', () {
+    test(
+      'Perth midnight survives GET, renamed PUT and removing the due date',
+      () async {
+        const due = 'DUE;VALUE=DATE:20261216';
+        const trigger = 'TRIGGER;RELATED=END:PT0S';
+        final task = await seed([due], trigger: trigger);
+        final reminder = DateTime.utc(2026, 12, 15, 16);
+        expect(task.dueAt, DateTime.utc(2026, 12, 16));
+        expect(task.reminderAt, reminder);
+        server.normalizeUpload = (body) => body.replaceFirst(
+          'VERSION:2.0\r\n',
+          'VERSION:2.0\r\nX-WR-CALNAME:Test\r\n',
+        );
+        final result = await save(
+          task.copyWith(title: 'Renamed', clearSourceCalendarData: true),
+        );
+        final renamed = (result as Success<Task>).value;
+        expect(server.requests.map((r) => r.method), [
+          'REPORT',
+          'GET',
+          'PUT',
+          'GET',
+        ]);
+        expect(renamed.reminderAt, reminder);
+        expect(renamed.sourceCalendarData, contains(due));
+        expect(renamed.sourceCalendarData, contains(trigger));
+        server.normalizeUpload = null;
+        expect(
+          await save(renamed.copyWith(clearDueAt: true)),
+          isA<Success<Task>>(),
+        );
+        final cleared = await load();
+        expect(cleared.reminderAt, reminder);
+        expect(cleared.dueAt, isNull);
+        expect(
+          cleared.sourceCalendarData,
+          contains('TRIGGER;VALUE=DATE-TIME:20261215T160000Z'),
+        );
+      },
+    );
+
+    for (final zone in ['UTC', 'Etc/UTC', 'Unknown/Zone']) {
+      test('falls back to UTC for $zone', () async {
+        useZone(zone);
+        final task = await seed([
+          'DTSTART;VALUE=DATE:20261216',
+        ], trigger: 'TRIGGER:-PT15M');
+        expect(task.reminderAt, DateTime.utc(2026, 12, 15, 23, 45));
+      });
+    }
+
+    for (final (date, trigger, expected) in [
+      ('20261004', 'P1D', DateTime.utc(2026, 10, 4, 13)),
+      ('20261004', 'PT24H', DateTime.utc(2026, 10, 4, 14)),
+      ('20261005', '-P1DT15M', DateTime.utc(2026, 10, 3, 13, 45)),
+      ('20260405', 'P1D', DateTime.utc(2026, 4, 5, 14)),
+      ('20260405', 'PT24H', DateTime.utc(2026, 4, 5, 13)),
+      ('20260406', '-P1W', DateTime.utc(2026, 3, 29, 13)),
+    ]) {
+      test('Sydney start $date with $trigger', () async {
+        useZone('Australia/Sydney');
+        final task = await seed([
+          'DTSTART;VALUE=DATE:$date',
+        ], trigger: 'TRIGGER:$trigger');
+        expect(task.reminderAt, expected);
+      });
+    }
+
+    test('END uses calendar days for DTSTART plus DURATION', () async {
+      useZone('Australia/Sydney');
+      final task = await seed(['DTSTART;VALUE=DATE:20261004', 'DURATION:P1D']);
+      expect(task.reminderAt, DateTime.utc(2026, 10, 4, 12, 45));
+    });
+
+    for (final excluded in [false, true]) {
+      test(
+        'a Sydney repeat advances across DST (exclusion: $excluded)',
+        () async {
+          const zone = 'Australia/Sydney';
+          useZone(zone);
+          final task = await seed([
+            if (excluded) ...[
+              'DTSTART;VALUE=DATE:20261002',
+              'DUE;VALUE=DATE:20261003',
+              'EXDATE;VALUE=DATE:20261002',
+            ] else ...[
+              'DTSTART;VALUE=DATE:20261003',
+              'DUE;VALUE=DATE:20261004',
+            ],
+            'RRULE:FREQ=DAILY',
+          ]);
+          expect(task.dueAt, DateTime.utc(2026, 10, 4));
+          expect(task.reminderAt, DateTime.utc(2026, 10, 3, 13, 45));
+          final next = advanceCalendarTask(task, localTimeZoneId: zone)!;
+          expect(next.dueAt, DateTime.utc(2026, 10, 5));
+          expect(next.reminderAt, DateTime.utc(2026, 10, 4, 12, 45));
+          server.normalizeUpload = (body) => body.replaceFirst(
+            'VERSION:2.0\r\n',
+            'VERSION:2.0\r\nX-WR-CALNAME:Test\r\n',
+          );
+          expect(await save(next), isA<Success<Task>>());
+          final loaded = await load();
+          expect(loaded.reminderAt, next.reminderAt);
+          expect(loaded.dueAt, next.dueAt);
+          expect(
+            loaded.sourceCalendarData,
+            contains('TRIGGER;RELATED=END:-PT15M'),
+          );
+          if (excluded) {
+            expect(
+              loaded.sourceCalendarData,
+              contains('EXDATE;VALUE=DATE:20261003'),
+            );
+          }
+        },
+      );
+    }
+
+    test('an absolute alarm on a DATE task keeps its UTC time', () async {
+      final task = await seed([
+        'DUE;VALUE=DATE:20261216',
+      ], trigger: 'TRIGGER;VALUE=DATE-TIME:20261216T010000Z');
+      expect(task.reminderAt, DateTime.utc(2026, 12, 16, 1));
+    });
+  });
 
   test('an intentional deadline change replaces the gap time', () async {
     final task = await seed(gapDue, zone: sydney);

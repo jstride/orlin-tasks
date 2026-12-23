@@ -1,5 +1,5 @@
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
-import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_duration.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;

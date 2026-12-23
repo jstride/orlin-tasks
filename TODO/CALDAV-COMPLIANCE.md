@@ -26,8 +26,8 @@ Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
 R20 following the [completion checks](#repeat-compatibility). Batch 2D
 covers C11 and C12. Batch 2E covers R09–R11 and R16. Batch 3A covers
-C13 and C14. Batch 3B will cover C15 and C16. Run the remaining R20
-device checks with E03 and E04 in [verification](#verification).
+C13 and C14. Batch 3B covers C15 and C16. Batch 3C will cover C17 and C18.
+Run the remaining R20 device checks with E03–E05 in [verification](#verification).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -159,15 +159,18 @@ at the review baseline unless a different file is named.
       unresolved alarm blocks its own move before the server changes, leaves
       the edit available for retry and allows another task to sync.
       [RFC 5545 §3.8.6.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.6.3).
-- [ ] **C15 — Anchor date-only alarms at configured midnight.** The parser
-      uses UTC midnight. In Perth, `PT0S` relative to 16 December 2026 should
-      fire at 16:00 UTC on 15 December. Test daylight-saving boundaries and
-      UTC fallback when no zone is configured. Lines 296–303, 371–394.
+- [x] **C15 — Anchor date-only alarms at configured midnight.** A `PT0S`
+      alarm for 16 December 2026 in Perth resolves to 16:00 UTC on
+      15 December. [Schedule tests](../test/infrastructure/caldav/icalendar_schedule_preservation_test.dart)
+      cover UTC fallback, daylight saving, exclusions and repeat completion.
+      [Cache tests](../test/infrastructure/local_database/caldav_description_repair_test.dart)
+      cover upgrades, device zone changes and pending edits.
       [RFC 5545 §3.8.6.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.6.3).
-- [ ] **C16 — Write valid durations with zero minutes.** For 3,605 seconds,
-      emit `PT1H0M5S` or `PT3605S`. The current `PT1H5S` omits the required
-      intermediate minutes. Cover both signs, zero and the existing
-      `PT80172S` import. Lines 1626–1635.
+- [x] **C16 — Write valid durations with zero minutes.** For 3,605 seconds
+      the writer emits `PT1H0M5S` or `-PT1H0M5S` according to the sign.
+      [Write tests](../test/infrastructure/caldav/caldav_compliance_test.dart)
+      cover both signs and zero. [Import tests](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
+      retain support for `PT80172S`.
       [RFC 5545 §3.3.6](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.6).
 - [ ] **C17 — Use embedded VTIMEZONE definitions.** Unknown zone IDs currently
       fall back to the device clock. Read a custom zone with a different
@@ -463,6 +466,12 @@ and the recovery of older edits without source data. Widget tests cover
 concurrent reminder changes while Schedule is open and before Undo.
 Device delivery remains open in the [combined run](#repeat-compatibility).
 
+**Batch 3B · 23 December 2026** — `flutter analyze --no-pub` found no
+issues. `flutter test --no-pub` passed 940 tests and skipped the opt-in
+live CalDAV check. Local checks cover Perth midnight, both Sydney clock
+changes, cached reminders after a restart, offline completion and duration
+formatting. E05 remains open for device delivery.
+
 - [x] Update [fake server](../test/support/fake_caldav_server.dart) and
       [discovery fixtures](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
       with realistic hrefs, property statuses, partial failures and redirects.
@@ -737,6 +746,12 @@ Use disposable tasks for the following checks on the updated build.
       E04 still has no deadline, retains its original reminder time and
       alerts once on the test device. Check the same task in Betterbird
       after sync. Record any difference in how Reminders shows the time.
+- [ ] For C15, use a disposable E05 with a future date-only deadline and a
+      relative DISPLAY alarm eight hours after the deadline
+      (`TRIGGER;RELATED=END:PT8H`). Sync to Orlin twice and restart.
+      With System time selected in Perth, check that the deadline stays
+      date-only and the reminder is at 08:00 on that date. Record delivery
+      separately from any “Task due” notification.
 - [ ] Reopen a standalone completed copy and verify it does not reschedule
       the series.
 - [x] Check the initial due date and repeat label for B01–B09 in Reminders,
@@ -794,7 +809,7 @@ the updated build. Use disposable tasks.
 ## Done
 
 Earlier write-side review, retained as implementation history. The open
-checklists above cover remaining cases, especially C15–C18 and R18.
+checklists above cover remaining cases, especially C17–C18 and R18.
 The last entry supersedes the earlier UTC-only policy.
 
 - [x] **`DUE;TZID=…` was written with no `VTIMEZONE`** (RFC 5545 §3.2.19

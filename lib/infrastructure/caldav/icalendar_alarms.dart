@@ -5,6 +5,7 @@ part of 'caldav_discovery_service.dart';
 DateTime? calDavReminderFromSource(
   SourceCalendarParts source, {
   bool legacy = false,
+  String? localTimeZoneId,
   Duration dayShift = Duration.zero,
 }) {
   final properties = _parseTaskProperties(source);
@@ -20,15 +21,12 @@ DateTime? calDavReminderFromSource(
       if (trigger != null) properties['TRIGGER'] = trigger;
     }
   }
-  final instant = _parseCalDavReminderAt(properties, legacy: legacy);
-  final trigger = properties['TRIGGER'];
-  if (instant != null &&
-      dayShift != Duration.zero &&
-      trigger != null &&
-      parseCalDavDuration(trigger.value) != null) {
-    return instant.add(dayShift);
-  }
-  return instant;
+  return _parseCalDavReminderAt(
+    properties,
+    legacy: legacy,
+    localTimeZoneId: legacy ? null : localTimeZoneId,
+    dayShift: dayShift,
+  );
 }
 
 /// Whether re-reading this cached object can recover a relative reminder.
@@ -46,7 +44,11 @@ bool hasResolvableCalDavRelativeReminder(
     final trigger = properties['TRIGGER'];
     return trigger != null &&
         parseCalDavDuration(trigger.value) != null &&
-        _parseCalDavReminderAt(properties) != null;
+        _parseCalDavReminderAt(
+              properties,
+              localTimeZoneId: detectDeviceTimeZoneId(),
+            ) !=
+            null;
   } on FormatException {
     return false;
   }
@@ -55,6 +57,8 @@ bool hasResolvableCalDavRelativeReminder(
 DateTime? _parseCalDavReminderAt(
   Map<String, ICalContentLine> properties, {
   bool legacy = false,
+  required String? localTimeZoneId,
+  Duration dayShift = Duration.zero,
 }) {
   final trigger = properties['TRIGGER'];
   if (trigger == null) {
@@ -66,99 +70,47 @@ DateTime? _parseCalDavReminderAt(
     return absoluteTrigger;
   }
 
-  final offset = parseCalDavDuration(trigger.value);
-  if (offset == null || (!legacy && !_validRelativeTrigger(trigger))) {
-    return null;
-  }
+  if (!legacy && !_validRelativeTrigger(trigger)) return null;
+  final end = trigger.parameter('RELATED')?.toUpperCase() == 'END';
+  final useDuration = end && properties['DUE'] == null;
+  final durationValue = useDuration ? properties['DURATION']?.rawValue : null;
+  if (useDuration && durationValue == null) return null;
+  final field = properties[end && !useDuration ? 'DUE' : 'DTSTART'];
+  if (field == null) return null;
 
-  final relatedToEnd = trigger.parameter('RELATED')?.toUpperCase() == 'END';
-  var anchorProperty = properties[relatedToEnd ? 'DUE' : 'DTSTART'];
-  var anchor = _parseCalDavICalendarDate(
-    properties[relatedToEnd ? 'DUE' : 'DTSTART'],
-  );
-  if (relatedToEnd && anchor == null && properties['DUE'] == null) {
-    final start = _parseCalDavICalendarDate(properties['DTSTART']);
-    final durationValue = properties['DURATION']?.value;
-    final duration = durationValue == null
-        ? null
-        : parseCalDavDuration(durationValue);
-    if (start != null && duration != null && !duration.isNegative) {
-      anchorProperty = properties['DTSTART'];
-      anchor = _addCalDavDuration(
-        start,
-        duration,
-        durationValue!,
-        anchorProperty,
-      );
-    }
-  }
-  return anchor == null
-      ? null
-      : _addCalDavDuration(anchor, offset, trigger.value, anchorProperty);
-}
-
-DateTime? _addCalDavDuration(
-  DateTime anchor,
-  Duration offset,
-  String value,
-  ICalContentLine? anchorProperty,
-) {
-  try {
-    // RFC 5545 days/weeks are nominal calendar units, not always 24 hours.
-    final match = RegExp(
-      r'^([+-])?P(?:(\d+)W|(?:(\d+)D)?)',
-      caseSensitive: false,
-    ).firstMatch(value);
-    final days = match == null
-        ? 0
-        : ((int.tryParse(match[2] ?? '0') ?? 0) * 7 +
-                  (int.tryParse(match[3] ?? '0') ?? 0)) *
-              (match[1] == '-' ? -1 : 1);
-    if (days == 0) return anchor.add(offset);
-    final zone = anchorProperty?.parameter('TZID');
-    DateTime shifted;
-    if (zone != null && zone.isNotEmpty) {
-      final location = resolveCalendarZone(zone);
-      if (location == null) return null;
-      final local = tz.TZDateTime.from(anchor, location);
-      shifted = tz.TZDateTime(
-        location,
-        local.year,
-        local.month,
-        local.day + days,
-        local.hour,
-        local.minute,
-        local.second,
-        local.millisecond,
-        local.microsecond,
-      ).toUtc();
-    } else if (anchorProperty?.value.endsWith('Z') == false &&
-        anchorProperty!.value.length > 8) {
-      final local = anchor.toLocal();
-      shifted = DateTime(
-        local.year,
-        local.month,
-        local.day + days,
-        local.hour,
-        local.minute,
-        local.second,
-        local.millisecond,
-        local.microsecond,
-      ).toUtc();
-    } else {
-      shifted = anchor.add(Duration(days: days));
-    }
-    final result = shifted.add(offset - Duration(days: days));
-    return DateTime.fromMicrosecondsSinceEpoch(
-      result.microsecondsSinceEpoch,
-      isUtc: true,
+  if (_isCalDavDateOnly(field)) {
+    final day = parseCalendarFields(field.rawValue);
+    if (day == null || field.rawValue.length != 8) return null;
+    // Project the calendar fields before consulting the zone. Adding a UTC
+    // day to a resolved alarm could shift the clock after a DST transition.
+    return dateAlarmInstant(
+      day.add(dayShift),
+      trigger,
+      localTimeZoneId: localTimeZoneId,
+      endDuration: durationValue,
     );
-  } on tz.LocationNotFoundException {
-    return null;
-  } on ArgumentError {
-    // Out-of-range remote alarms must not abort the collection refresh.
-    return null;
   }
+
+  final start = _parseCalDavICalendarDate(field);
+  final offset = CalendarDuration.tryParse(trigger.rawValue);
+  if (start == null || offset == null) return null;
+  final zoneId = field.parameter('TZID');
+  final zone = zoneId == null ? null : resolveCalendarZone(zoneId);
+  final floating = zoneId == null && !field.rawValue.endsWith('Z');
+  DateTime? add(DateTime anchor, CalendarDuration duration) {
+    if (duration.days != 0 && zoneId != null && zone == null) return null;
+    return duration.addTo(anchor, zone: zone, floating: floating);
+  }
+
+  var anchor = start;
+  if (durationValue != null) {
+    final duration = CalendarDuration.tryParse(durationValue);
+    if (duration == null || duration.total.isNegative) return null;
+    final deadline = add(start, duration);
+    if (deadline == null) return null;
+    anchor = deadline;
+  }
+  return add(anchor, offset);
 }
 
 bool _validRelativeTrigger(ICalContentLine trigger) =>
@@ -190,7 +142,11 @@ extension _AlarmWriter on HttpCalDavDiscoveryService {
         'DURATION': ?original['DURATION'],
     };
     final reminder = task.reminderAt;
-    final previous = _parseCalDavReminderAt(original);
+    final localTimeZoneId = _resolvedLocalTimeZoneId;
+    final previous = _parseCalDavReminderAt(
+      original,
+      localTimeZoneId: localTimeZoneId,
+    );
     final lines = <String>[];
     for (final (index, child) in source.children.indexed) {
       final triggers = directAlarmTriggers(child);
@@ -212,7 +168,10 @@ extension _AlarmWriter on HttpCalDavDiscoveryService {
               parseCalDavDuration(candidate.rawValue) == null)) {
         throw _unresolvedAlarm;
       }
-      final next = _parseCalDavReminderAt({...dates, 'TRIGGER': candidate});
+      final next = _parseCalDavReminderAt({
+        ...dates,
+        'TRIGGER': candidate,
+      }, localTimeZoneId: localTimeZoneId);
       String replacement = candidate.line;
       if (selected && reminder != null && !_sameInstant(reminder, next)) {
         // A deliberate change supersedes the old reminder. An unchanged
@@ -229,7 +188,11 @@ extension _AlarmWriter on HttpCalDavDiscoveryService {
         if (schedule.rule != null || _hasAnchor(candidate, dates)) {
           throw _unresolvedAlarm;
         }
-        final instant = _originalAlarmInstant(candidate, original);
+        final instant = _originalAlarmInstant(
+          candidate,
+          original,
+          localTimeZoneId,
+        );
         replacement = _absoluteTrigger(candidate, instant);
       } else if (selected &&
           !relative &&
@@ -270,6 +233,7 @@ bool _hasAnchor(ICalContentLine field, Map<String, ICalContentLine> dates) =>
 DateTime _originalAlarmInstant(
   ICalContentLine trigger,
   Map<String, ICalContentLine> original,
+  String? localTimeZoneId,
 ) {
   final end = trigger.parameter('RELATED')?.toUpperCase() == 'END';
   final anchor = end && original.containsKey('DUE')
@@ -282,7 +246,10 @@ DateTime _originalAlarmInstant(
       (zone != null && resolveCalendarZone(zone) == null)) {
     throw _unresolvedAlarm;
   }
-  return _parseCalDavReminderAt({...original, 'TRIGGER': trigger}) ??
+  return _parseCalDavReminderAt({
+        ...original,
+        'TRIGGER': trigger,
+      }, localTimeZoneId: localTimeZoneId) ??
       (throw _unresolvedAlarm);
 }
 

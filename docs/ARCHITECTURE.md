@@ -162,10 +162,16 @@ direct VALARM with a single ACTION:DISPLAY and a single non-empty TRIGGER.
 EMAIL, AUDIO, unknown actions and nested extensions cannot supply a device
 reminder. A separate due notification can still apply under the user's settings.
 
-Relative CalDAV reminders use DTSTART by default, or DUE for RELATED=END.
-When DUE is absent, DTSTART plus DURATION supplies the end anchor. Calendar
-days/weeks respect the anchor timezone's daylight-saving changes; hours and
-smaller units are elapsed time. Invalid or out-of-range durations remain unset.
+Relative CalDAV reminders use `DTSTART` by default, or `DUE` for `RELATED=END`.
+When `DUE` is absent, `DTSTART` plus `DURATION` supplies the end anchor.
+For a `DATE`, Orlin measures the offset from midnight in the device zone,
+falling back to UTC if the zone cannot be resolved
+([RFC 5545 §3.8.6.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.6.3)).
+The stored date and the user's separate due notification time stay unchanged.
+Each occurrence uses its own local midnight, including after an exclusion or
+offline completion. Calendar days and weeks follow local clock changes.
+Hours, minutes and seconds count elapsed time, so `P1D` and `PT24H` can
+differ across daylight saving. Invalid or out-of-range durations remain unset.
 Only synced tasks with a recoverable relative DISPLAY alarm bypass an unchanged
 collection marker for reminder recovery. Queued edits stay local until pushed.
 
@@ -173,14 +179,21 @@ collection marker for reminder recovery. Queued edits stay local until pushed.
 
 SQLite is used as the local cache and offline resilience layer.
 
-Cache version 5 checks saved calendar data and conflict drafts in batches of
-128 rows. It corrects a reminder only when the component and UID match and
-the saved time agrees with the old parser. It skips pending deletions and
-repeat advances. Source data, ETags and queued edits stay intact. A legacy
-edit without source data can recover a stale reminder on a GET with a matching
-strong ETag. A concurrent edit keeps any newer reminder choice.
+Cache version 5 introduced checks of saved calendar data and conflict drafts
+in batches of 128 rows. A repair requires a matching component and UID and
+a saved reminder time that agrees with the old parser. Source data, ETags
+and queued edits stay intact. A legacy edit without source data can recover
+a stale reminder on a GET with a matching strong ETag. A concurrent edit
+keeps any newer reminder choice.
 
-During the upgrade session, notification startup repairs pending alerts only
+Cache version 6 stores the last resolved device zone in `caldav_alarm_zone`.
+On upgrade from UTC-based calculations or a restart in a different zone,
+Orlin recalculates eligible date-only alarms locally without a server refresh
+or upload. It preserves cleared reminders, overrides and pending deletions.
+For a queued repeat advance from version 5 or later, the start and due date
+must both have moved by the same number of whole days.
+
+After a cache repair, notification startup updates pending alerts only
 when both the notification ID and task payload match. It leaves delivered
 notifications alone. The usual budget refresh handles any additional alerts.
 
@@ -823,11 +836,15 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   Betterbird and Apple Reminders show as "at due time" / "15 minutes before"
   rather than a custom date, and which repeats with each occurrence of a
   repeating task. The offset is hours, minutes and seconds only, never days, so
-  it is the exact instant the user chose across a daylight-saving change. Orlin
-  still stores the reminder as an absolute time and turns it into an offset on
-  write; relative triggers from other apps were already read the same way.
-- **Absolute alarm triggers are UTC.** With no due, or a date-only one (no time
-  to measure from), `TRIGGER;VALUE=DATE-TIME:…Z`, never with a `TZID` (§3.8.6.3).
+  it is the exact instant the user chose across a daylight-saving change.
+  Orlin stores the reminder as an absolute time and calculates the offset
+  when writing the task.
+  When an offset includes hours and seconds, the writer includes minutes
+  even when zero, as in `-PT1H0M5S`
+  ([RFC 5545 §3.3.6](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.6)).
+- **Absolute alarm triggers are UTC.** For a new custom reminder with no
+  deadline or a date-only deadline, Orlin writes `TRIGGER;VALUE=DATE-TIME:…Z`
+  without a `TZID`. Unrelated edits preserve imported relative triggers.
 - **Validate every retained relative alarm before a write or move.** The
   [alarm writer](../lib/infrastructure/caldav/icalendar_alarms.dart) checks
   each direct alarm against the outgoing start, deadline and duration,

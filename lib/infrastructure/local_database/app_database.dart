@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
+import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
 import 'package:orlin_tasks/infrastructure/local_database/caldav_cache_repair.dart';
 import 'package:orlin_tasks/infrastructure/local_database/caldav_description_repair.dart';
 import 'package:orlin_tasks/infrastructure/local_database/caldav_identity_repair.dart';
@@ -8,7 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 class AppDatabase {
-  AppDatabase._(this._database) {
+  AppDatabase._(this._database, {String? localTimeZoneId})
+    : localTimeZoneId = localTimeZoneId ?? detectDeviceTimeZoneId() ?? 'UTC' {
     try {
       _migrate();
     } on Object {
@@ -17,8 +19,8 @@ class AppDatabase {
     }
   }
 
-  factory AppDatabase.open(String path) {
-    return AppDatabase._(sqlite3.open(path));
+  factory AppDatabase.open(String path, {String? localTimeZoneId}) {
+    return AppDatabase._(sqlite3.open(path), localTimeZoneId: localTimeZoneId);
   }
 
   factory AppDatabase.inMemory() {
@@ -36,6 +38,7 @@ class AppDatabase {
   }
 
   final Database _database;
+  final String localTimeZoneId;
 
   Database get raw => _database;
 
@@ -44,7 +47,7 @@ class AppDatabase {
   Map<String, String> get legacyReminderIds => _legacyReminderIds;
   Map<String, String> _legacyReminderIds = const {};
 
-  /// During the upgrade session, recheck pending alerts for these tasks.
+  /// Recheck pending alerts after a cache upgrade or a device zone change.
   Set<String> get repairedReminderIds => _repairedReminderIds;
   Set<String> _repairedReminderIds = const {};
 
@@ -175,23 +178,46 @@ CREATE TABLE IF NOT EXISTS app_preferences (
       "TEXT NOT NULL DEFAULT 'synced'",
     );
     _addColumnIfMissing('accounts', 'is_enabled', 'INTEGER NOT NULL DEFAULT 1');
-    if (_database.userVersion > 5) return;
+    if (_database.userVersion > 6) return;
     _scopeRemoteIdsToAccounts();
-    if (_database.userVersion < 5) {
-      _database.execute('BEGIN IMMEDIATE');
-      try {
-        if (_database.userVersion == 2) repairCalDavDescriptions(_database);
+    _repairCachedTasks(localTimeZoneId);
+  }
+
+  // A zone change can move relative DATE alarms even when every ETag is
+  // unchanged. Store the last resolved zone alongside the cached tasks.
+  void _repairCachedTasks(String zone) {
+    final version = _database.userVersion;
+    var previousZone = 'UTC';
+    if (version == 6) {
+      final marker = _database.select('SELECT zone_id FROM caldav_alarm_zone');
+      previousZone = marker.single['zone_id'] as String;
+      if (previousZone == zone) return;
+    }
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      if (version == 2) repairCalDavDescriptions(_database);
+      if (version < 5 || previousZone != zone) {
         _repairedReminderIds = repairCalDavCache(
           _database,
-          restoreStatuses: _database.userVersion < 4,
+          previousZone: previousZone,
+          currentZone: zone,
         );
-        _database
-          ..userVersion = 5
-          ..execute('COMMIT');
-      } on Object {
-        _database.execute('ROLLBACK');
-        rethrow;
       }
+      _database
+        ..execute('''
+CREATE TABLE IF NOT EXISTS caldav_alarm_zone (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  zone_id TEXT NOT NULL
+)
+''')
+        ..execute('INSERT OR REPLACE INTO caldav_alarm_zone VALUES (1, ?)', [
+          zone,
+        ])
+        ..userVersion = 6
+        ..execute('COMMIT');
+    } on Object {
+      _database.execute('ROLLBACK');
+      rethrow;
     }
   }
 

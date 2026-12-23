@@ -13,6 +13,7 @@ import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 import 'package:orlin_tasks/infrastructure/caldav/dav_multistatus.dart';
 import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_duration.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
@@ -191,12 +192,14 @@ class _CalDavTaskParseRequest {
     required this.accountId,
     required this.collectionId,
     required this.collectionUrl,
+    required this.localTimeZoneId,
     required this.response,
   });
 
   final String accountId;
   final String collectionId;
   final String collectionUrl;
+  final String? localTimeZoneId;
   final http.Response response;
 }
 
@@ -260,7 +263,8 @@ Task _restoreLegacyFields(Task task, Task verified) {
       reminder != verified.reminderAt &&
       (index == null || index == verified.sourceTodoIndex)) {
     final source = SourceCalendarParts.parse(data, todoIndex: index);
-    if (calDavReminderFromSource(source, legacy: true) == reminder) {
+    if (calDavReminderFromSource(source, legacy: true) == reminder ||
+        calDavReminderFromSource(source) == reminder) {
       return task.copyWith(
         status: status,
         reminderAt: verified.reminderAt,
@@ -314,6 +318,7 @@ List<Task> _parseCalDavTasksFromCalendarQuery(_CalDavTaskParseRequest request) {
     tasks.add(
       _parseTaskFromCalendarData(
         localId: calDavResourceId(request.accountId, remoteUri),
+        localTimeZoneId: request.localTimeZoneId,
         accountId: request.accountId,
         collectionId: request.collectionId,
         remoteUri: remoteUri,
@@ -329,6 +334,7 @@ List<Task> _parseCalDavTasksFromCalendarQuery(_CalDavTaskParseRequest request) {
 
 Task _parseTaskFromCalendarData({
   required String localId,
+  required String? localTimeZoneId,
   required String accountId,
   required String collectionId,
   required Uri remoteUri,
@@ -376,7 +382,10 @@ Task _parseTaskFromCalendarData({
           TaskStatus.needsAction,
       dueAt: _parseCalDavICalendarDate(properties['DUE']),
       dueIsDateOnly: _isCalDavDateOnly(properties['DUE']),
-      reminderAt: _parseCalDavReminderAt(properties),
+      reminderAt: _parseCalDavReminderAt(
+        properties,
+        localTimeZoneId: localTimeZoneId,
+      ),
       recurrenceRule: properties['RRULE']?.rawValue,
       repeatStartDate:
           properties['RRULE'] != null &&
@@ -393,6 +402,7 @@ Task _parseTaskFromCalendarData({
       sourceTodoIndex: source.todoIndex,
       syncStatus: TaskSyncStatus.synced,
     ),
+    localTimeZoneId: localTimeZoneId,
   );
 }
 
@@ -1288,6 +1298,7 @@ class HttpCalDavDiscoveryService
       // normalisation. Retain the full server copy and any metadata it added.
       final submitted = _parseTaskFromCalendarData(
         localId: task.localId,
+        localTimeZoneId: _resolvedLocalTimeZoneId,
         accountId: task.accountId,
         collectionId: task.collectionId,
         remoteUri: remoteUri,
@@ -1305,7 +1316,11 @@ class HttpCalDavDiscoveryService
                   ? !equivalentMoveData(body, stored, uid: task.uid)
                   : !retainsCalendarExtras(submitted, value))) ||
           (task.pendingRepeatStart != null &&
-              !sameUploadedSchedule(submitted, value))) {
+              !sameUploadedSchedule(
+                submitted,
+                value,
+                localTimeZoneId: _resolvedLocalTimeZoneId,
+              ))) {
         return const Failure(
           AppError(
             code: AppErrorCode.syncConflict,
@@ -1338,6 +1353,7 @@ class HttpCalDavDiscoveryService
     try {
       final fetched = _parseTaskFromCalendarData(
         localId: task.localId,
+        localTimeZoneId: _resolvedLocalTimeZoneId,
         accountId: task.accountId,
         collectionId: task.collectionId,
         remoteUri: remoteUri,
@@ -1508,6 +1524,7 @@ class HttpCalDavDiscoveryService
     // Keep the HTTP client, request and its credentials out of the parser isolate.
     final request = _CalDavTaskParseRequest(
       accountId: accountId,
+      localTimeZoneId: _resolvedLocalTimeZoneId,
       collectionId: collection.collectionId,
       collectionUrl: collection.collectionUrl.toString(),
       response: http.Response.bytes(
@@ -1729,7 +1746,11 @@ class HttpCalDavDiscoveryService
 
   Result<_SerializedTask> _serializeTask(Task task) {
     final exclusions = <String>[];
-    task = calendarMasterForWrite(task, extraProperties: exclusions);
+    task = calendarMasterForWrite(
+      task,
+      extraProperties: exclusions,
+      localTimeZoneId: _resolvedLocalTimeZoneId,
+    );
     final now = DateTime.now().toUtc();
     final source = SourceCalendarParts.parse(
       task.sourceCalendarData,
@@ -1849,7 +1870,10 @@ class HttpCalDavDiscoveryService
     final seconds = totalSeconds % 60;
     final time = StringBuffer();
     if (hours > 0) time.write('${hours}H');
-    if (minutes > 0) time.write('${minutes}M');
+    // RFC 5545 §3.3.6 requires a minute field between hours and seconds.
+    if (minutes > 0 || (hours > 0 && seconds > 0)) {
+      time.write('${minutes}M');
+    }
     if (seconds > 0 || time.isEmpty) time.write('${seconds}S');
     return '${offset.isNegative ? '-' : ''}PT$time';
   }

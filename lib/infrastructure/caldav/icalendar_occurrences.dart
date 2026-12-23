@@ -1,5 +1,6 @@
 import 'package:orlin_tasks/features/tasks/domain/recurrence_step.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_duration.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_task_status.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
@@ -7,21 +8,25 @@ import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 /// Show the first unexcluded occurrence without altering the source or RRULE.
 /// Only project an exact master schedule, never an already projected row or
 /// an offline edit that has a different schedule.
-Task projectCalendarOccurrence(Task task) {
+Task projectCalendarOccurrence(Task task, {String? localTimeZoneId}) {
   if (!task.dueIsDateOnly ||
       task.recurrenceRule == null ||
       task.pendingRepeatStart != null) {
     return task;
   }
-  final view = _projection(task);
+  final view = _projection(task, localTimeZoneId: localTimeZoneId);
   if (view == null || _sameSchedule(task, view.current)) return task;
   return _sameSchedule(task, view.master) ? view.current : task;
 }
 
 /// Keep the original DTSTART and full rule. The pending date marks the next
 /// open start, including when completing several occurrences offline.
-Task? advanceExcludedOccurrence(Task task) {
-  final view = _projection(task, findNext: true);
+Task? advanceExcludedOccurrence(Task task, {String? localTimeZoneId}) {
+  final view = _projection(
+    task,
+    findNext: true,
+    localTimeZoneId: localTimeZoneId,
+  );
   if (view == null || task.isCompleted || !_sameSchedule(task, view.current)) {
     throw _unsupported;
   }
@@ -30,8 +35,16 @@ Task? advanceExcludedOccurrence(Task task) {
 
 /// Rebuild only the new exclusions from the last confirmed server copy.
 /// A rename or retry must not turn a displayed deadline into the master DUE.
-Task calendarMasterForWrite(Task task, {List<String>? extraProperties}) {
-  final view = _projection(task, findNext: task.isCompleted);
+Task calendarMasterForWrite(
+  Task task, {
+  List<String>? extraProperties,
+  String? localTimeZoneId,
+}) {
+  final view = _projection(
+    task,
+    findNext: task.isCompleted,
+    localTimeZoneId: localTimeZoneId,
+  );
   if (view == null) {
     if (task.pendingRepeatStart != null &&
         _exceptionMarker.hasMatch(task.sourceCalendarData ?? '')) {
@@ -104,7 +117,11 @@ typedef _Projection = ({
   List<DateTime> consumed,
 });
 
-_Projection? _projection(Task task, {bool findNext = false}) {
+_Projection? _projection(
+  Task task, {
+  bool findNext = false,
+  required String? localTimeZoneId,
+}) {
   final data = task.sourceCalendarData;
   if (data == null || !_exceptionMarker.hasMatch(data)) return null;
   try {
@@ -149,21 +166,27 @@ _Projection? _projection(Task task, {bool findNext = false}) {
     }
     if (skipped.isEmpty) return null;
     final trigger = source.reminderTriggerLine;
-    DateTime? reminder;
-    var relative = false;
+    DateTime? Function(Duration shift) reminderAt = (_) => null;
     if (trigger != null) {
       final alarm = parseContentLine(trigger);
       if (alarm == null) return null;
       final offset = parseCalDavDuration(alarm.rawValue);
       if (offset != null) {
         final end = alarm.parameter('RELATED')?.toUpperCase() == 'END';
-        reminder = (end ? due : first).add(offset);
-        relative = true;
+        reminderAt = (shift) =>
+            dateAlarmInstant(
+              (end ? due : first).add(shift),
+              alarm,
+              localTimeZoneId: localTimeZoneId,
+            ) ??
+            (throw _unsupported);
       } else {
         // An absolute trigger fires only once (RFC 5545 §3.8.6.3).
-        reminder = _utcTime(alarm);
+        final instant = _utcTime(alarm);
+        reminderAt = (_) => instant;
       }
     }
+    final reminder = reminderAt(Duration.zero);
     final master = task.copyWith(
       dueAt: due,
       dueIsDateOnly: true,
@@ -180,7 +203,7 @@ _Projection? _projection(Task task, {bool findNext = false}) {
       first,
       skipped,
       completed,
-      relative,
+      reminderAt,
       target: task.pendingRepeatStart,
       findNext: findNext && !master.isCompleted,
     );
@@ -198,7 +221,7 @@ _Projection _locate(
   DateTime first,
   Set<DateTime> skipped,
   Map<DateTime, DateTime?> completed,
-  bool relative, {
+  DateTime? Function(Duration shift) reminderAt, {
   required DateTime? target,
   required bool findNext,
 }) {
@@ -212,7 +235,7 @@ _Projection _locate(
     return master.copyWith(
       dueAt: due,
       dueIsDateOnly: true,
-      reminderAt: relative ? master.reminderAt!.add(shift) : master.reminderAt,
+      reminderAt: reminderAt(shift),
       pendingRepeatStart: pending,
     );
   }
@@ -322,34 +345,4 @@ Iterable<Map<String, ICalContentLine>> _overrides(List<String> lines) sync* {
       direct.add(line);
     }
   }
-}
-
-Duration? parseCalDavDuration(String value) {
-  final match = RegExp(
-    r'^([+-])?P(?:(\d+)W|(?:(\d+)D)?'
-    r'(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?)$',
-    caseSensitive: false,
-  ).firstMatch(value);
-  if (match == null ||
-      match.groups([2, 3, 4, 5, 6]).every((part) => part == null)) {
-    return null;
-  }
-
-  final components = match
-      .groups([2, 3, 4, 5, 6])
-      .map((part) => part == null ? BigInt.zero : BigInt.parse(part))
-      .toList(growable: false);
-  final [weeks, days, hours, minutes, seconds] = components;
-  final totalSeconds =
-      (weeks * BigInt.from(7) + days) * BigInt.from(86400) +
-      hours * BigInt.from(3600) +
-      minutes * BigInt.from(60) +
-      seconds;
-  // Bound before converting to native integers: Duration arithmetic can wrap.
-  // Larger offsets cannot represent a useful reminder in DateTime's range.
-  if (totalSeconds > BigInt.from(8640000000000)) {
-    return null;
-  }
-  final duration = Duration(seconds: totalSeconds.toInt());
-  return match[1] == '-' ? -duration : duration;
 }

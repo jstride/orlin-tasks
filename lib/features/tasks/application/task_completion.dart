@@ -3,6 +3,7 @@ import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/completed_occurrence_uid.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
+import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_advance.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 
@@ -41,7 +42,11 @@ Future<Result<Task>> setTaskCompletion(
     if (!completed) {
       // A series exhausted entirely by exclusions has no open master to
       // restore. Check this before saving an edit that cannot be uploaded.
-      calendarMasterForWrite(edit, extraProperties: []);
+      calendarMasterForWrite(
+        edit,
+        extraProperties: [],
+        localTimeZoneId: detectDeviceTimeZoneId(),
+      );
       return await writer.saveOccurrence(
         expected: task,
         series: edit,

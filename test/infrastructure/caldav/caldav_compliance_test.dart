@@ -217,6 +217,24 @@ void main() {
       );
     });
 
+    test('offsets with hours and seconds include zero minutes', () async {
+      for (final (seconds, expected) in [
+        (3605, 'PT1H0M5S'),
+        (-3605, '-PT1H0M5S'),
+        (5, 'PT5S'),
+        (3600, 'PT1H'),
+        (0, 'PT0S'),
+      ]) {
+        final reminder = due.add(Duration(seconds: seconds));
+        final body = await writtenBody(task(dueAt: due, reminderAt: reminder));
+        expect(body, contains('TRIGGER;RELATED=END:$expected\r\n'));
+        expect(
+          calDavReminderFromSource(SourceCalendarParts.parse(body)),
+          reminder,
+        );
+      }
+    });
+
     test('an offset can be read back to the same reminder', () async {
       final reminder = due.subtract(const Duration(minutes: 45));
       final body = await writtenBody(task(dueAt: due, reminderAt: reminder));

@@ -44,9 +44,9 @@ VALUES ('c', 'a', 'Tasks', 'https://example.test/tasks/')
     directory.deleteSync(recursive: true);
   });
 
-  void reopen() {
+  void reopen({String? zone}) {
     cache.close();
-    cache = AppDatabase.open(path);
+    cache = AppDatabase.open(path, localTimeZoneId: zone);
   }
 
   void seed(
@@ -102,7 +102,7 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
       row['description'] = 'Notes Added';
     }
     reopen();
-    expect(cache.raw.userVersion, 5);
+    expect(cache.raw.userVersion, 6);
     expect(rows(), expected);
 
     seed('later', source: original);
@@ -185,7 +185,7 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
       'status': 'failed',
     });
     reopen();
-    expect(cache.raw.userVersion, 5);
+    expect(cache.raw.userVersion, 6);
     expect(rows(), expected);
     seed('later', source: failed);
     reopen();
@@ -262,7 +262,7 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
       });
     }
     reopen();
-    expect(cache.raw.userVersion, 5);
+    expect(cache.raw.userVersion, 6);
     expect(rows(), expected);
     expect(cache.repairedReminderIds, {...corrected, 'review'});
 
@@ -317,7 +317,7 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
   });
 
   test(
-    'v5 repairs relative reminders for the projected day across batches',
+    'upgrading from v4 repairs actions and projected dates across batches',
     () {
       cache.raw.userVersion = 4;
       final series = _calendar(
@@ -332,23 +332,122 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
 UPDATE tasks SET due_is_date_only=1, due_at='2026-12-18T00:00:00.000Z',
  recurrence_rule='FREQ=DAILY'
 ''');
-      reopen();
+      reopen(zone: 'Australia/Perth');
       expect(cache.repairedReminderIds, hasLength(129));
       expect(
         rows().values.map((row) => row['reminder_at']),
-        everyElement('2026-12-17T23:45:00.000Z'),
+        everyElement('2026-12-17T15:45:00.000Z'),
       );
     },
   );
 
+  test('v6 uses the previous DISPLAY time for rows and conflict drafts', () {
+    cache.raw.userVersion = 5;
+    final source = both.replaceFirst(
+      'DUE:20261217T100000Z',
+      'DUE;VALUE=DATE:20261217',
+    );
+    const previous = '2026-12-16T23:45:00Z';
+    const corrected = '2026-12-16T15:45:00.000Z';
+    seed('synced', source: source, reminder: previous);
+    seed('edited', source: source, reminder: previous, status: 'pendingUpdate');
+    seed('changed', source: source, reminder: _now, status: 'pendingUpdate');
+    seed('cleared', source: source, status: 'pendingUpdate');
+    seed(
+      'deleted',
+      source: source,
+      reminder: previous,
+      status: 'pendingDelete',
+    );
+    seed('timed', source: both, reminder: newTime);
+    // A v5 reminder matching EMAIL should never be mistaken for DISPLAY.
+    seed('other', source: source, reminder: '2026-12-16T23:55:00Z');
+    cache.raw.execute('''
+UPDATE tasks SET due_is_date_only=1, due_at='2026-12-17T00:00:00.000Z'
+WHERE local_id != 'timed'
+''');
+    final draft = rows()['edited']!;
+    seed('review', source: null, conflict: jsonEncode(draft));
+    final expected = rows();
+    expected['synced']!['reminder_at'] = corrected;
+    expected['edited']!['reminder_at'] = corrected;
+    expected['review']!['conflict_data'] = jsonEncode({
+      ...draft,
+      'reminder_at': corrected,
+    });
+    reopen(zone: 'Australia/Perth');
+    expect(cache.raw.userVersion, 6);
+    expect(cache.repairedReminderIds, {'synced', 'edited'});
+    expect(rows(), expected);
+    reopen(zone: 'Australia/Perth');
+    expect(cache.repairedReminderIds, isEmpty);
+    expect(rows(), expected);
+  });
+
+  test('an offline DATE advance keeps its queued dates and custom edits', () {
+    cache.raw.userVersion = 5;
+    final source = _calendar(
+      'BEGIN:VTODO\r\nUID:item\r\nDTSTART;VALUE=DATE:20261003\r\n'
+      'DUE;VALUE=DATE:20261004\r\nRRULE:FREQ=DAILY\r\n${display}END:VTODO\r\n',
+    );
+    for (final key in ['next', 'custom', 'inconsistent']) {
+      seed(
+        key,
+        source: source,
+        status: 'pendingUpdate',
+        reminder: key == 'custom' ? _now : '2026-10-04T23:45:00Z',
+      );
+    }
+    cache.raw.execute('''
+UPDATE tasks SET due_is_date_only=1, due_at='2026-10-05T00:00:00.000Z',
+ recurrence_rule='FREQ=DAILY', pending_repeat_start='2026-10-04T00:00:00.000Z';
+UPDATE tasks SET pending_repeat_start='2026-10-03T00:00:00.000Z'
+ WHERE local_id='inconsistent';
+''');
+    final expected = rows();
+    expected['next']!['reminder_at'] = '2026-10-04T12:45:00.000Z';
+    reopen(zone: 'Australia/Sydney');
+    expect(cache.repairedReminderIds, {'next'});
+    expect(rows(), expected);
+  });
+
+  test('a zone change reevaluates the projected date across DST just once', () {
+    cache.raw.userVersion = 5;
+    final series = _calendar(
+      'BEGIN:VTODO\r\nUID:item\r\nDTSTART;VALUE=DATE:20261003\r\n'
+      'DUE;VALUE=DATE:20261004\r\nRRULE:FREQ=DAILY\r\n'
+      'EXDATE;VALUE=DATE:20261003\r\n${display}END:VTODO\r\n',
+    );
+    seed('series', source: series, reminder: '2026-10-04T23:45:00Z');
+    cache.raw.execute('''
+UPDATE tasks SET due_is_date_only=1, due_at='2026-10-05T00:00:00.000Z',
+ recurrence_rule='FREQ=DAILY'
+''');
+    final expected = rows();
+    // Sydney enters daylight saving on Oct 4, before the projected deadline.
+    for (final (zone, time) in [
+      ('Australia/Sydney', '2026-10-04T12:45:00.000Z'),
+      ('Australia/Perth', '2026-10-04T15:45:00.000Z'),
+      ('UTC', '2026-10-04T23:45:00.000Z'),
+    ]) {
+      reopen(zone: zone);
+      expected['series']!['reminder_at'] = time;
+      expect(cache.repairedReminderIds, {'series'});
+      expect(rows(), expected);
+      reopen(zone: zone);
+      expect(cache.repairedReminderIds, isEmpty);
+      expect(rows(), expected);
+    }
+  });
+
   test('does not modify a newer database version', () {
-    cache.raw.userVersion = 6;
+    cache.raw.userVersion = 7;
     seed('future', source: original);
     seed('future-status', source: _calendar(_todo('STATUS:FAILED')));
     seed('future-reminder', source: both, reminder: oldTime);
     final before = rows();
     reopen();
-    expect(cache.raw.userVersion, 6);
+    expect(cache.raw.userVersion, 7);
     expect(rows(), before);
   });
 }

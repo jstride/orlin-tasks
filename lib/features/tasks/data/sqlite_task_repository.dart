@@ -1450,6 +1450,7 @@ LIMIT 1
         sourceTodoIndex: row['source_todo_index'] as int?,
         syncStatus: _taskSyncStatus(row['sync_status'] as String),
       ),
+      localTimeZoneId: database.localTimeZoneId,
     );
   }
 
