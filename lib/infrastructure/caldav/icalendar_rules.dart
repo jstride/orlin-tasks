@@ -154,12 +154,12 @@ class ICalContentLine {
         1;
   }
 
-  String headerWithout(String parameter) {
-    final prefix = '${parameter.toUpperCase()}=';
-    return _fields
-        .where((field) => !field.toUpperCase().startsWith(prefix))
-        .join(';');
-  }
+  String headerWithout(String parameter) =>
+      headerWithoutParameters({parameter.toUpperCase()});
+
+  String headerWithoutParameters(Set<String> names) => _fields
+      .where((field) => !names.contains(field.split('=').first.toUpperCase()))
+      .join(';');
 }
 
 /// A quoted parameter can contain colons and semicolons, e.g. an ALTREP
@@ -545,12 +545,10 @@ class SourceCalendarParts {
         destination.addAll(todo.copyLines(lines));
       }
       for (final child in selected.children) {
-        if (child.name == 'VALARM') {
-          final line = child.property('TRIGGER');
-          if (line != null) {
-            trigger = line;
-            reminderIndex = children.length;
-          }
+        final line = child.displayTrigger;
+        if (line != null) {
+          trigger = line;
+          reminderIndex = children.length;
         }
         children.add(child.copyLines(lines));
       }
@@ -614,9 +612,24 @@ class SourceCalendarParts {
   /// Intact direct children, including VALARM and unrecognised extensions.
   final List<List<String>> children;
 
-  /// The last direct VALARM with a TRIGGER is the reminder Orlin displays.
+  /// Orlin edits the last direct VALARM with one DISPLAY action and trigger.
   final String? reminderTriggerLine;
   final int reminderChildIndex;
+}
+
+/// Every direct trigger matters for validating relative alarm anchors, even
+/// when Orlin cannot display the action. Ignore triggers in nested extensions.
+List<ICalContentLine> directAlarmTriggers(List<String> child) {
+  if (child.isEmpty || child.first.toUpperCase() != 'BEGIN:VALARM') {
+    return const [];
+  }
+  final alarm = _CalendarComponent.parse(child).singleOrNull;
+  if (alarm == null) throw const FormatException('Ambiguous alarm.');
+  return [
+    for (final line in alarm.propertyLines('TRIGGER'))
+      parseContentLine(line) ??
+          (throw const FormatException('Invalid trigger.')),
+  ];
 }
 
 /// Keep each component's properties in its own scope and retain the line
@@ -633,14 +646,32 @@ class _CalendarComponent {
 
   List<String> copyLines(List<String> lines) => lines.sublist(start, _end);
 
-  String? property(String name) {
+  /// Unknown actions must be ignored (RFC 5545 §3.8.6.1). Keep ambiguous or
+  /// unsupported alarms intact alongside the single reminder Orlin manages.
+  String? get displayTrigger {
+    if (name != 'VALARM') return null;
+    final action = propertyLines('ACTION').singleOrNull;
+    if (action == null ||
+        parseContentLine(action)?.rawValue.toUpperCase() != 'DISPLAY') {
+      return null;
+    }
+    final trigger = propertyLines('TRIGGER').singleOrNull;
+    if (trigger == null ||
+        parseContentLine(trigger)?.rawValue.isNotEmpty != true) {
+      return null;
+    }
+    return trigger;
+  }
+
+  String? property(String name) => propertyLines(name).firstOrNull;
+
+  Iterable<String> propertyLines(String name) sync* {
     for (final line in properties) {
       final upper = line.toUpperCase();
       if (upper.startsWith('$name:') || upper.startsWith('$name;')) {
-        return line;
+        yield line;
       }
     }
-    return null;
   }
 
   static List<_CalendarComponent> parse(List<String> lines) {

@@ -52,6 +52,7 @@ final taskNotificationServiceProvider = Provider<TaskNotificationService>((
   final preferences =
       ref.watch(notificationPreferencesControllerProvider).value ??
       const NotificationPreferences();
+  final database = ref.watch(appDatabaseProvider).value;
   return TaskNotificationService(
     gateway: FlutterLocalTaskNotificationGateway(
       onActivation: (payload) {
@@ -65,8 +66,8 @@ final taskNotificationServiceProvider = Provider<TaskNotificationService>((
       dueDateFallbackOffset: preferences.dueDateReminderTiming.offset,
     ),
     clock: const SystemClock(),
-    legacyReminderIds:
-        ref.watch(appDatabaseProvider).value?.legacyReminderIds ?? const {},
+    legacyReminderIds: database?.legacyReminderIds ?? const {},
+    repairedReminderIds: database?.repairedReminderIds ?? const {},
     onFailure: (message) {
       ref.read(taskNotificationFeedbackProvider.notifier).show(message);
     },
@@ -148,6 +149,7 @@ class TaskNotificationService {
     required this.rules,
     required this.clock,
     this.legacyReminderIds = const {},
+    this.repairedReminderIds = const {},
     this.onFailure,
     this.maxScheduledReminders = defaultMaxScheduledReminders,
   });
@@ -163,6 +165,7 @@ class TaskNotificationService {
   final TaskNotificationRules rules;
   final Clock clock;
   final Map<String, String> legacyReminderIds;
+  final Set<String> repairedReminderIds;
   final ValueChanged<String>? onFailure;
   final int maxScheduledReminders;
   static final _log = appLogger('notifications');
@@ -205,7 +208,8 @@ class TaskNotificationService {
       return Failure(error);
     }
     if (gateway case final PendingNotificationReader reader
-        when legacyReminderIds.isNotEmpty && cachedTasks.isNotEmpty) {
+        when cachedTasks.isNotEmpty &&
+            (legacyReminderIds.isNotEmpty || repairedReminderIds.isNotEmpty)) {
       try {
         await _migratePendingReminders(
           cachedTasks,
@@ -213,7 +217,7 @@ class TaskNotificationService {
         );
       } on Object {
         _log.warning(
-          'Could not migrate pending reminders after account upgrade.',
+          'Could not migrate pending reminders after cache upgrade.',
         );
       }
     }
@@ -230,6 +234,10 @@ class TaskNotificationService {
     final now = clock.now();
     for (final task in tasks) {
       final oldId = legacyReminderIds[task.localId];
+      if (repairedReminderIds.contains(task.localId)) {
+        await _repairPendingAlerts(task, oldId, now, pending);
+        continue;
+      }
       if (oldId == null) continue;
       final old = rules.requestsForTask(
         task: task.copyWith(localId: oldId),
@@ -252,6 +260,45 @@ class TaskNotificationService {
             'Could not retire a pending reminder after account upgrade.',
           );
         }
+      }
+    }
+  }
+
+  // The old alarm may have been the only pending alert, or shared a slot
+  // with the due notification. Refill at most those slots and leave delivered
+  // notifications alone. Normal budget reconciliation handles new slots.
+  Future<void> _repairPendingAlerts(
+    Task task,
+    String? oldId,
+    DateTime now,
+    Map<int, String> pending,
+  ) async {
+    final owned = {
+      for (final key in {task.localId, ?oldId})
+        for (final id in taskNotificationIds(task.copyWith(localId: key)))
+          if (pending[id] == 'task:$key') id,
+    };
+    if (owned.isEmpty) return;
+    final wanted = rules
+        .requestsForTask(task: task, now: now)
+        .take(owned.length);
+    final due = stableNotificationId(
+      notificationKey(task.localId, TaskNotificationKind.due),
+    );
+    for (final request in wanted) {
+      if (pending.containsKey(request.id) && !owned.contains(request.id)) {
+        continue;
+      }
+      if (request.id == due && owned.remove(due)) continue;
+      if (await gateway.schedule(request) is Failure<void>) {
+        _log.warning('Could not replace a pending alert after alarm repair.');
+        continue;
+      }
+      owned.remove(request.id);
+    }
+    for (final id in owned) {
+      if (await gateway.cancel(id) is Failure<void>) {
+        _log.warning('Could not retire an obsolete alert after alarm repair.');
       }
     }
   }

@@ -1,9 +1,9 @@
 import 'dart:io';
 
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
+import 'package:orlin_tasks/infrastructure/local_database/caldav_cache_repair.dart';
 import 'package:orlin_tasks/infrastructure/local_database/caldav_description_repair.dart';
 import 'package:orlin_tasks/infrastructure/local_database/caldav_identity_repair.dart';
-import 'package:orlin_tasks/infrastructure/local_database/caldav_status_repair.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -43,6 +43,10 @@ class AppDatabase {
   /// URL, so never infer ownership of old reminders from current URLs alone.
   Map<String, String> get legacyReminderIds => _legacyReminderIds;
   Map<String, String> _legacyReminderIds = const {};
+
+  /// During the upgrade session, recheck pending alerts for these tasks.
+  Set<String> get repairedReminderIds => _repairedReminderIds;
+  Set<String> _repairedReminderIds = const {};
 
   void close() {
     _database.close();
@@ -171,15 +175,18 @@ CREATE TABLE IF NOT EXISTS app_preferences (
       "TEXT NOT NULL DEFAULT 'synced'",
     );
     _addColumnIfMissing('accounts', 'is_enabled', 'INTEGER NOT NULL DEFAULT 1');
-    if (_database.userVersion > 4) return;
+    if (_database.userVersion > 5) return;
     _scopeRemoteIdsToAccounts();
-    if (_database.userVersion < 4) {
+    if (_database.userVersion < 5) {
       _database.execute('BEGIN IMMEDIATE');
       try {
         if (_database.userVersion == 2) repairCalDavDescriptions(_database);
-        repairCalDavStatuses(_database);
+        _repairedReminderIds = repairCalDavCache(
+          _database,
+          restoreStatuses: _database.userVersion < 4,
+        );
         _database
-          ..userVersion = 4
+          ..userVersion = 5
           ..execute('COMMIT');
       } on Object {
         _database.execute('ROLLBACK');

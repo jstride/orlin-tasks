@@ -8,6 +8,7 @@ import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 
 void main() {
   final server = Uri.parse('https://dav.example.test/');
@@ -125,6 +126,157 @@ void main() {
       expect((result as Failure<Task>).error, unsafeCalendarEdit);
     },
   );
+
+  group('relative alarms across date edits', () {
+    const start = 'DTSTART:20261219T070000Z\r\n';
+    const due = 'DUE:20261219T090000Z\r\n';
+    const display =
+        'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Leave soon\r\n'
+        'TRIGGER;RELATED=END:-PT15M\r\nX-UID:keep\r\nEND:VALARM\r\n';
+    const other =
+        'BEGIN:VALARM\r\nACTION:EMAIL\r\nATTENDEE:mailto:a@example.test\r\n'
+        'DESCRIPTION:Earlier\r\nSUMMARY:Earlier\r\n'
+        'TRIGGER;X-NAME="a:b";VALUE=DURATION;RELATED=END:-PT1H\r\n'
+        'END:VALARM\r\n';
+    const fromStart =
+        'BEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\n';
+    final instant = DateTime.utc(2026, 12, 19, 8, 45);
+
+    Task source(String fields) => edit.copyWith(
+      sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+        'END:VTODO',
+        '${fields}END:VTODO',
+      ),
+    );
+
+    setUp(() {
+      respond = (_) => http.Response('', 204, headers: {'etag': '"new"'});
+    });
+
+    test(
+      'clearing DUE preserves each alarm time, action and metadata',
+      () async {
+        final task = source('$start$due$fromStart$display$other')
+            .copyWith(reminderAt: instant);
+        final result = await update(task);
+        expect(result, isA<Success<Task>>());
+        final body = requests.single.body;
+        expect(body, isNot(contains('DUE:')));
+        expect(body, contains(fromStart));
+        expect(
+          body,
+          contains(
+            display.replaceFirst(
+              'TRIGGER;RELATED=END:-PT15M',
+              'TRIGGER;VALUE=DATE-TIME:20261219T084500Z',
+            ),
+          ),
+        );
+        expect(
+          body,
+          contains(
+            other.replaceFirst(
+              ';VALUE=DURATION;RELATED=END:-PT1H',
+              ';VALUE=DATE-TIME:20261219T080000Z',
+            ),
+          ),
+        );
+        expect(
+          calDavReminderFromSource(SourceCalendarParts.parse(body)),
+          instant,
+        );
+      },
+    );
+
+    test('an edited reminder and a removed deadline travel together', () async {
+      final task = source('$due$display$other')
+          .copyWith(reminderAt: instant.add(const Duration(minutes: 5)));
+      expect(await update(task), isA<Success<Task>>());
+      expect(
+        requests.single.body,
+        contains('TRIGGER;VALUE=DATE-TIME:20261219T085000Z'),
+      );
+      expect(
+        requests.single.body,
+        contains('VALUE=DATE-TIME:20261219T080000Z'),
+      );
+      expect(requests.single.body, isNot(contains('RELATED=END')));
+    });
+
+    test('a moved deadline cannot move a fixed reminder', () async {
+      final task = source('$due$display')
+          .copyWith(dueAt: DateTime.utc(2026, 12, 19, 10), reminderAt: instant);
+      expect(await update(task), isA<Success<Task>>());
+      expect(
+        calDavReminderFromSource(
+          SourceCalendarParts.parse(requests.single.body),
+        ),
+        instant,
+      );
+      expect(requests.single.body, contains('X-UID:keep'));
+    });
+
+    test('START plus DURATION still anchors END without DUE', () async {
+      final task = source('${start}DURATION:PT2H\r\n$display$other')
+          .copyWith(reminderAt: instant);
+      expect(await update(task), isA<Success<Task>>());
+      final body = requests.single.body;
+      expect(body, contains('$display$other'));
+      expect(
+        calDavReminderFromSource(SourceCalendarParts.parse(body)),
+        instant,
+      );
+    });
+
+    test(
+      'a named-zone deadline is converted using its original offset',
+      () async {
+        final task = source(
+          'DUE;TZID=Australia/Sydney:20261219T090000\r\n$other',
+        );
+        expect(await update(task), isA<Success<Task>>());
+        expect(
+          requests.single.body,
+          contains('VALUE=DATE-TIME:20261218T210000Z'),
+        );
+      },
+    );
+
+    test('clearing DUE cannot turn a repeating alarm into one alert', () async {
+      const rule = 'FREQ=DAILY';
+      final task = source('$start${due}RRULE:$rule\r\n$display')
+          .copyWith(recurrenceRule: rule, reminderAt: instant);
+      final result = await update(task);
+      expect((result as Failure<Task>).error, invalidTaskAlarm);
+      expect(requests, isEmpty);
+    });
+
+    test('unresolved retained alarms block the write, including a move', () async {
+      for (final fields in [
+        fromStart,
+        other,
+        'DURATION:PT2H\r\n$display',
+        '$start$other',
+        'DUE;TZID=Unknown/Test:20261219T090000\r\n$other',
+        '$due${other.replaceFirst('RELATED=END', 'RELATED=END;RELATED=START')}',
+        '$due${other.replaceFirst('-PT1H', '-PTbogus')}',
+        '$due${other.replaceFirst('-PT1H', '20261219T080000Z')}',
+      ]) {
+        final task = source(fields);
+        final result = await update(task);
+        expect((result as Failure<Task>).error, invalidTaskAlarm);
+        final move = await (service as CalDavTaskMover).moveTask(
+          serverUrl: server,
+          task: task.copyWith(remoteUri: server.resolve('/old/task.ics')),
+          destination: list,
+          username: 'demo',
+          password: 'secret',
+        );
+        expect((move as Failure<Task>).error, invalidTaskAlarm);
+        expect(requests, isEmpty);
+      }
+    });
+  });
 
   group('D05 timed series returned by a second client', () {
     const trigger = 'TRIGGER;RELATED=START;X-TEST="a:b":-PT15M';

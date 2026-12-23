@@ -22,6 +22,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:xml/xml.dart';
 
 part 'caldav_move_fallback.dart';
+part 'icalendar_alarms.dart';
 
 abstract interface class CalDavDiscoveryService {
   Future<Result<CalDavDiscoveryResult>> validateAccount({
@@ -224,6 +225,13 @@ const invalidTaskSchedule = AppError(
       'Check the start, due date and repeat settings before syncing this task.',
 );
 
+const invalidTaskAlarm = AppError(
+  code: AppErrorCode.validationFailed,
+  message:
+      'A reminder has no reliable date. Restore the task date or correct '
+      'the reminder in the original app before syncing.',
+);
+
 const invalidTaskText = AppError(
   code: AppErrorCode.validationFailed,
   message: 'Remove unsupported control characters from the task before syncing.',
@@ -238,16 +246,28 @@ const unsafeCalendarEdit = AppError(
 
 typedef _SerializedTask = ({String body, String? rule});
 
-// Rows without source data can only recover their original status after
-// fetching the matching revision. Keep intentional completions and advances.
-Task _restoreLegacyStatus(Task task, Task verified) {
+// Source-less rows can only be repaired after fetching the matching revision.
+// Keep intentional edits, including cleared reminders and repeat advances.
+Task _restoreLegacyFields(Task task, Task verified) {
   final data = verified.sourceCalendarData;
-  if (data == null ||
-      task.status != TaskStatus.needsAction ||
-      task.pendingRepeatStart != null) {
-    return task;
+  if (data == null || task.pendingRepeatStart != null) return task;
+  final status = task.status == TaskStatus.needsAction
+      ? legacyCalendarStatus(data, task.uid, task.sourceTodoIndex)
+      : null;
+  final index = task.sourceTodoIndex;
+  final reminder = task.reminderAt;
+  if (reminder != null &&
+      reminder != verified.reminderAt &&
+      (index == null || index == verified.sourceTodoIndex)) {
+    final source = SourceCalendarParts.parse(data, todoIndex: index);
+    if (calDavReminderFromSource(source, legacy: true) == reminder) {
+      return task.copyWith(
+        status: status,
+        reminderAt: verified.reminderAt,
+        clearReminderAt: verified.reminderAt == null,
+      );
+    }
   }
-  final status = legacyCalendarStatus(data, task.uid, task.sourceTodoIndex);
   return status == null ? task : task.copyWith(status: status);
 }
 
@@ -386,9 +406,15 @@ Map<String, ICalContentLine> _parseTaskProperties(
   String? expectedUid,
 }) {
   final properties = <String, ICalContentLine>{};
-  for (final line in [...source.properties, ?source.reminderTriggerLine]) {
+  for (final line in source.properties) {
     final property = parseContentLine(line);
-    if (property != null) properties[property.name] = property;
+    if (property != null && property.name != 'TRIGGER') {
+      properties[property.name] = property;
+    }
+  }
+  if (source.reminderTriggerLine case final line?) {
+    final trigger = parseContentLine(line);
+    if (trigger != null) properties['TRIGGER'] = trigger;
   }
 
   // Older cache rows can carry a nested component's UID. Never change or
@@ -467,133 +493,6 @@ DateTime? _parseCalDavICalendarDate(ICalContentLine? property) {
   }
 
   return DateTime.tryParse(value)?.toUtc();
-}
-
-/// Whether re-reading this cached object can recover a relative reminder.
-/// Uses the same unfolded properties and resolver as remote task parsing.
-bool hasResolvableCalDavRelativeReminder(
-  String calendarData, {
-  int? todoIndex,
-}) {
-  try {
-    final source = SourceCalendarParts.parse(
-      calendarData,
-      todoIndex: todoIndex,
-    );
-    final properties = _parseTaskProperties(source);
-    final trigger = properties['TRIGGER'];
-    return trigger != null &&
-        parseCalDavDuration(trigger.value) != null &&
-        _parseCalDavReminderAt(properties) != null;
-  } on FormatException {
-    return false;
-  }
-}
-
-DateTime? _parseCalDavReminderAt(Map<String, ICalContentLine> properties) {
-  final trigger = properties['TRIGGER'];
-  if (trigger == null) {
-    return null;
-  }
-
-  final absoluteTrigger = _parseCalDavICalendarDate(trigger);
-  if (absoluteTrigger != null) {
-    return absoluteTrigger;
-  }
-
-  final offset = parseCalDavDuration(trigger.value);
-  if (offset == null) {
-    return null;
-  }
-
-  final relatedToEnd = trigger.parameter('RELATED')?.toUpperCase() == 'END';
-  var anchorProperty = properties[relatedToEnd ? 'DUE' : 'DTSTART'];
-  var anchor = _parseCalDavICalendarDate(
-    properties[relatedToEnd ? 'DUE' : 'DTSTART'],
-  );
-  if (relatedToEnd && anchor == null && properties['DUE'] == null) {
-    final start = _parseCalDavICalendarDate(properties['DTSTART']);
-    final durationValue = properties['DURATION']?.value;
-    final duration = durationValue == null
-        ? null
-        : parseCalDavDuration(durationValue);
-    if (start != null && duration != null && !duration.isNegative) {
-      anchorProperty = properties['DTSTART'];
-      anchor = _addCalDavDuration(
-        start,
-        duration,
-        durationValue!,
-        anchorProperty,
-      );
-    }
-  }
-  return anchor == null
-      ? null
-      : _addCalDavDuration(anchor, offset, trigger.value, anchorProperty);
-}
-
-DateTime? _addCalDavDuration(
-  DateTime anchor,
-  Duration offset,
-  String value,
-  ICalContentLine? anchorProperty,
-) {
-  try {
-    // RFC 5545 days/weeks are nominal calendar units, not always 24 hours.
-    final match = RegExp(
-      r'^([+-])?P(?:(\d+)W|(?:(\d+)D)?)',
-      caseSensitive: false,
-    ).firstMatch(value);
-    final days = match == null
-        ? 0
-        : ((int.tryParse(match[2] ?? '0') ?? 0) * 7 +
-                  (int.tryParse(match[3] ?? '0') ?? 0)) *
-              (match[1] == '-' ? -1 : 1);
-    if (days == 0) return anchor.add(offset);
-    final zone = anchorProperty?.parameter('TZID');
-    DateTime shifted;
-    if (zone != null && zone.isNotEmpty) {
-      final location = resolveCalendarZone(zone);
-      if (location == null) return null;
-      final local = tz.TZDateTime.from(anchor, location);
-      shifted = tz.TZDateTime(
-        location,
-        local.year,
-        local.month,
-        local.day + days,
-        local.hour,
-        local.minute,
-        local.second,
-        local.millisecond,
-        local.microsecond,
-      ).toUtc();
-    } else if (anchorProperty?.value.endsWith('Z') == false &&
-        anchorProperty!.value.length > 8) {
-      final local = anchor.toLocal();
-      shifted = DateTime(
-        local.year,
-        local.month,
-        local.day + days,
-        local.hour,
-        local.minute,
-        local.second,
-        local.millisecond,
-        local.microsecond,
-      ).toUtc();
-    } else {
-      shifted = anchor.add(Duration(days: days));
-    }
-    final result = shifted.add(offset - Duration(days: days));
-    return DateTime.fromMicrosecondsSinceEpoch(
-      result.microsecondsSinceEpoch,
-      isUtc: true,
-    );
-  } on tz.LocationNotFoundException {
-    return null;
-  } on ArgumentError {
-    // Out-of-range remote alarms must not abort the collection refresh.
-    return null;
-  }
 }
 
 
@@ -1011,7 +910,7 @@ class HttpCalDavDiscoveryService
             return const Failure(_missingEtag);
           }
         }
-        task = _restoreLegacyStatus(task, verified).copyWith(
+        task = _restoreLegacyFields(task, verified).copyWith(
           sourceCalendarData: verified.sourceCalendarData,
           sourceTodoIndex: task.sourceTodoIndex ?? verified.sourceTodoIndex,
         );
@@ -1705,7 +1604,7 @@ class HttpCalDavDiscoveryService
         );
         if (before is! Success<Task>) return failed;
         if (before.value.etag != tag) return const Failure(_missingEtag);
-        moved = _restoreLegacyStatus(moved, before.value);
+        moved = _restoreLegacyFields(moved, before.value);
         original = before.value.sourceCalendarData;
       }
       final parts = SourceCalendarParts.parse(
@@ -1714,6 +1613,17 @@ class HttpCalDavDiscoveryService
       );
       if (original == null) return failed;
       _parseTaskProperties(parts, expectedUid: task.uid);
+      // A MOVE (or its copy/delete fallback) changes the resource identity.
+      // Check the queued edit while a rejection still belongs to this row.
+      if (parts.children.any((child) => directAlarmTriggers(child).isNotEmpty)) {
+        final preflight = _serializeTask(
+          moved.copyWith(
+            sourceCalendarData: original,
+            sourceTodoIndex: parts.todoIndex,
+          ),
+        );
+        if (preflight case Failure(:final error)) return Failure(error);
+      }
 
       // Once a conditional copy has been acknowledged, repeating MOVE or
       // creating another resource could overwrite an intervening edit.
@@ -1856,6 +1766,12 @@ class HttpCalDavDiscoveryService
     if (task.recurrenceRule?.isNotEmpty == true && schedule.start == null) {
       return const Failure(missingRepeatStart);
     }
+    final List<String> children;
+    try {
+      children = _childComponentLines(task, source, sourceProperties, schedule);
+    } on FormatException {
+      return const Failure(invalidTaskAlarm);
+    }
     final lines = <String>[
       'BEGIN:VCALENDAR',
       ...source.calendarHeader(),
@@ -1874,12 +1790,7 @@ class HttpCalDavDiscoveryService
       'BEGIN:VTODO',
       ..._taskPropertyLines(task, source, sourceProperties, schedule),
       ...exclusions,
-      ..._childComponentLines(
-        task,
-        source,
-        _parseCalDavReminderAt(sourceProperties),
-        schedule.repairedTrigger,
-      ),
+      ...children,
       'END:VTODO',
       ...source.todosAfter,
       'END:VCALENDAR',
@@ -1893,56 +1804,6 @@ class HttpCalDavDiscoveryService
       body: '${lines.map(foldContentLine).join('\r\n')}\r\n',
       rule: schedule.rule,
     ));
-  }
-
-  /// The task's child components, in their original order.
-  ///
-  /// Alarms from other clients are kept: Orlin edits only the one it shows as
-  /// the reminder (the last with a `TRIGGER`). Preserve the alarm when
-  /// correcting an invalid absolute trigger to UTC or moving an equivalent
-  /// start-relative trigger to the deadline.
-  List<String> _childComponentLines(
-    Task task,
-    SourceCalendarParts source,
-    DateTime? sourceReminder,
-    String? repairedTrigger,
-  ) {
-    final reminder = task.reminderAt;
-    // Advancing a repeat moves the displayed reminder, but an unchanged
-    // relative alarm still has the same offset. Keep its action and metadata.
-    final trigger = source.reminderTriggerLine;
-    final field = trigger == null ? null : parseContentLine(trigger);
-    final sameOffset =
-        reminder != null &&
-        task.dueAt != null &&
-        field != null &&
-        parseCalDavDuration(field.rawValue) == reminder.difference(task.dueAt!);
-    final unchanged = repairedTrigger != null
-        ? sameOffset
-        : _sameInstant(reminder, sourceReminder) ||
-              (task.pendingRepeatStart != null &&
-                  field?.parameter('RELATED')?.toUpperCase() == 'END' &&
-                  sameOffset);
-    final ownIndex = source.reminderChildIndex;
-
-    final lines = <String>[];
-    for (final (index, child) in source.children.indexed) {
-      if (index != ownIndex) {
-        lines.addAll(child);
-      } else if (unchanged && repairedTrigger != null) {
-        lines.addAll(
-          child.map((line) => line == trigger ? repairedTrigger : line),
-        );
-      } else if (unchanged) {
-        lines.addAll(_withUtcTrigger(child, reminder));
-      } else if (reminder != null) {
-        lines.addAll(_reminderAlarm(task, reminder));
-      }
-    }
-    if (!unchanged && reminder != null && ownIndex < 0) {
-      lines.addAll(_reminderAlarm(task, reminder));
-    }
-    return lines;
   }
 
   bool _sameInstant(DateTime? a, DateTime? b) {
@@ -1991,33 +1852,6 @@ class HttpCalDavDiscoveryService
     if (minutes > 0) time.write('${minutes}M');
     if (seconds > 0 || time.isEmpty) time.write('${seconds}S');
     return '${offset.isNegative ? '-' : ''}PT$time';
-  }
-
-  /// [alarm] with an absolute trigger that is not UTC rewritten as [instant]
-  /// in UTC. Relative triggers are left exactly as they are.
-  List<String> _withUtcTrigger(List<String> alarm, DateTime? instant) {
-    if (instant == null) {
-      return alarm;
-    }
-    return [
-      for (final line in alarm)
-        if (_isNonUtcAbsoluteTrigger(line))
-          _formatReminderTrigger(instant)
-        else
-          line,
-    ];
-  }
-
-  bool _isNonUtcAbsoluteTrigger(String line) {
-    if (!line.toUpperCase().startsWith('TRIGGER')) {
-      return false;
-    }
-    final date = parseDateLine(line);
-    if (date == null) {
-      return false;
-    }
-    final isAbsolute = RegExp(r'^\d{8}T\d{6}Z?$').hasMatch(date.value);
-    return isAbsolute && date.kind != ICalDateKind.utc;
   }
 
   /// Edit only the selected VTODO. An absent entry in `changes` means

@@ -148,7 +148,7 @@ class CalendarSchedule {
     String? repairedTrigger;
     if (advancing || (original != null && start != original)) {
       if (hasOccurrenceReferences(source)) throw _invalid;
-      if (_hasStartAlarm(source)) {
+      if (_startAlarms(source).isNotEmpty) {
         // Never move an alarm with the start. For an imported zero-length
         // repeat only, the original end is an equivalent alarm anchor.
         if (!repeating ||
@@ -401,18 +401,15 @@ bool hasOccurrenceReferences(SourceCalendarParts source) =>
       }.contains(parseContentLine(line)?.name),
     );
 
-bool _hasStartAlarm(SourceCalendarParts source) {
-  for (final line in source.children.expand((child) => child)) {
-    final property = parseContentLine(line);
-    if (property?.name == 'TRIGGER' &&
-        (property!.hasRepeatedParameter('RELATED') ||
-            property.parameter('RELATED')?.toUpperCase() != 'END') &&
-        RegExp(r'^[+-]?P', caseSensitive: false).hasMatch(property.value)) {
-      return true;
-    }
-  }
-  return false;
-}
+Iterable<ICalContentLine> _startAlarms(SourceCalendarParts source) => source
+    .children
+    .expand(directAlarmTriggers)
+    .where(
+      (field) =>
+          (field.hasRepeatedParameter('RELATED') ||
+              field.parameter('RELATED')?.toUpperCase() != 'END') &&
+          RegExp(r'^[+-]?P', caseSensitive: false).hasMatch(field.value),
+    );
 
 // Some clients return identical timed DTSTART and DUE with an implicit
 // START trigger. Keep the entire VALARM and its offset when correcting
@@ -434,12 +431,7 @@ String _dueTrigger(
       )) {
     throw _invalid;
   }
-  final trigger = source.children
-      .expand((child) => child)
-      .map(parseContentLine)
-      .whereType<ICalContentLine>()
-      .where((field) => field.name == 'TRIGGER')
-      .singleOrNull;
+  final trigger = _startAlarms(source).singleOrNull;
   if (trigger == null ||
       trigger.line != source.reminderTriggerLine ||
       trigger.hasRepeatedParameter('RELATED') ||

@@ -29,7 +29,12 @@ Task _series({
     'DUE;VALUE=DATE:20261217',
     'RRULE:$rule',
     extra,
-    if (trigger != null) ...['BEGIN:VALARM', trigger, 'END:VALARM'],
+    if (trigger != null) ...[
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      trigger,
+      'END:VALARM',
+    ],
     'END:VTODO',
     after,
     'END:VCALENDAR',

@@ -12869,6 +12869,56 @@ void main() {
       },
     );
 
+    testWidgets('Clear date protects a newly synced reminder', (tester) async {
+      final home = await pumpReminderHome(tester, due: due, reminder: null);
+      await tapInfoCard(tester, 'Due');
+      await tester.pumpAndSettle();
+
+      final task = await loadTask(home.tasks);
+      final reminder = due.subtract(const Duration(minutes: 15));
+      await home.tasks.updateTask(task.copyWith(reminderAt: reminder));
+      await tester.tap(find.text('Clear date'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('The schedule changed. Open the task to review it.'),
+        findsOneWidget,
+      );
+      final saved = await loadTask(home.tasks);
+      expect(saved.dueAt, due);
+      expect(saved.reminderAt, reminder);
+    });
+
+    testWidgets('Undo protects a reminder removed after a due date edit', (
+      tester,
+    ) async {
+      final home = await pumpReminderHome(
+        tester,
+        due: due,
+        reminder: due.subtract(const Duration(hours: 1)),
+      );
+      await tapInfoCard(tester, 'Due');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('schedule-day-20')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
+      await tester.pumpAndSettle();
+
+      final moved = await loadTask(home.tasks);
+      expect(moved.dueAt, DateTime.utc(due.year, due.month, 20, 13));
+      await home.tasks.updateTask(moved.copyWith(clearReminderAt: true));
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('The schedule changed. Open the task to review it.'),
+        findsOneWidget,
+      );
+      final saved = await loadTask(home.tasks);
+      expect(saved.dueAt, moved.dueAt);
+      expect(saved.reminderAt, isNull);
+    });
+
     testWidgets('quick-set moves an overdue date to today', (tester) async {
       final now = DateTime.now();
       final overdue = DateTime(now.year, now.month, now.day - 3, 9, 30).toUtc();

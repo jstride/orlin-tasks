@@ -55,15 +55,16 @@ VALUES ('c', 'a', 'Tasks', 'https://example.test/tasks/')
     String notes = _leaked,
     String status = 'synced',
     String? conflict,
+    String? reminder,
     int? index = 0,
   }) {
     cache.raw.execute(
       '''
 INSERT INTO tasks(local_id, account_id, collection_id, uid, remote_uri, etag,
  title, description, status, created_at, updated_at, last_synced_at,
- source_calendar_data, source_todo_index, conflict_data, sync_status)
+ source_calendar_data, source_todo_index, conflict_data, sync_status, reminder_at)
 VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
- '$_now', '$_now', '$_now', ?, ?, ?, ?)
+ '$_now', '$_now', '$_now', ?, ?, ?, ?, ?)
 ''',
       [
         id,
@@ -73,6 +74,7 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
         index,
         conflict,
         status,
+        reminder,
       ],
     );
   }
@@ -100,7 +102,7 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
       row['description'] = 'Notes Added';
     }
     reopen();
-    expect(cache.raw.userVersion, 4);
+    expect(cache.raw.userVersion, 5);
     expect(rows(), expected);
 
     seed('later', source: original);
@@ -183,20 +185,170 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
       'status': 'failed',
     });
     reopen();
-    expect(cache.raw.userVersion, 4);
+    expect(cache.raw.userVersion, 5);
     expect(rows(), expected);
     seed('later', source: failed);
     reopen();
     expect(rows()['later']!['status'], 'needsAction');
   });
 
-  test('does not modify a newer database version', () {
-    cache.raw.userVersion = 5;
-    seed('future', source: original);
-    seed('future-status', source: _calendar(_todo('STATUS:FAILED')));
-    final before = rows();
+  const display =
+      'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder\r\n'
+      'TRIGGER;RELATED=END:-PT15M\r\nEND:VALARM\r\n';
+  const email =
+      'BEGIN:VALARM\r\nACTION:EMAIL\r\n'
+      'TRIGGER;RELATED=END:-PT5M\r\nEND:VALARM\r\n';
+  const oldTime = '2026-12-17T09:55:00Z';
+  const newTime = '2026-12-17T09:45:00.000Z';
+  String todo(String alarms) =>
+      'BEGIN:VTODO\r\nUID:item\r\n'
+      'DUE:20261217T100000Z\r\n${alarms}END:VTODO\r\n';
+  final both = _calendar(todo(display + email));
+
+  test('v5 repairs only proven stale alarms in the row and its draft', () {
+    cache.raw.userVersion = 4;
+    seed('moved', source: both, reminder: oldTime, status: 'pendingUpdate');
+    seed('completed', source: both, reminder: oldTime, status: 'pendingUpdate');
+    seed(
+      'selected',
+      source: _calendar(todo(email) + todo(display + email)),
+      reminder: oldTime,
+      index: 1,
+    );
+    seed(
+      'unknown',
+      source: both.replaceFirst('EMAIL', 'X-OTHER'),
+      reminder: oldTime,
+      index: null,
+    );
+    seed('previously-empty', source: both.replaceFirst('-PT5M', 'INVALID'));
+    cache.raw
+      ..execute(
+        "UPDATE tasks SET remote_collection_id='old' WHERE local_id='moved'",
+      )
+      ..execute(
+        "UPDATE tasks SET status='completed', completed_at='$_now' WHERE local_id='completed'",
+      );
+    final draft = rows()['moved']!;
+    seed(
+      'review',
+      source: _calendar(todo(email)),
+      reminder: oldTime,
+      status: 'syncConflict',
+      conflict: jsonEncode(draft),
+    );
+    seed(
+      'draft-only',
+      source: null,
+      status: 'syncConflict',
+      conflict: jsonEncode(draft),
+    );
+    final expected = rows();
+    const corrected = {
+      'moved',
+      'completed',
+      'selected',
+      'unknown',
+      'previously-empty',
+    };
+    for (final id in corrected) {
+      expected[id]!['reminder_at'] = newTime;
+    }
+    expected['review']!['reminder_at'] = null;
+    for (final id in ['review', 'draft-only']) {
+      expected[id]!['conflict_data'] = jsonEncode({
+        ...draft,
+        'reminder_at': newTime,
+      });
+    }
     reopen();
     expect(cache.raw.userVersion, 5);
+    expect(rows(), expected);
+    expect(cache.repairedReminderIds, {...corrected, 'review'});
+
+    seed('later', source: both, reminder: oldTime);
+    reopen();
+    expect(cache.repairedReminderIds, isEmpty);
+    expect(rows()['later']!['reminder_at'], oldTime);
+  });
+
+  test('v5 preserves local changes and skips ambiguous alarm sources', () {
+    cache.raw.userVersion = 4;
+    // A v4 user may have reopened a previously failed task intentionally.
+    // The alarm upgrade must not replay status repair on either copy.
+    final failed = _calendar(_todo('STATUS:FAILED'));
+    seed('reopened', source: failed, status: 'pendingUpdate');
+    seed(
+      'review',
+      source: failed,
+      status: 'syncConflict',
+      conflict: jsonEncode(rows()['reopened']),
+    );
+    seed('cleared', source: both, status: 'pendingUpdate');
+    seed('changed', source: both, reminder: _now, status: 'pendingUpdate');
+    seed('deleted', source: both, reminder: oldTime, status: 'pendingDelete');
+    seed('advanced', source: both, reminder: oldTime, status: 'pendingUpdate');
+    cache.raw.execute(
+      "UPDATE tasks SET pending_repeat_start='$_now' WHERE local_id='advanced'",
+    );
+    seed('bad-index', source: both, reminder: oldTime, index: 2);
+    seed(
+      'bad-uid',
+      source: both.replaceFirst('UID:item', 'UID:other'),
+      reminder: oldTime,
+    );
+    seed(
+      'missing-index',
+      source: _calendar(todo(display + email) + todo(email)),
+      reminder: oldTime,
+      index: null,
+    );
+    seed(
+      'broken',
+      source: both.replaceFirst('END:VALARM', 'END:VTODO'),
+      reminder: oldTime,
+    );
+    seed('bad-date', source: both, reminder: 'invalid');
+    seed('bad-draft', source: null, conflict: '{');
+    final before = rows();
+    reopen();
+    expect(rows(), before);
+    expect(cache.repairedReminderIds, isEmpty);
+  });
+
+  test(
+    'v5 repairs relative reminders for the projected day across batches',
+    () {
+      cache.raw.userVersion = 4;
+      final series = _calendar(
+        'BEGIN:VTODO\r\nUID:item\r\nDTSTART;VALUE=DATE:20261216\r\n'
+        'DUE;VALUE=DATE:20261217\r\nRRULE:FREQ=DAILY\r\n'
+        'EXDATE;VALUE=DATE:20261216\r\n$display${email}END:VTODO\r\n',
+      );
+      for (var i = 0; i < 129; i++) {
+        seed('series-$i', source: series, reminder: '2026-12-17T23:55:00Z');
+      }
+      cache.raw.execute('''
+UPDATE tasks SET due_is_date_only=1, due_at='2026-12-18T00:00:00.000Z',
+ recurrence_rule='FREQ=DAILY'
+''');
+      reopen();
+      expect(cache.repairedReminderIds, hasLength(129));
+      expect(
+        rows().values.map((row) => row['reminder_at']),
+        everyElement('2026-12-17T23:45:00.000Z'),
+      );
+    },
+  );
+
+  test('does not modify a newer database version', () {
+    cache.raw.userVersion = 6;
+    seed('future', source: original);
+    seed('future-status', source: _calendar(_todo('STATUS:FAILED')));
+    seed('future-reminder', source: both, reminder: oldTime);
+    final before = rows();
+    reopen();
+    expect(cache.raw.userVersion, 6);
     expect(rows(), before);
   });
 }

@@ -325,6 +325,80 @@ END:VCALENDAR</c:calendar-data>''');
       1: 'unrelated',
     });
   });
+
+  test(
+    'alarm repair replaces only confirmed pending alerts once per slot',
+    () async {
+      const rules = TaskNotificationRules();
+      final task = Task(
+        accountId: 'personal',
+        localId: 'fixed',
+        collectionId: 'tasks',
+        uid: 'item',
+        title: 'Task',
+        status: TaskStatus.needsAction,
+        syncStatus: TaskSyncStatus.synced,
+        createdAt: _now,
+        updatedAt: _now,
+        reminderAt: _now.add(const Duration(hours: 1)),
+      );
+      final emailOnly = task.copyWith(
+        localId: 'unsupported',
+        clearReminderAt: true,
+      );
+      final sharedSlot = task.copyWith(
+        localId: 'shared',
+        dueAt: task.reminderAt,
+        clearReminderAt: true,
+      );
+      final delivered = task.copyWith(
+        localId: 'delivered',
+        clearReminderAt: true,
+      );
+      final unrelated = task.copyWith(localId: 'unrelated');
+      final fixed = rules.requestForTask(task: task, now: _now)!;
+      final due = rules.requestForTask(task: sharedSlot, now: _now)!;
+      int reminder(String id) => stableNotificationId(
+        notificationKey(id, TaskNotificationKind.reminder),
+      );
+      final gateway = _Reminders({
+        fixed.id: fixed.payload,
+        reminder('old'): 'task:old',
+        reminder('shared'): 'task:shared',
+        reminder('unrelated'): 'task:a-different-task',
+      });
+      final service = TaskNotificationService(
+        gateway: gateway,
+        rules: rules,
+        clock: _Clock(),
+        legacyReminderIds: {emailOnly.localId: 'old'},
+        repairedReminderIds: {
+          'fixed',
+          'shared',
+          'unsupported',
+          'delivered',
+          'unrelated',
+        },
+      );
+      await service.prepareForReminders(
+        cachedTasks: [task, emailOnly, sharedSlot, delivered, unrelated],
+      );
+      expect(gateway.pending, {
+        fixed.id: fixed.payload,
+        due.id: due.payload,
+        reminder('unrelated'): 'task:a-different-task',
+      });
+      expect(
+        gateway.changes,
+        unorderedEquals([
+          'schedule ${fixed.id}',
+          'cancel ${reminder('old')}',
+          'schedule ${due.id}',
+          'cancel ${reminder('shared')}',
+        ]),
+      );
+    },
+  );
 }
 
 class _Clock implements Clock {

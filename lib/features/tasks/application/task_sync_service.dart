@@ -498,7 +498,9 @@ class TaskSyncService {
   }
 
   bool _hasUnparsedRelativeReminder(Task task) {
-    if (task.reminderAt != null || task.sourceCalendarData == null) {
+    if (task.syncStatus != TaskSyncStatus.synced ||
+        task.reminderAt != null ||
+        task.sourceCalendarData == null) {
       return false;
     }
     // Only bypass collection markers when the shared parser can recover a
@@ -702,6 +704,7 @@ class TaskSyncService {
             error.code == AppErrorCode.taskMoveRejected ||
             error == missingRepeatStart ||
             error == invalidTaskSchedule ||
+            error == invalidTaskAlarm ||
             error == invalidTaskText ||
             error == unsafeCalendarEdit) {
           // This change needs attention, e.g. a refused move or missing list. A

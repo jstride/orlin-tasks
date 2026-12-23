@@ -1923,6 +1923,9 @@ compact. Shared anatomy:
   ("Reminder moved with it") whose **Undo** restores the due date and the reminder
   together; a drag between columns stays silent, like every other drop. A **new**
   task is unchanged: setting a due date never adds a reminder.
+  Clearing a one-off deadline keeps the reminder at its original date and
+  time. If sync changes the reminder while Schedule is open or before Undo,
+  keep the newer value and show the existing schedule change message.
 
 ### page header & top app bar
 
@@ -2843,6 +2846,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.57 | 2026-12 | **Reminders.** Preserve a one-off reminder when clearing its deadline and protect newer reminder changes during Schedule and Undo. |
 | 9.56 | 2026-12 | **Custom repeat.** Preserve imported schedules the picker cannot express and confirm replacement or removal. |
 | 9.55 | 2026-12 | **Task detail title.** Extend hover and editing across the title slot with matching padding on both sides. |
 | 9.54 | 2026-12 | **Completing repeats.** Keep one next occurrence active and the finished occurrence in Completed. |

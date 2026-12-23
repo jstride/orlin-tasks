@@ -2231,11 +2231,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }) async {
     final repository = await ref.read(taskRepositoryProvider.future);
     final latestTask = await _latestTaskSnapshot(repository, task.localId);
+    // Due edits and Undo also write the reminder from the original snapshot.
+    final writesReminder = source == 'update-due' || source == 'undo-due';
     if (expectedSchedule != null &&
         latestTask != null &&
         (latestTask.recurrenceRule != expectedSchedule.recurrenceRule ||
             latestTask.dueAt != expectedSchedule.dueAt ||
             latestTask.dueIsDateOnly != expectedSchedule.dueIsDateOnly ||
+            (writesReminder &&
+                latestTask.reminderAt != expectedSchedule.reminderAt) ||
             latestTask.repeatStartDate != expectedSchedule.repeatStartDate)) {
       _showQuickTaskError('The schedule changed. Open the task to review it.');
       return;

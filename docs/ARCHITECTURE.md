@@ -157,17 +157,32 @@ An incomplete task REPORT fails the refresh before any new snapshot or tokens
 are stored. A valid empty REPORT still represents an empty result. List edits
 stay queued until PROPPATCH confirms every requested property.
 
+Orlin schedules and edits one explicit reminder per task. It selects the last
+direct VALARM with a single ACTION:DISPLAY and a single non-empty TRIGGER.
+EMAIL, AUDIO, unknown actions and nested extensions cannot supply a device
+reminder. A separate due notification can still apply under the user's settings.
+
 Relative CalDAV reminders use DTSTART by default, or DUE for RELATED=END.
 When DUE is absent, DTSTART plus DURATION supplies the end anchor. Calendar
 days/weeks respect the anchor timezone's daylight-saving changes; hours and
 smaller units are elapsed time. Invalid or out-of-range durations remain unset.
-Cached objects only force a collection re-fetch for reminder recovery when the
-same parser can resolve their relative alarm, so unsupported alarms do not
-bypass unchanged collection markers on every sync.
+Only synced tasks with a recoverable relative DISPLAY alarm bypass an unchanged
+collection marker for reminder recovery. Queued edits stay local until pushed.
 
 ### Local storage layer
 
 SQLite is used as the local cache and offline resilience layer.
+
+Cache version 5 checks saved calendar data and conflict drafts in batches of
+128 rows. It corrects a reminder only when the component and UID match and
+the saved time agrees with the old parser. It skips pending deletions and
+repeat advances. Source data, ETags and queued edits stay intact. A legacy
+edit without source data can recover a stale reminder on a GET with a matching
+strong ETag. A concurrent edit keeps any newer reminder choice.
+
+During the upgrade session, notification startup repairs pending alerts only
+when both the notification ID and task payload match. It leaves delivered
+notifications alone. The usual budget refresh handles any additional alerts.
 
 Responsibilities:
 
@@ -525,9 +540,9 @@ Interoperable task metadata mappings:
 
 - Due dates use vTODO `DUE`: a `DATE` value (`VALUE=DATE`, or an 8-digit value)
   is a date-only due; a `DATE-TIME` value is a timed due.
-- Reminders use iCalendar `VALARM`. With a timed due the `TRIGGER` is an offset
-  from the due (`RELATED=END`); otherwise it is an absolute time in UTC (RFC 5545
-  §3.8.6.3 does not allow a `TZID` on a trigger). See *CalDAV serialization
+- Orlin creates `VALARM` reminders with `ACTION:DISPLAY`. With a timed
+  deadline the `TRIGGER` is an offset from the deadline (`RELATED=END`).
+  Otherwise Orlin writes an absolute time in UTC. See *CalDAV serialization
   rules*.
 - Repeat settings use vTODO/iCalendar `RRULE`.
 - Flagged tasks use vTODO `PRIORITY`; any non-zero priority is treated as
@@ -803,7 +818,7 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   rather than Hong Kong, both UTC+8). If no zone can be resolved, or the device
   is on UTC, timed dues are written as UTC (`DUE:…Z`) instead of with an invalid
   `TZID`. The zone is read once per run; a device zone change needs a restart.
-- **A reminder is an offset from a timed due.** Written as
+- **A new reminder is an offset from a timed due.** Written as
   `TRIGGER;RELATED=END:-PT15M` (`PT0S` at the due time), which Thunderbird,
   Betterbird and Apple Reminders show as "at due time" / "15 minutes before"
   rather than a custom date, and which repeats with each occurrence of a
@@ -813,6 +828,16 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   write; relative triggers from other apps were already read the same way.
 - **Absolute alarm triggers are UTC.** With no due, or a date-only one (no time
   to measure from), `TRIGGER;VALUE=DATE-TIME:…Z`, never with a `TZID` (§3.8.6.3).
+- **Validate every retained relative alarm before a write or move.** The
+  [alarm writer](../lib/infrastructure/caldav/icalendar_alarms.dart) checks
+  each direct alarm against the outgoing start, deadline and duration,
+  including alarms handled by other clients. When a one-off task loses its
+  deadline, convert each affected trigger to its original UTC instant and
+  retain the action, other parameters and children. Recalculate the offset
+  if the user keeps a fixed reminder while moving a timed deadline.
+  If the original time is unclear or a conversion would turn a series alarm
+  into a single alert, stop before changing the server. Keep the edit for
+  correction and continue syncing the other tasks.
 - **Date versus date-time.** A `DATE` value is a date-only due, a `DATE-TIME` a
   timed one (see *Task*). Orlin never writes a date-only due as a midnight
   date-time.
@@ -1007,9 +1032,9 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   A malformed component tree or inconsistent UID blocks the write.
 - **Keep task fields separate from children.** Orlin writes task properties
   before child components and retains unmodelled task properties, embedded
-  time zones, and other VTODOs. It edits only the last direct alarm with a
-  trigger. An unchanged alarm is preserved except for the identical-date
-  repair above and conversion of invalid zoned absolute triggers to UTC.
+  time zones, and other VTODOs. Reminder edits target only the selected
+  DISPLAY alarm. Other alarms keep their original data except for trigger
+  changes required when their date anchor disappears.
 - **Lines fold on whole characters, at 75 octets** (§3.1). Folding by UTF-16
   units can split an emoji and corrupt the title.
 - **`SEQUENCE` is not changed.** RFC 5545 §3.8.7.4 ties it to an organizer

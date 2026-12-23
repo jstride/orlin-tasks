@@ -677,19 +677,27 @@ INSERT INTO task_move_copies (
         clearManualOrder: current.manualOrder == null,
       );
     }
-    // A GET can restore a previously unknown status while a second local
-    // edit is queued. Keep that correction unless the user changed status.
-    final restored =
-        submitted.sourceCalendarData?.isNotEmpty != true &&
-        submitted.status == TaskStatus.needsAction &&
-        current.status == submitted.status &&
-        current.pendingRepeatStart == null &&
-        (uploaded.status == TaskStatus.pending ||
-            uploaded.status == TaskStatus.failed);
-    return _rebaseEdit(
-      restored ? current.copyWith(status: uploaded.status) : current,
-      uploaded,
-    );
+    // A verified GET can repair legacy data while another edit is queued.
+    // Carry each correction forward unless the user changed that field.
+    if (submitted.sourceCalendarData?.isNotEmpty != true &&
+        submitted.remoteUri != null &&
+        current.pendingRepeatStart == null) {
+      final restoreStatus =
+          submitted.status == TaskStatus.needsAction &&
+          current.status == submitted.status &&
+          (uploaded.status == TaskStatus.pending ||
+              uploaded.status == TaskStatus.failed);
+      final restoreReminder =
+          submitted.reminderAt != null &&
+          current.reminderAt == submitted.reminderAt &&
+          uploaded.reminderAt != submitted.reminderAt;
+      current = current.copyWith(
+        status: restoreStatus ? uploaded.status : null,
+        reminderAt: restoreReminder ? uploaded.reminderAt : null,
+        clearReminderAt: restoreReminder && uploaded.reminderAt == null,
+      );
+    }
+    return _rebaseEdit(current, uploaded);
   }, pushedAt: uploaded.lastSyncedAt);
 
   @override

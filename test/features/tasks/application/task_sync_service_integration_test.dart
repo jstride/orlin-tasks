@@ -1129,6 +1129,14 @@ void main() {
             uid: 'during',
             summary: 'Initial',
             status: legacy ? 'PENDING' : 'NEEDS-ACTION',
+            customProperties: [
+              if (legacy) ...[
+                'BEGIN:VALARM',
+                'ACTION:AUDIO',
+                'TRIGGER;VALUE=DATE-TIME:20261219T090000Z',
+                'END:VALARM',
+              ],
+            ],
           ),
         );
         await harness.syncService.syncAccount(fixture.account);
@@ -1141,7 +1149,8 @@ void main() {
         );
         if (legacy) {
           harness.database.raw.execute(
-            "UPDATE tasks SET source_calendar_data=NULL, status='needsAction'",
+            "UPDATE tasks SET source_calendar_data=NULL, status='needsAction', "
+            "reminder_at='2026-12-19T09:00:00.000Z'",
           );
         }
       }
@@ -1170,7 +1179,11 @@ void main() {
       expect(edited.description, 'New local notes');
       expect(edited.syncStatus, TaskSyncStatus.pendingUpdate);
       expect(edited.sourceCalendarData, contains('SUMMARY:Submitted'));
-      if (legacy) expect(edited.status, TaskStatus.pending);
+      if (legacy) {
+        expect(edited.status, TaskStatus.pending);
+        expect(edited.reminderAt, isNull);
+        expect(stored.calendarData, isNot(contains('ACTION:DISPLAY')));
+      }
       expect(edited.etag, stored.etag);
       expect(edited.remoteUri, isNotNull);
       expect(edited.localId, isNot('draft'));
@@ -1183,10 +1196,11 @@ void main() {
         contains('SUMMARY:Later'),
       );
       if (legacy) {
-        expect(
-          fixture.remoteCollection.objects.values.single.calendarData,
-          contains('STATUS:PENDING'),
-        );
+        final data =
+            fixture.remoteCollection.objects.values.single.calendarData;
+        expect(data, contains('STATUS:PENDING'));
+        expect(data, contains('ACTION:AUDIO'));
+        expect(data, isNot(contains('ACTION:DISPLAY')));
       }
       expect(
         _singleTask(await repository.loadTasks()).syncStatus,
@@ -2667,13 +2681,16 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       target = url.resolve(filename);
     });
 
-    Future<Task> queueMove({String? title}) async {
+    Future<Task> queueMove({
+      String? title,
+      List<String> extra = const [],
+    }) async {
       fixture.remoteCollection.addTask(
         objectName: filename,
         calendarData: _vtodo(
           uid: 'move-me',
           summary: 'Original',
-          customProperties: ['X-OTHER:Keep'],
+          customProperties: ['X-OTHER:Keep', ...extra],
         ),
       );
       await harness.syncService.syncAccount(fixture.account);
@@ -2692,6 +2709,61 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
 
     Future<Result<TaskSyncSummary>> push() =>
         harness.syncService.pushAccountChanges(fixture.account);
+
+    test(
+      'an unresolved alarm stops only its own move and can be retried',
+      () async {
+        final original = await queueMove(
+          title: 'Edited offline',
+          extra: const [
+            'BEGIN:VALARM',
+            'ACTION:AUDIO',
+            'TRIGGER;RELATED=END:-PT15M',
+            'END:VALARM',
+          ],
+        );
+        final repo = harness.taskRepository;
+        await repo.createTask(
+          _localTask(
+            localId: 'second',
+            accountId: fixture.account.accountId,
+            collectionId: fixture.collection.collectionId,
+            uid: 'second',
+            title: 'Another task',
+            now: DateTime.utc(2026, 12, 23),
+          ),
+        );
+        final result = (await push() as Success<TaskSyncSummary>).value;
+        expect(result.rejected.single.message, invalidTaskAlarm.message);
+        expect(result.pushedChanges, 1);
+        expect(harness.server.requests.map((r) => r.method), ['PUT']);
+        expect(destination.objects, isEmpty);
+        expect(fixture.remoteCollection.objects[filename]!.etag, original.etag);
+        final blocked = _taskByUid(await repo.loadTasks(), 'move-me');
+        expect(blocked.syncStatus, TaskSyncStatus.syncError);
+        expect(blocked.remoteUri, original.remoteUri);
+        expect(blocked.etag, original.etag);
+        expect(blocked.title, 'Edited offline');
+        await repo.updateTask(
+          blocked.copyWith(
+            dueAt: DateTime.utc(2026, 12, 24, 1),
+            syncStatus: blocked.syncStatusAfterEdit,
+          ),
+        );
+        final retry = (await push() as Success<TaskSyncSummary>).value;
+        expect(retry.rejected, isEmpty);
+        expect(retry.pushedChanges, 1);
+        expect(fixture.remoteCollection.objects.containsKey(filename), isFalse);
+        final moved = _taskByUid(await repo.loadTasks(), 'move-me');
+        expect(moved.remoteUri, target);
+        expect(moved.reminderAt, isNull);
+        expect(moved.syncStatus, TaskSyncStatus.synced);
+        expect(
+          moved.sourceCalendarData,
+          contains('TRIGGER;RELATED=END:-PT15M'),
+        );
+      },
+    );
 
     Future<Task> loadAlias() async {
       // The task REPORT advertises an object through a different URL tree.

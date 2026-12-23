@@ -25,9 +25,9 @@ Priority reflects the impact on users, independently of the RFC requirement.
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
 R20 following the [completion checks](#repeat-compatibility). Batch 2D
-covers C11 and C12. Batch 2E covers R09–R11 and R16. Phase 2 device
-checks for R20 remain open. Run them with the next reminder checks
-in [verification](#verification).
+covers C11 and C12. Batch 2E covers R09–R11 and R16. Batch 3A covers
+C13 and C14. Batch 3B will cover C15 and C16. Run the remaining R20
+device checks with E03 and E04 in [verification](#verification).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -143,17 +143,21 @@ at the review baseline unless a different file is named.
 
 ### P1 — Reminders and time zones
 
-- [ ] **C13 — Respect alarm actions.** The last trigger wins regardless of
-      `ACTION`. Test a DISPLAY alarm followed by EMAIL and an unknown action.
-      Only the supported reminder should be scheduled and editable. Preserve
-      the other alarms through an edit and sync. Lines 216–255, 1565–1587.
+- [x] **C13 — Respect alarm actions.** Only a direct DISPLAY alarm can
+      supply Orlin's editable reminder. [Round-trip tests](../test/infrastructure/caldav/icalendar_alarm_action_test.dart)
+      retain EMAIL, AUDIO and unknown actions across edits and removal.
+      [Cache tests](../test/infrastructure/local_database/caldav_description_repair_test.dart)
+      and [notification tests](../test/features/tasks/application/caldav_account_isolation_test.dart)
+      cover existing tasks, conflict drafts and pending device alerts.
       [RFC 5545 §3.8.6.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.6.1),
       [CalDAV §8.6](https://www.rfc-editor.org/rfc/rfc4791.html#section-8.6).
-- [ ] **C14 — Keep every relative alarm valid when dates change.** Clear a
-      due date on a task with multiple alarms. START requires `DTSTART`, and
-      END requires `DUE` or both `DTSTART` and `DURATION`. Preserve the intended
-      instant where possible and surface any unresolved alarm before upload.
-      Lines 371–394, 1565–1587.
+- [x] **C14 — Keep every relative alarm valid when dates change.**
+      [Write tests](../test/infrastructure/caldav/caldav_etag_test.dart)
+      check START against `DTSTART` and END against `DUE` or `DTSTART` plus
+      `DURATION`. Clearing a one-off deadline preserves each affected alarm
+      at its original instant where possible. [Sync tests][sync] verify an
+      unresolved alarm blocks its own move before the server changes, leaves
+      the edit available for retry and allows another task to sync.
       [RFC 5545 §3.8.6.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.6.3).
 - [ ] **C15 — Anchor date-only alarms at configured midnight.** The parser
       uses UTC midnight. In Perth, `PT0S` relative to 16 December 2026 should
@@ -451,6 +455,14 @@ When the loopback server stripped an extension twice, the draft remained
 available for review on both attempts. All three D05 completion scenarios
 passed. The [combined device run](#repeat-compatibility) remains open.
 
+**Batch 3A · 23 December 2026** — `flutter analyze --no-pub` found no
+issues. `flutter test --no-pub` passed 922 tests and skipped the opt-in
+live CalDAV check. Local checks cover mixed alarm actions,
+missing anchors, a fixed reminder when a deadline moves, cache upgrades
+and the recovery of older edits without source data. Widget tests cover
+concurrent reminder changes while Schedule is open and before Undo.
+Device delivery remains open in the [combined run](#repeat-compatibility).
+
 - [x] Update [fake server](../test/support/fake_caldav_server.dart) and
       [discovery fixtures](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
       with realistic hrefs, property statuses, partial failures and redirects.
@@ -719,6 +731,12 @@ Use disposable tasks for the following checks on the updated build.
       before renaming only the title in Reminders. Sync and compare the
       deadline, repeat and reminder with the original settings. Record
       notification delivery separately from the time displayed in Details.
+- [ ] For C14, create E04 in Orlin with no repeat, due in 30 minutes
+      and a reminder 15 minutes before. Sync and record the reminder time.
+      Clear only the deadline in Orlin. Sync twice and restart. Check that
+      E04 still has no deadline, retains its original reminder time and
+      alerts once on the test device. Check the same task in Betterbird
+      after sync. Record any difference in how Reminders shows the time.
 - [ ] Reopen a standalone completed copy and verify it does not reschedule
       the series.
 - [x] Check the initial due date and repeat label for B01–B09 in Reminders,
@@ -776,7 +794,7 @@ the updated build. Use disposable tasks.
 ## Done
 
 Earlier write-side review, retained as implementation history. The open
-checklists above cover remaining cases, especially C13–C18 and R18.
+checklists above cover remaining cases, especially C15–C18 and R18.
 The last entry supersedes the earlier UTC-only policy.
 
 - [x] **`DUE;TZID=…` was written with no `VTIMEZONE`** (RFC 5545 §3.2.19
