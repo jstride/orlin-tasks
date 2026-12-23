@@ -354,6 +354,7 @@ void main() {
       final path = '${directory.path}${Platform.pathSeparator}tasks.sqlite';
       database.raw
         ..execute('ALTER TABLE tasks DROP COLUMN source_todo_index')
+        ..execute('ALTER TABLE tasks DROP COLUMN last_pushed_at_ms')
         ..execute('VACUUM INTO ?', [path]);
       final upgraded = AppDatabase.open(path);
       addTearDown(upgraded.close);
@@ -723,6 +724,104 @@ void main() {
       212,
     );
   });
+
+  test('a delayed upload survives a missing REPORT across restart', () async {
+    await saveAccount();
+    final list = collection();
+    await taskRepository.saveTaskCollection(list);
+    final pushedAt = DateTime.now().toUtc();
+    final editedAt = pushedAt.subtract(const Duration(days: 2));
+    final draft = Task(
+      localId: 'local-draft',
+      accountId: list.accountId,
+      collectionId: list.collectionId,
+      uid: 'delayed',
+      title: 'Created offline',
+      status: TaskStatus.needsAction,
+      createdAt: editedAt,
+      updatedAt: editedAt,
+      syncStatus: TaskSyncStatus.pendingCreate,
+    );
+    await taskRepository.createTask(draft);
+    final uri = list.collectionUrl.resolve('new.ics');
+    final uploaded = draft.copyWith(
+      localId: calDavResourceId(list.accountId, uri),
+      remoteUri: uri,
+      remoteCollectionId: list.collectionId,
+      etag: '"pushed"',
+      lastSyncedAt: pushedAt,
+      syncStatus: TaskSyncStatus.synced,
+    );
+    expect(
+      await taskRepository.applyUploadedTask(
+        submitted: draft,
+        uploaded: uploaded,
+      ),
+      isA<Success<Task>>(),
+    );
+    final directory = Directory.systemTemp.createTempSync('orlin_upload');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}${Platform.pathSeparator}tasks.sqlite';
+    database.raw.execute('VACUUM INTO ?', [path]);
+    final reopened = AppDatabase.open(path);
+    addTearDown(reopened.close);
+    final repo = SqliteTaskRepository(database: reopened);
+    Future<List<Task>> refresh(List<Task> snapshot) async {
+      expect(
+        await repo.saveRemoteSnapshot(collections: [list], tasks: snapshot),
+        isA<Success<Set<String>>>(),
+      );
+      return (await repo.loadTasks() as Success<List<Task>>).value;
+    }
+
+    final retained = (await refresh([])).single;
+    expect(retained.localId, uploaded.localId);
+    expect(retained.updatedAt, editedAt);
+    expect(retained.lastSyncedAt, pushedAt);
+
+    // The protection belongs only to the uploaded revision. A replacement
+    // from a different client can be deleted immediately.
+    await refresh([uploaded.copyWith(etag: '"other"', title: 'Other edit')]);
+    expect(await refresh([]), isEmpty);
+  });
+
+  test(
+    'a missing REPORT removes expired uploads and fresh downloads',
+    () async {
+      await saveAccount();
+      final list = collection();
+      final now = DateTime.now().toUtc();
+      final remote = task(
+        localId: 'remote.ics',
+        uid: 'remote',
+        title: 'Just downloaded',
+      ).copyWith(updatedAt: now, lastSyncedAt: now);
+      await taskRepository.saveRemoteSnapshot(
+        collections: [list],
+        tasks: [remote],
+      );
+      final edit = task(
+        localId: 'edited.ics',
+        uid: 'edited',
+        title: 'Edited',
+      ).copyWith(syncStatus: TaskSyncStatus.pendingUpdate);
+      await taskRepository.updateTask(edit);
+      final result = await taskRepository.applyUploadedTask(
+        submitted: edit,
+        uploaded: edit.copyWith(
+          etag: '"uploaded"',
+          syncStatus: TaskSyncStatus.synced,
+          lastSyncedAt: now.subtract(const Duration(minutes: 2, seconds: 1)),
+        ),
+      );
+      expect(result, isA<Success<Task>>());
+      await taskRepository.saveRemoteSnapshot(collections: [list], tasks: []);
+      expect(
+        (await taskRepository.loadTasks() as Success<List<Task>>).value,
+        isEmpty,
+      );
+    },
+  );
 
   test('remote snapshot removes stale synced tasks', () async {
     await saveAccount();

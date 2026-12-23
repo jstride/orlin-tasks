@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/logging/app_logger.dart';
 import 'package:orlin_tasks/core/result/result.dart';
+import 'package:orlin_tasks/features/tasks/domain/completed_occurrence_uid.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
@@ -44,9 +45,9 @@ INSERT INTO tasks (
   local_id, account_id, collection_id, remote_uri, uid, etag, title,
   description, status, due_at, due_is_date_only,
   reminder_at, recurrence_rule, priority,
-  completed_at, created_at, updated_at, last_synced_at, manual_order,
+  completed_at, created_at, updated_at, last_synced_at, last_pushed_at_ms, manual_order,
   source_calendar_data, source_todo_index, sync_status, remote_collection_id, repeat_start_date, pending_repeat_start
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(local_id) DO UPDATE SET
   account_id = excluded.account_id,
   collection_id = excluded.collection_id,
@@ -68,6 +69,7 @@ ON CONFLICT(local_id) DO UPDATE SET
   created_at = excluded.created_at,
   updated_at = excluded.updated_at,
   last_synced_at = excluded.last_synced_at,
+  last_pushed_at_ms = excluded.last_pushed_at_ms,
   manual_order = COALESCE(excluded.manual_order, tasks.manual_order),
   source_calendar_data = COALESCE(
     excluded.source_calendar_data,
@@ -330,6 +332,10 @@ WHERE t.account_id = m.account_id AND t.collection_id = m.collection_id
 
         var deletedTasks = 0;
         var preservedMissingTasks = 0;
+        // A REPORT can briefly omit a successful upload. Track the push
+        // independently of the edit time, which may be days earlier.
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final cutoff = now - _missingRemoteGracePeriod.inMilliseconds;
         for (final existingTask in existingTasks) {
           if (rekeyedTaskLocalIds.contains(existingTask.localId)) {
             continue;
@@ -343,15 +349,18 @@ WHERE t.account_id = m.account_id AND t.collection_id = m.collection_id
             continue;
           }
 
-          if (_shouldPreserveMissingRemoteTask(existingTask)) {
+          database.raw.execute(
+            '''
+DELETE FROM tasks WHERE local_id = ?
+AND (last_pushed_at_ms IS NULL OR last_pushed_at_ms NOT BETWEEN ? AND ?)
+''',
+            [existingTask.localId, cutoff, now],
+          );
+          if (database.raw.updatedRows == 0) {
             preservedMissingTasks += 1;
-            continue;
+          } else {
+            deletedTasks += 1;
           }
-
-          database.raw.execute('DELETE FROM tasks WHERE local_id = ?', [
-            existingTask.localId,
-          ]);
-          deletedTasks += 1;
         }
 
         var unchangedTasks = 0;
@@ -668,7 +677,7 @@ INSERT INTO task_move_copies (
       );
     }
     return _rebaseEdit(current, uploaded);
-  });
+  }, pushedAt: uploaded.lastSyncedAt);
 
   @override
   Future<Result<Task>> saveOccurrence({
@@ -695,14 +704,23 @@ INSERT INTO task_move_copies (
           history.syncStatus != TaskSyncStatus.pendingCreate) {
         throw StateError('Cannot safely create an occurrence.');
       }
+      // An older build may have saved the history before the master PUT
+      // failed. Do not issue a second create under the new opaque name.
+      final occurrence = expected.dueAt ?? expected.repeatStartDate;
+      final legacyUid = occurrence == null
+          ? null
+          : legacyCompletedOccurrenceUid(expected.uid, occurrence);
       final matches = database.raw.select(
-        'SELECT * FROM tasks WHERE account_id = ? AND collection_id = ? AND uid = ? LIMIT 2',
-        [history.accountId, history.collectionId, history.uid],
+        'SELECT * FROM tasks WHERE account_id = ? AND collection_id = ? AND uid IN (?, ?) LIMIT 2',
+        [history.accountId, history.collectionId, history.uid, legacyUid],
       );
       if (matches.isNotEmpty) {
         // A previous attempt may have uploaded the completed copy before
         // a conflict on the master. Reuse that history without overwriting it.
         final previous = _taskFromRow(matches.single);
+        final expectedName = previous.uid == legacyUid
+            ? '$legacyUid.ics'
+            : calDavCreateFileName(history);
         if (previous.syncStatus == TaskSyncStatus.synced &&
             previous.conflictDraft == null &&
             previous.isCompleted &&
@@ -710,7 +728,7 @@ INSERT INTO task_move_copies (
             previous.recurrenceRule == null &&
             previous.dueAt == history.dueAt &&
             previous.dueIsDateOnly == history.dueIsDateOnly &&
-            previous.remoteUri?.pathSegments.lastOrNull == '${history.uid}.ics') {
+            previous.remoteUri?.pathSegments.lastOrNull == expectedName) {
           return series;
         }
         throw StateError('The previous occurrence needs review.');
@@ -766,8 +784,9 @@ INSERT INTO task_move_copies (
 
   Future<Result<Task>> _replaceTaskAtomically(
     String localId,
-    Task Function(Task?) replacement,
-  ) async {
+    Task Function(Task?) replacement, {
+    DateTime? pushedAt,
+  }) async {
     try {
       database.raw.execute('BEGIN IMMEDIATE');
       final Task saved;
@@ -787,7 +806,7 @@ INSERT INTO task_move_copies (
             [localId],
           );
         }
-        _upsertTask(saved);
+        _upsertTask(saved, pushedAt: pushedAt);
         database.raw.execute('COMMIT');
       } on Object {
         database.raw.execute('ROLLBACK');
@@ -1050,23 +1069,6 @@ WHERE collection_id IN ($placeholders)
     return '${task.accountId}\u0000${task.collectionId}\u0000${task.uid}';
   }
 
-  bool _shouldPreserveMissingRemoteTask(Task existingTask) {
-    final lastSyncedAt = existingTask.lastSyncedAt;
-    if (lastSyncedAt == null) {
-      return false;
-    }
-
-    final wasFreshLocalPush = existingTask.updatedAt.isAtSameMomentAs(
-      lastSyncedAt,
-    );
-    if (!wasFreshLocalPush) {
-      return false;
-    }
-
-    return DateTime.now().toUtc().difference(lastSyncedAt) <=
-        _missingRemoteGracePeriod;
-  }
-
   // Editing a rejected draft can change the chosen list before Retry.
   // Only restore a create when the stored row confirms it has no server copy.
   Task _restoreRejectedCreate(Task edit) {
@@ -1112,8 +1114,11 @@ WHERE collection_id IN ($placeholders)
     message: 'Review both versions of this task before editing it.',
   );
 
-  void _upsertTask(Task task) {
-    database.raw.execute(_upsertTaskSql, _taskSqlValues(task));
+  void _upsertTask(Task task, {DateTime? pushedAt}) {
+    database.raw.execute(
+      _upsertTaskSql,
+      _taskSqlValues(task, pushedAt: pushedAt),
+    );
     if (database.raw.updatedRows == 0) throw StateError(_reviewFirst.message);
   }
 
@@ -1136,7 +1141,7 @@ WHERE collection_id IN ($placeholders)
     ];
   }
 
-  List<Object?> _taskSqlValues(Task task) {
+  List<Object?> _taskSqlValues(Task task, {DateTime? pushedAt}) {
     return [
       task.localId,
       task.accountId,
@@ -1156,6 +1161,9 @@ WHERE collection_id IN ($placeholders)
       _dateToText(task.createdAt),
       _dateToText(task.updatedAt),
       _dateToTextOrNull(task.lastSyncedAt),
+      task.syncStatus == TaskSyncStatus.synced
+          ? pushedAt?.millisecondsSinceEpoch
+          : null,
       task.manualOrder,
       task.sourceCalendarData,
       task.sourceTodoIndex,

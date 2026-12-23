@@ -74,16 +74,16 @@ const _unsupported = AppError(
 
 /// The history resource has its own identity and no live alarms or repeat.
 /// It must not inherit the series URI, validator or source calendar. Derive
-/// its URL-safe UID from the series and occurrence, never the time of a tap.
+/// both keys from the series and occurrence, never the time of a tap.
 Task _history(Task task, DateTime now) {
   final day = task.dueAt ?? task.repeatStartDate;
   if (day == null) throw const FormatException('Missing occurrence date.');
-  final uid = completedOccurrenceUid(task.uid, day);
+  final identity = completedOccurrenceIdentity(task, day);
   return Task(
-    localId: 'local-${task.accountId}-${task.collectionId}-$uid',
+    localId: identity.localId,
     accountId: task.accountId,
     collectionId: task.collectionId,
-    uid: uid,
+    uid: identity.uid,
     title: task.title,
     description: task.description,
     priority: task.priority,

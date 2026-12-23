@@ -6,6 +6,7 @@ import 'package:orlin_tasks/features/account_setup/data/sqlite_account_repositor
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
 import 'package:orlin_tasks/features/tasks/application/task_completion.dart';
 import 'package:orlin_tasks/features/tasks/data/sqlite_task_repository.dart';
+import 'package:orlin_tasks/features/tasks/domain/completed_occurrence_uid.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_advance.dart';
@@ -105,6 +106,33 @@ void main() {
         final active = (await rows()).singleWhere((t) => t.uid == series.uid);
         expect(active.dueAt, series.dueAt);
         expect(active.recurrenceRule, series.recurrenceRule);
+      },
+    );
+
+    test(
+      'a partial completion from an older client reuses its history',
+      () async {
+        final uid = legacyCompletedOccurrenceUid(original.uid, day)!;
+        final previous = original.copyWith(
+          uid: uid,
+          localId: 'previous',
+          remoteUri: Uri.parse(
+            'https://example.com/list/${Uri.encodeComponent(uid)}.ics',
+          ),
+          syncStatus: TaskSyncStatus.synced,
+          clearRecurrenceRule: true,
+          status: TaskStatus.completed,
+          completedAt: now,
+        );
+        await repo.createTask(original);
+        await repo.createTask(previous);
+        expect(await tick(original), isA<Success<Task>>());
+        final saved = await rows();
+        expect(saved.singleWhere((t) => t.isCompleted).uid, uid);
+        expect(
+          saved.singleWhere((t) => !t.isCompleted).dueAt,
+          DateTime.utc(2026, 12, 18),
+        );
       },
     );
 

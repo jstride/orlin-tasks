@@ -38,6 +38,7 @@ import 'package:orlin_tasks/features/tasks/application/task_sync_service.dart';
 import 'package:orlin_tasks/features/tasks/domain/quick_add_parser.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_identity.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_reminder.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
@@ -1533,10 +1534,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final saveResult = task == null
         ? await repository.createTask(
             Task(
-              localId: 'local-$accountId-${now.microsecondsSinceEpoch}',
+              localId: newTaskLocalId(),
               accountId: accountId,
               collectionId: result.collectionId,
-              uid: 'orlin-$accountId-${now.microsecondsSinceEpoch}@local',
+              uid: newTaskUid(),
               title: result.title,
               description: result.description,
               status: TaskStatus.needsAction,
@@ -1630,10 +1631,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final accountId = _accountIdForCollection(collections, collectionId);
     final result = await repository.createTask(
       Task(
-        localId: 'local-$accountId-${now.microsecondsSinceEpoch}',
+        localId: newTaskLocalId(),
         accountId: accountId,
         collectionId: collectionId,
-        uid: 'orlin-$accountId-${now.microsecondsSinceEpoch}@local',
+        uid: newTaskUid(),
         title: trimmedTitle,
         status: TaskStatus.needsAction,
         dueAt: dueAt,
@@ -2379,10 +2380,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final repository = await ref.read(taskRepositoryProvider.future);
     final now = DateTime.now().toUtc();
     final copy = Task(
-      localId: 'local-${task.accountId}-${now.microsecondsSinceEpoch}',
+      localId: newTaskLocalId(),
       accountId: task.accountId,
       collectionId: task.collectionId,
-      uid: 'orlin-${task.accountId}-${now.microsecondsSinceEpoch}@local',
+      uid: newTaskUid(),
       title: '${task.title} copy',
       description: task.description,
       status: TaskStatus.needsAction,

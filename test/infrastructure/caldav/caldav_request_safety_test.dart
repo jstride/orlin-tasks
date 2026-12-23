@@ -420,7 +420,9 @@ END:VCALENDAR</c:calendar-data>''');
         );
         expect(
           requests.last.url.path,
-          '/home/Family%20%26%20work%2F2026/item.ics',
+          matches(
+            RegExp(r'^/home/Family%20%26%20work%2F2026/[0-9a-f]{64}\.ics$'),
+          ),
         );
         expect(requests.last.followRedirects, isFalse);
         expect(requests.last.headers['if-none-match'], '*');

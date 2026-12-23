@@ -47,6 +47,10 @@ import 'package:orlin_tasks/infrastructure/local_database/caldav_identity_repair
 import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
 import 'package:logging/logging.dart';
 
+final _taskUuid = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+);
+
 void main() {
   test('segmented buttons keep the Material 3 outline in every state', () {
     final colorScheme = OrlinTheme.dark.colorScheme;
@@ -13541,6 +13545,11 @@ void main() {
     final createdDue = createdTasks.single.dueAt!.toLocal();
     final createdReminder = createdTasks.single.reminderAt!.toLocal();
     expect(createdTasks.single.syncStatus, TaskSyncStatus.pendingCreate);
+    expect(createdTasks.single.uid, matches(_taskUuid));
+    expect(
+      createdTasks.single.localId,
+      isNot(contains(createdTasks.single.uid)),
+    );
     expect(createdDue.year, today.year);
     expect(createdDue.month, today.month);
     expect(createdDue.day, expectedDay);
@@ -13729,6 +13738,19 @@ void main() {
     expect(find.text('Move to…'), findsOneWidget);
     expect(find.text('Share'), findsNothing);
     expect(find.text('Delete'), findsOneWidget);
+
+    await tester.tap(find.text('Duplicate'));
+    await tester.pumpAndSettle();
+    final afterCopy =
+        (await taskRepository.loadTasks() as Success<List<Task>>).value;
+    final duplicate = afterCopy.singleWhere(
+      (task) => task.title.endsWith(' copy'),
+    );
+    expect(duplicate.uid, matches(_taskUuid));
+    expect(duplicate.uid, isNot(next.uid));
+    expect(duplicate.localId, isNot(next.localId));
+    expect(duplicate.remoteUri, isNull);
+    expect(duplicate.syncStatus, TaskSyncStatus.pendingCreate);
   });
 
   testWidgets(
@@ -14012,6 +14034,8 @@ void main() {
       final tasks = await storedTasks(repository);
       expect(tasks, hasLength(1));
       expect(tasks.single.title, 'Call Ada');
+      expect(tasks.single.uid, matches(_taskUuid));
+      expect(tasks.single.localId, isNot(contains(tasks.single.uid)));
       expect(
         tasks.single.dueAt,
         DateTime(localNow.year, localNow.month, localNow.day + 1, 9).toUtc(),

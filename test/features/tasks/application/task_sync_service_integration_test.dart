@@ -15,6 +15,7 @@ import 'package:orlin_tasks/features/tasks/application/task_sync_service.dart';
 import 'package:orlin_tasks/features/tasks/data/sqlite_task_repository.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_identity.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
@@ -140,7 +141,6 @@ void main() {
         final remote = fixture.remoteCollection;
         final objects = remote.objects;
         const uid = 'timed-series';
-        const path = '$uid.ics';
         const zone = 'TZID=Australia/Perth';
 
         Future<void> sync(int pushes) async {
@@ -187,6 +187,7 @@ void main() {
           ),
         );
         await sync(1);
+        final path = objects.keys.single;
         await tick(await active(18), DateTime.utc(2026, 12, 17, 14, 39, 14));
         if (!remindersUploadedFirst) await sync(2);
         await active(19);
@@ -229,7 +230,7 @@ void main() {
         if (remindersUploadedFirst) await sync(1);
         expect(objects[path], same(advanced));
         final first = objects.values.singleWhere(
-          (o) => o.objectName.startsWith('orlin-done-'),
+          (o) => o.objectName != path && o.objectName != other.objectName,
         );
         final requests = harness.server.requests..clear();
         await sync(0);
@@ -310,6 +311,7 @@ void main() {
     late _AccountFixture fixture;
     late SqliteTaskRepository repository;
     const uid = 'daily';
+    late String masterName;
 
     Future<TaskSyncSummary> sync() async {
       final result = await harness.syncService.syncAccount(fixture.account);
@@ -334,7 +336,8 @@ void main() {
         ).copyWith(dueIsDateOnly: true),
       );
       expect((await sync()).pushedChanges, 1);
-      final data = fixture.remoteCollection.objects['daily.ics']!.calendarData;
+      masterName = fixture.remoteCollection.objects.keys.single;
+      final data = fixture.remoteCollection.objects[masterName]!.calendarData;
       expect(data, contains('DTSTART;VALUE=DATE:20261216'));
       expect(data, contains('DUE;VALUE=DATE:20261217'));
       expect(data, contains('RRULE:FREQ=DAILY;COUNT=3'));
@@ -396,7 +399,7 @@ void main() {
           }
 
           expect(objects, hasLength(history.length + 1));
-          final data = objects['daily.ics']!.calendarData;
+          final data = objects[masterName]!.calendarData;
           final due = finalDay ? day : day + 1;
           expect(data, contains('UID:daily\r\n'));
           expect(data, contains('DTSTART;VALUE=DATE:202612${due - 1}'));
@@ -410,7 +413,10 @@ void main() {
             expect(data, isNot(contains('COMPLETED:')));
           }
           for (final entry in history.entries) {
-            final copy = objects['${entry.value}.ics']!.calendarData;
+            final copy = _objectByUid(
+              fixture.remoteCollection,
+              entry.value,
+            ).calendarData;
             expect(copy, contains('UID:${entry.value}\r\n'));
             expect(copy, contains('DUE;VALUE=DATE:202612${entry.key}'));
             expect(copy, contains('STATUS:COMPLETED'));
@@ -440,7 +446,7 @@ void main() {
       await completeOffline(17);
       await sync();
       final objects = fixture.remoteCollection.objects;
-      final advanced = objects['daily.ics']!;
+      final advanced = objects[masterName]!;
       final tasks = (await repository.loadTasks() as Success<List<Task>>).value;
       final copy = tasks.singleWhere((task) => task.isCompleted);
       expect(
@@ -459,7 +465,7 @@ void main() {
       expect(reopened.isCompleted, isFalse);
       expect(reopened.recurrenceRule, isNull);
       expect(reopened.dueAt, copy.dueAt);
-      expect(objects['daily.ics'], same(advanced));
+      expect(objects[masterName], same(advanced));
       expect(objects, hasLength(2));
     });
 
@@ -557,9 +563,9 @@ void main() {
       () async {
         await completeOffline(17);
         final remote = fixture.remoteCollection;
-        final original = remote.objects['daily.ics']!.calendarData;
+        final original = remote.objects[masterName]!.calendarData;
         remote.putObject(
-          objectName: 'daily.ics',
+          objectName: masterName,
           calendarData: original.replaceFirst('SUMMARY:', 'SUMMARY:Edited '),
         );
         final failed = await harness.syncService.syncAccount(fixture.account);
@@ -567,7 +573,7 @@ void main() {
         final conflict = _taskByUid(await repository.loadTasks(), uid);
         expect(conflict.conflictDraft, isNotNull);
         final done = remote.objects.keys.singleWhere(
-          (key) => key != 'daily.ics',
+          (key) => key != masterName,
         );
         final tag = remote.objects[done]!.etag;
         await repository.resolveTaskConflict(conflict, keepLocal: false);
@@ -590,9 +596,10 @@ void main() {
             (await repository.loadPendingSyncTasks() as Success<List<Task>>)
                 .value;
         final history = pending.singleWhere((t) => t.isCompleted);
-        final name = '${history.uid}.ics';
+        final name = calDavCreateFileName(history);
         harness.server.beforeRequest = (request) {
-          if (request.method != 'PUT' || !request.path.contains('orlin-done-')) {
+          if (request.method != 'PUT' ||
+              request.path != '${remote.path}$name') {
             return;
           }
           harness.server.fail(
@@ -636,7 +643,7 @@ void main() {
       harness.server.fail(method: 'PUT', path: path, statusCode: 504);
       harness.server.beforeRequest = (request) {
         if (request.method == 'PUT' && request.path == path) {
-          remote.putObject(objectName: 'daily.ics', calendarData: request.body);
+          remote.putObject(objectName: masterName, calendarData: request.body);
         }
       };
       expect(
@@ -645,14 +652,14 @@ void main() {
       );
       harness.server.beforeRequest = null;
       harness.server.clearFailures();
-      final applied = remote.objects['daily.ics']!;
+      final applied = remote.objects[masterName]!;
       expect(applied.calendarData, contains('DUE;VALUE=DATE:20261218'));
       expect(applied.calendarData, contains('RRULE:FREQ=DAILY;COUNT=2'));
 
       await sync();
       expect((await sync()).pushedChanges, 0);
       expect(remote.objects, hasLength(2));
-      expect(remote.objects['daily.ics']!.etag, applied.etag);
+      expect(remote.objects[masterName]!.etag, applied.etag);
       final saved = (await repository.loadTasks() as Success<List<Task>>).value;
       expect(saved, hasLength(2));
       expect(saved.every((t) => t.syncStatus == TaskSyncStatus.synced), isTrue);
@@ -688,13 +695,13 @@ void main() {
       );
       final sync = await harness.syncService.syncAccount(fixture.account);
       expect((sync as Success<TaskSyncSummary>).value.pushedChanges, 1);
-      final remote =
-          fixture.remoteCollection.objects['repeat.ics']!.calendarData;
+      final object = fixture.remoteCollection.objects.values.single;
+      final remote = object.calendarData;
       expect(remote, contains('DTSTART;VALUE=DATE:20261217'));
       expect(remote, contains('RRULE:FREQ=DAILY'));
       expect(remote, isNot(contains('DUE')));
       fixture.remoteCollection.putObject(
-        objectName: 'repeat.ics',
+        objectName: object.objectName,
         calendarData: remote.replaceFirst(
           'Test Recurring',
           'Renamed elsewhere',
@@ -729,7 +736,10 @@ void main() {
       final summary = (result as Success<TaskSyncSummary>).value;
       expect(summary.rejected.single.message, contains('due date'));
       expect(summary.pushedChanges, 1);
-      expect(fixture.remoteCollection.objects.keys, ['b.ics']);
+      expect(
+        fixture.remoteCollection.objects.values.single.calendarData,
+        contains('UID:b\r\n'),
+      );
       final draft = _taskByUid(await harness.taskRepository.loadTasks(), 'a');
       expect(draft.syncStatus, TaskSyncStatus.syncError);
       await harness.taskRepository.updateTask(
@@ -740,7 +750,7 @@ void main() {
         ),
       );
       await harness.syncService.syncAccount(fixture.account);
-      final data = fixture.remoteCollection.objects['a.ics']!.calendarData;
+      final data = _objectByUid(fixture.remoteCollection, 'a').calendarData;
       expect(data, contains('DTSTART;VALUE=DATE:20261216'));
       expect(data, contains('DUE;VALUE=DATE:20261217'));
       expect(data, contains('RRULE:FREQ=DAILY'));
@@ -770,7 +780,8 @@ void main() {
     final summary = (sync as Success<TaskSyncSummary>).value;
     expect(summary.rejected.single.message, invalidTaskSchedule.message);
     expect(summary.pushedChanges, 1);
-    expect(fixture.remoteCollection.objects.keys, ['valid.ics']);
+    final object = fixture.remoteCollection.objects.values.single;
+    expect(object.calendarData, contains('UID:valid\r\n'));
     final tasks = await harness.taskRepository.loadTasks();
     final rejected = _taskByUid(tasks, 'invalid');
     expect(rejected.syncStatus, TaskSyncStatus.syncError);
@@ -780,7 +791,7 @@ void main() {
     expect(saved.dueAt, due);
     final next = await harness.syncService.syncAccount(fixture.account);
     expect((next as Success<TaskSyncSummary>).value.pushedChanges, 0);
-    expect(fixture.remoteCollection.objects.keys, ['valid.ics']);
+    expect(fixture.remoteCollection.objects.values.single, same(object));
   });
 
   test(
@@ -833,7 +844,8 @@ void main() {
         await repository.createTask(draft);
         harness.server.fail(
           method: 'PUT',
-          path: '${fixture.remoteCollection.path}rejected.ics',
+          path:
+              '${fixture.remoteCollection.path}${calDavCreateFileName(draft)}',
           statusCode: 404,
         );
         final sync = TaskSyncService(
@@ -977,6 +989,8 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     final recovered = _singleTask(await harness.taskRepository.loadTasks());
     expect(recovered.title, 'Queued');
     expect(recovered.remoteUri, isNotNull);
+    expect(recovered.syncStatus, TaskSyncStatus.synced);
+    expect(recovered.conflictDraft, isNull);
   });
 
   group('converging completions', () {
@@ -1056,40 +1070,39 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       expect(fixture.remoteCollection.objects.values.single.etag, server.etag);
     });
 
-    test('restart clears a matching draft despite an unchanged token', () async {
-      final server = completeOnServer();
-      expect((await completeLocally('Different note')).warnings, hasLength(1));
-      final token = (await harness.cachedCollection(fixture.account)).syncToken;
-      expect(token, fixture.remoteCollection.syncToken);
-      // Reproduce an older build retaining a draft with empty notes.
-      final row = harness.database.raw
-          .select('SELECT conflict_data FROM tasks')
-          .single;
-      final draft =
-          jsonDecode(row['conflict_data'] as String) as Map<String, Object?>;
-      draft['description'] = '';
-      harness.database.raw.execute('UPDATE tasks SET conflict_data = ?', [
-        jsonEncode(draft),
-      ]);
-      final directory = Directory.systemTemp.createTempSync('orlin-completed-');
-      addTearDown(() => directory.deleteSync(recursive: true));
-      final path = '${directory.path}/cache.sqlite';
-      harness.database.raw.execute('VACUUM INTO ?', [path]);
-      final db = AppDatabase.open(path);
-      addTearDown(db.close);
-      final reopened = SqliteTaskRepository(database: db);
-      final sync = TaskSyncService(
-        taskRepository: reopened,
-        credentialStore: harness.credentialStore,
-        calDavService: HttpCalDavDiscoveryService(client: harness.client),
-      );
-      harness.server.requests.clear();
-      final result = await sync.syncAccount(fixture.account);
-      expect((result as Success<TaskSyncSummary>).value.hasWarnings, isFalse);
-      expectConverged(_singleTask(await reopened.loadTasks()), server);
-      expect(fixture.remoteCollection.syncToken, token);
-      expect(harness.server.requests.where((r) => r.method == 'PUT'), isEmpty);
-    });
+    test(
+      'restart clears a matching draft despite an unchanged token',
+      () async {
+        final server = completeOnServer();
+        expect(
+          (await completeLocally('Different note')).warnings,
+          hasLength(1),
+        );
+        final token = (await harness.cachedCollection(fixture.account))
+            .syncToken;
+        expect(token, fixture.remoteCollection.syncToken);
+        // Reproduce an older build retaining a draft with empty notes.
+        final row = harness.database.raw
+            .select('SELECT conflict_data FROM tasks')
+            .single;
+        final draft =
+            jsonDecode(row['conflict_data'] as String) as Map<String, Object?>;
+        draft['description'] = '';
+        harness.database.raw.execute('UPDATE tasks SET conflict_data = ?', [
+          jsonEncode(draft),
+        ]);
+        final (reopened, sync) = harness.restartFromDisk();
+        harness.server.requests.clear();
+        final result = await sync.syncAccount(fixture.account);
+        expect((result as Success<TaskSyncSummary>).value.hasWarnings, isFalse);
+        expectConverged(_singleTask(await reopened.loadTasks()), server);
+        expect(fixture.remoteCollection.syncToken, token);
+        expect(
+          harness.server.requests.where((r) => r.method == 'PUT'),
+          isEmpty,
+        );
+      },
+    );
 
     test('a newer local edit prevents automatic resolution', () async {
       completeOnServer();
@@ -1200,15 +1213,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
           ),
           isA<Failure<Task>>(),
         );
-        final directory = Directory.systemTemp.createTempSync(
-          'orlin-conflict-',
-        );
-        addTearDown(() => directory.deleteSync(recursive: true));
-        final path = '${directory.path}/cache.sqlite';
-        harness.database.raw.execute('VACUUM INTO ?', [path]);
-        final db = AppDatabase.open(path);
-        addTearDown(db.close);
-        final reopened = SqliteTaskRepository(database: db);
+        final (reopened, sync) = harness.restartFromDisk();
         final pair = _taskByUid(await reopened.loadTasks(), 'both');
         expect(pair.syncStatus, TaskSyncStatus.syncConflict);
         expect(pair.title, 'Theirs');
@@ -1240,11 +1245,6 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         expect(
           await reopened.resolveTaskConflict(pair, keepLocal: !keepLocal),
           isA<Failure<Task>>(),
-        );
-        final sync = TaskSyncService(
-          taskRepository: reopened,
-          credentialStore: harness.credentialStore,
-          calDavService: HttpCalDavDiscoveryService(client: harness.client),
         );
         expect(
           await sync.syncAccount(fixture.account),
@@ -1538,8 +1538,14 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
 
     expect((personalSync as Success<TaskSyncSummary>).value.pushedChanges, 1);
     expect((workSync as Success<TaskSyncSummary>).value.pushedChanges, 1);
-    expect(personal.remoteCollection.objects, contains('personal-task-1.ics'));
-    expect(work.remoteCollection.objects, contains('work-task-1.ics'));
+    expect(
+      personal.remoteCollection.objects.values.single.calendarData,
+      contains('UID:personal-task-1\r\n'),
+    );
+    expect(
+      work.remoteCollection.objects.values.single.calendarData,
+      contains('UID:work-task-1\r\n'),
+    );
 
     final tasks =
         (await harness.taskRepository.loadTasks() as Success<List<Task>>).value;
@@ -1582,8 +1588,10 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
 
       final createSync = await harness.syncService.syncAccount(fixture.account);
       expect((createSync as Success<TaskSyncSummary>).value.pushedChanges, 1);
-      expect(fixture.remoteCollection.objects, contains('task-1.ics'));
-      var remoteObject = fixture.remoteCollection.objects['task-1.ics']!;
+      var remoteObject = fixture.remoteCollection.objects.values.single;
+      final name = remoteObject.objectName;
+      expect(name, isNot(contains(draft.uid)));
+      expect(remoteObject.calendarData, contains('UID:${draft.uid}\r\n'));
       expect(remoteObject.calendarData, contains('SUMMARY:Draft roadmap'));
       expect(
         remoteObject.calendarData,
@@ -1601,6 +1609,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       expect(remoteObject.calendarData, contains('PRIORITY:1'));
 
       var cached = _singleTask(await harness.taskRepository.loadTasks());
+      expect(cached.remoteUri?.pathSegments.last, name);
       expect(cached.title, 'Draft roadmap');
       expect(cached.description, 'Line one\nLine two');
       expect(cached.dueAt, DateTime.utc(2026, 6, 25, 14));
@@ -1618,7 +1627,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         ),
       );
       await harness.syncService.syncAccount(fixture.account);
-      remoteObject = fixture.remoteCollection.objects['task-1.ics']!;
+      remoteObject = fixture.remoteCollection.objects[name]!;
       expect(remoteObject.calendarData, contains('SUMMARY:Edited roadmap'));
       expect(remoteObject.calendarData, contains('DESCRIPTION:Updated notes'));
 
@@ -1633,7 +1642,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         ),
       );
       await harness.syncService.syncAccount(fixture.account);
-      remoteObject = fixture.remoteCollection.objects['task-1.ics']!;
+      remoteObject = fixture.remoteCollection.objects[name]!;
       expect(remoteObject.calendarData, contains('STATUS:COMPLETED'));
       expect(remoteObject.calendarData, contains('COMPLETED:20260625T150000Z'));
 
@@ -1648,14 +1657,14 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         ),
       );
       await harness.syncService.syncAccount(fixture.account);
-      remoteObject = fixture.remoteCollection.objects['task-1.ics']!;
+      remoteObject = fixture.remoteCollection.objects[name]!;
       expect(remoteObject.calendarData, contains('STATUS:NEEDS-ACTION'));
       expect(remoteObject.calendarData, isNot(contains('COMPLETED:')));
 
       cached = _singleTask(await harness.taskRepository.loadTasks());
       await harness.taskRepository.deleteTask(cached.localId);
       await harness.syncService.syncAccount(fixture.account);
-      expect(fixture.remoteCollection.objects, isNot(contains('task-1.ics')));
+      expect(fixture.remoteCollection.objects, isEmpty);
       expect(
         (await harness.taskRepository.loadTasks() as Success<List<Task>>).value,
         isEmpty,
@@ -1925,54 +1934,73 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     },
   );
 
-  test(
-    'keeps a pending create queued when upload fails and retries it later',
-    () async {
-      final fixture = await harness.addAccount(
-        accountId: 'account-1',
-        username: 'demo',
-        password: 'secret',
-        collectionId: 'tasks',
-        collectionName: 'Tasks',
+  for (final storedBeforeTimeout in [false, true]) {
+    test('a create retries the same UID and filename after a 408 and restart '
+        '(server stored the write: $storedBeforeTimeout)', () async {
+      final fixture = await demoAccount();
+      final draft = _localTask(
+        localId: newTaskLocalId(),
+        accountId: fixture.account.accountId,
+        collectionId: fixture.collection.collectionId,
+        uid: newTaskUid(),
+        title: 'Queued create',
+        now: DateTime.utc(2026, 6, 24, 10),
       );
-      final now = DateTime.utc(2026, 6, 24, 10);
-      final objectPath = '${fixture.remoteCollection.path}queued-create.ics';
-
+      await harness.taskRepository.createTask(draft);
+      final remote = fixture.remoteCollection;
+      final name = calDavCreateFileName(draft);
+      final objectPath = '${remote.path}$name';
       harness.server.fail(method: 'PUT', path: objectPath, statusCode: 408);
-      await harness.taskRepository.createTask(
-        _localTask(
-          localId: 'local-create',
-          accountId: fixture.account.accountId,
-          collectionId: fixture.collection.collectionId,
-          uid: 'queued-create',
-          title: 'Queued create',
-          now: now,
-        ),
-      );
-
+      if (storedBeforeTimeout) {
+        // The origin accepted the write before the gateway timed out.
+        harness.server.beforeRequest = (request) {
+          if (request.method == 'PUT' && request.path == objectPath) {
+            remote.putObject(objectName: name, calendarData: request.body);
+          }
+        };
+      }
       final failedSync = await harness.syncService.syncAccount(fixture.account);
       expect(
         (failedSync as Failure<TaskSyncSummary>).error.code,
         AppErrorCode.serverUnavailable,
       );
-      expect(
-        fixture.remoteCollection.objects,
-        isNot(contains('queued-create.ics')),
-      );
-      var cached = _singleTask(await harness.taskRepository.loadTasks());
-      expect(cached.title, 'Queued create');
-      expect(cached.syncStatus, TaskSyncStatus.pendingCreate);
+      expect(remote.objects.containsKey(name), storedBeforeTimeout);
+      final accepted = remote.objects[name];
+      harness.server.beforeRequest = null;
+      harness.server.clearFailures();
 
-      harness.server.clearFailure(method: 'PUT', path: objectPath);
-      final retrySync = await harness.syncService.syncAccount(fixture.account);
-
-      expect((retrySync as Success<TaskSyncSummary>).value.pushedChanges, 1);
-      expect(fixture.remoteCollection.objects, contains('queued-create.ics'));
-      cached = _singleTask(await harness.taskRepository.loadTasks());
+      // Reconstruct the queue and uploader from SQLite with no in-memory
+      // draft or pending request available to the restarted service.
+      final (repo, sync) = harness.restartFromDisk();
+      final queued = _singleTask(await repo.loadPendingSyncTasks());
+      expect(queued.localId, draft.localId);
+      expect(queued.uid, draft.uid);
+      expect(queued.remoteUri, isNull);
+      expect(queued.syncStatus, TaskSyncStatus.pendingCreate);
+      final retry = await sync.syncAccount(fixture.account);
+      final summary = (retry as Success<TaskSyncSummary>).value;
+      expect(summary.hasWarnings, isFalse);
+      expect(summary.rejected, isEmpty);
+      expect(summary.pushedChanges, 1);
+      final puts = harness.server.requests.where((r) => r.method == 'PUT');
+      expect(puts.map((r) => r.path), [objectPath, objectPath]);
+      expect(name, endsWith('.ics'));
+      expect(name, isNot(contains(draft.uid)));
+      expect(name, isNot(contains(draft.accountId)));
+      for (final put in puts) {
+        expect(put.headers['if-none-match'], '*');
+        expect(put.body, contains('UID:${draft.uid}\r\n'));
+      }
+      expect(remote.objects.keys, [name]);
+      if (accepted != null) expect(remote.objects[name], same(accepted));
+      final cached = _singleTask(await repo.loadTasks());
+      expect(cached.uid, draft.uid);
+      expect(cached.title, draft.title);
+      expect(cached.remoteUri?.path, objectPath);
       expect(cached.syncStatus, TaskSyncStatus.synced);
-      expect(cached.remoteUri, isNotNull);
-    },
-  );
+      expect(cached.conflictDraft, isNull);
+    });
+  }
 
   test(
     'keeps pending update and delete recoverable when uploads fail',
@@ -2088,20 +2116,19 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         collectionName: 'Tasks',
       );
       final now = DateTime.utc(2026, 6, 24, 10);
+      final draft = _localTask(
+        localId: 'local-conflict',
+        accountId: fixture.account.accountId,
+        collectionId: fixture.collection.collectionId,
+        uid: 'conflict',
+        title: 'Local duplicate',
+        now: now,
+      );
       fixture.remoteCollection.addTask(
-        objectName: 'conflict.ics',
-        calendarData: _vtodo(uid: 'conflict', summary: 'Remote wins'),
+        objectName: calDavCreateFileName(draft),
+        calendarData: _vtodo(uid: draft.uid, summary: 'Remote wins'),
       );
-      await harness.taskRepository.createTask(
-        _localTask(
-          localId: 'local-conflict',
-          accountId: fixture.account.accountId,
-          collectionId: fixture.collection.collectionId,
-          uid: 'conflict',
-          title: 'Local duplicate',
-          now: now,
-        ),
-      );
+      await harness.taskRepository.createTask(draft);
 
       final result = await harness.syncService.syncAccount(fixture.account);
       final summary = (result as Success<TaskSyncSummary>).value;
@@ -3075,7 +3102,7 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
           'PUT',
         ]);
         expect(fixture.remoteCollection.objects[filename]!.etag, original.etag);
-        expect(fixture.remoteCollection.objects, contains('another.ics'));
+        final other = _objectByUid(fixture.remoteCollection, 'another');
         expect(destination.objects, isEmpty);
         final draft = _taskByUid(
           await harness.taskRepository.loadTasks(),
@@ -3089,7 +3116,7 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         harness.server.clearFailures();
         final retry = await harness.syncService.syncAccount(fixture.account);
         expect((retry as Success<TaskSyncSummary>).value.pushedChanges, 1);
-        expect(fixture.remoteCollection.objects.keys, ['another.ics']);
+        expect(fixture.remoteCollection.objects.values.single, same(other));
         expect(
           destination.objects.values.single.calendarData,
           contains('SUMMARY:Edited offline'),
@@ -3336,9 +3363,10 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
           );
           final repository = harness.taskRepository;
           await repository.createTask(draft);
+          final name = calDavCreateFileName(draft);
           harness.server.fail(
             method: 'PUT',
-            path: '${fixture.remoteCollection.path}${draft.uid}.ics',
+            path: '${fixture.remoteCollection.path}$name',
             statusCode: 404,
           );
           expect(
@@ -3365,7 +3393,7 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
           );
           final create = harness.server.requests.single;
           expect(create.method, 'PUT');
-          expect(create.path, '${destination.path}${draft.uid}.ics');
+          expect(create.path, '${destination.path}$name');
           expect(create.headers['if-none-match'], '*');
           expect(create.body, contains('SUMMARY:Edited offline'));
           expect(fixture.remoteCollection.objects, isEmpty);
@@ -3394,6 +3422,7 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         expect(await push(), isA<Success<TaskSyncSummary>>());
         expect(harness.server.requests.single.method, 'PUT');
         expect(fixture.remoteCollection.objects, isEmpty);
+        expect(destination.objects.keys.single, calDavCreateFileName(initial));
         final created = _singleTask(await harness.taskRepository.loadTasks());
         expect(created.remoteCollectionId, destinationId);
         expect(
@@ -3461,6 +3490,22 @@ class _SyncHarness {
       credentialStore: credentialStore,
       syncService: syncService,
     );
+  }
+
+  (SqliteTaskRepository, TaskSyncService) restartFromDisk() {
+    final directory = Directory.systemTemp.createTempSync('orlin-restart-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/cache.sqlite';
+    database.raw.execute('VACUUM INTO ?', [path]);
+    final db = AppDatabase.open(path);
+    addTearDown(db.close);
+    final repo = SqliteTaskRepository(database: db);
+    final sync = TaskSyncService(
+      taskRepository: repo,
+      credentialStore: credentialStore,
+      calDavService: HttpCalDavDiscoveryService(client: client),
+    );
+    return (repo, sync);
   }
 
   Future<_AccountFixture> addAccount({
@@ -3601,6 +3646,14 @@ Task _localTask({
     syncStatus: TaskSyncStatus.pendingCreate,
   );
 }
+
+FakeCalDavObject _objectByUid(
+  FakeCalDavTaskCollection collection,
+  String uid,
+) => collection.objects.values.singleWhere(
+  (object) =>
+      const LineSplitter().convert(object.calendarData).contains('UID:$uid'),
+);
 
 Task _singleTask(Result<List<Task>> result) {
   final tasks = (result as Success<List<Task>>).value;

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orlin_tasks/features/tasks/domain/completed_occurrence_uid.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 
 void main() {
@@ -88,19 +89,13 @@ void main() {
   test('only matching standalone occurrence creates can differ in time', () {
     final due = DateTime.utc(2026, 12, 18, 1);
     final later = now.add(const Duration(seconds: 25));
-    final uid = completedOccurrenceUid('series/📚', due);
-    Task copy(String id) => server.copyWith(
-      uid: id,
-      remoteUri: server.remoteUri!.resolve('$id.ics'),
-      dueAt: due,
-      sourceCalendarData: data.replaceFirst(
-        'UID:one',
-        'UID:$id\r\nCREATED:20261217T000000Z\r\nCOMPLETED:20261217T000000Z\r\n'
-            'STATUS:COMPLETED\r\nDUE:20261218T010000Z',
-      ),
-    );
+    final series = server.copyWith(uid: 'series/📚');
+    final identity = completedOccurrenceIdentity(series, due);
+    final uid = identity.uid;
     Task pending(String id) => Task(
-      localId: 'local-account-list-$id',
+      localId: id.startsWith('orlin-done-')
+          ? 'local-account-list-$id'
+          : identity.localId,
       uid: id,
       accountId: 'account',
       collectionId: 'list',
@@ -112,11 +107,23 @@ void main() {
       dueAt: due,
       syncStatus: TaskSyncStatus.pendingCreate,
     );
+    Task copy(String id) => server.copyWith(
+      uid: id,
+      remoteUri: server.remoteUri!.resolve(calDavCreateFileName(pending(id))),
+      dueAt: due,
+      sourceCalendarData: data.replaceFirst(
+        'UID:one',
+        'UID:$id\r\nCREATED:20261217T000000Z\r\nCOMPLETED:20261217T000000Z\r\n'
+            'STATUS:COMPLETED\r\nDUE:20261218T010000Z',
+      ),
+    );
     final saved = copy(uid);
     final local = pending(uid);
     expect(serverHasTaskUpdate(saved, local), isTrue);
+    final legacy = legacyCompletedOccurrenceUid(series.uid, due)!;
+    expect(serverHasTaskUpdate(copy(legacy), pending(legacy)), isTrue);
     for (final other in [
-      copy(completedOccurrenceUid('different', due)),
+      copy(completedOccurrenceIdentity(server, due).uid),
       saved.copyWith(remoteUri: server.remoteUri),
       saved.copyWith(description: 'Edited'),
       saved.copyWith(status: TaskStatus.needsAction, clearCompletedAt: true),
@@ -143,7 +150,8 @@ void main() {
     for (final invalid in [
       'orlin-done-unrelated@local',
       'orlin-done-${due.microsecondsSinceEpoch}-!@local',
-      completedOccurrenceUid('series/📚', now),
+      legacyCompletedOccurrenceUid(series.uid, now)!,
+      completedOccurrenceIdentity(series, now).uid,
     ]) {
       expect(serverHasTaskUpdate(copy(invalid), pending(invalid)), isFalse);
     }

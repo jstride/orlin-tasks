@@ -376,6 +376,33 @@ copies roll back the transaction and stop startup. This repair sends no
 CalDAV requests. SQLite triggers reject older clients trying to insert the
 same resources again or change the status of an unresolved draft.
 
+### New task identity and retries
+
+The task editor, quick add and Duplicate generate two independent random
+UUIDs with Dart's secure random generator. One becomes the VTODO `UID`.
+The other forms the draft's local key. SQLite saves both before sync starts.
+The [create filename](../lib/infrastructure/caldav/caldav_resource_id.dart)
+is a stable SHA-256 digest of the draft key with a `.ics` extension. The
+filename stays the same across edits, list selection and app restarts.
+Recovering a removed list gives each recovered task a fresh draft key
+while retaining its existing UID.
+
+Every create uses `If-None-Match: *`. If the server returns 412, a previous
+request may have succeeded before Orlin saved the response. Orlin reads
+that exact address without using a cached response. It acknowledges an
+identical calendar body only with the same UID and a strong ETag.
+Otherwise the existing conflict checks apply. After confirmation, the
+account and remote URL replace the draft key as the local identity.
+Updates continue to use the saved URL and validator.
+
+Older pending creates reuse their original escaped UID-based filenames,
+including queued history copies. Changing those names on upgrade could
+create a second resource after a lost reply. Existing server objects keep
+their UIDs and addresses. [Compatibility fixtures](../test/infrastructure/caldav/caldav_resource_id_test.dart)
+pin the filename and history algorithms across future upgrades.
+
+### Moving tasks
+
 Tasks retain both their desired list and their last confirmed server list.
 Changing the list of a pending create sends its first PUT to the new list.
 For an existing resource, sync issues a same-account MOVE with the source
@@ -431,7 +458,8 @@ Suggested task identity fields:
 - `remoteUri`
 - `uid`
 - `etag`
-- `lastModified`
+- `updatedAt`
+- `lastSyncedAt`
 - `syncStatus`
 
 ## Initial domain model
@@ -690,6 +718,13 @@ Any package added must be checked against AGENTS.md dependency rules.
 
 Initial dependency decisions:
 
+- [`crypto` 3.0.8](https://pub.dev/packages/crypto/versions/3.0.8) supplies
+  SHA-256 for [stable task identifiers](../lib/features/tasks/domain/task_identity.dart).
+  The Dart SDK provides secure randomness but no SHA-256 function. Declaring
+  the already locked package directly adds no packages or version changes.
+  The Dart team maintains this BSD-3-Clause pure Dart implementation. It
+  supports all four targets without native code, runtime dependencies,
+  telemetry or network access. A replacement must produce the same digests.
 - Use `http` for CalDAV/WebDAV requests instead of a CalDAV-specific package.
   It is maintained by the Dart team, supports iOS, Android, Windows and macOS, and
   keeps protocol behavior explicit and testable behind `CalDavDiscoveryService`.
@@ -815,10 +850,15 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   produces a deadline on 1 March. At the last occurrence, mark the series
   complete in place. Existing completed series stay complete.
 - **Keep history separate.** When another occurrence exists, add a completed
-  VTODO with its own stable UID derived from the series UID and occurrence
-  date. Copy the title, notes, deadline and priority. Leave alarms, repeat
-  rules, overrides and server metadata on the series. Reopening this history
-  makes it a standalone task and leaves the active schedule alone.
+  VTODO. Hash the series UID and occurrence date to get a stable key.
+  Derive the history UID and filename with separate purpose labels, so two
+  devices agree without embedding the series UID or date in either value.
+  Only the local key includes account and collection scope. Check for an
+  already uploaded copy under either the current or legacy UID before
+  queuing another. Copy the title, notes, deadline and priority. Leave
+  alarms, repeat rules, overrides and server metadata on the series.
+  Reopening this history makes it a standalone task and leaves the active
+  schedule alone.
 - **Commit locally before syncing.** The repository compares the displayed
   revision with the stored row and writes both changes in one SQLite
   transaction. `pending_repeat_start` survives a restart until the server
@@ -833,8 +873,9 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   [check the server copy](../lib/infrastructure/caldav/caldav_task_match.dart)
   against the generated path, account, list, UID and editable fields. Each
   copy must be a standalone completion with matching creation and completion
-  times of its own. If the UID encodes the deadline, retain the first stored
-  timestamp even when the devices ticked at different times. A start-only
+  times of its own. If the saved key and deadline reproduce the history
+  UID, retain the first stored timestamp even when the devices ticked at
+  different times. Older drafts verify their original encoding. A start-only
   repeat has no deadline on the copy, so the timestamps must also match
   across clients to the second. Distinct UIDs stay separate even if titles
   and deadlines match.
@@ -891,6 +932,17 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   `PRODID`, `CALSCALE`, calendar-level `UID` and extensions remain separate
   from the task. Duplicate managed fields, mixed calendar component types
   or a scheduling `METHOD` block the upload and leave the draft on device.
+- **Keep edit and sync times separate.** For stored tasks without `METHOD`,
+  write `DTSTAMP` and `LAST-MODIFIED` from the same saved `updatedAt` in
+  UTC to the second, even after an offline delay. Preserve `CREATED` on
+  edits. Read the first usable revision from `LAST-MODIFIED`, `DTSTAMP`
+  and `CREATED` in that order. A scheduling message's `DTSTAMP` dates the
+  message and cannot supply a task revision. See
+  [RFC 5545 §3.8.7.2](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.7.2).
+  A successful upload records sync time in `lastSyncedAt`. SQLite also
+  records `last_pushed_at_ms` on the acknowledged row so a stale REPORT
+  can omit it for up to two minutes without removing it locally, even
+  after restart. Downloads alone grant no such protection.
 - **Keep unedited properties.** Orlin replaces changed fields in the selected
   VTODO and appends new ones before its children. The placeholder “Untitled
   task” is for display. An absent or blank summary survives completing the

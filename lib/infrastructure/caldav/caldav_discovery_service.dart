@@ -308,12 +308,22 @@ Task _parseTaskFromCalendarData({
   if (uid == null || uid.trim().isEmpty) {
     throw const FormatException('Expected a VTODO with a UID.');
   }
+  // In a scheduling message DTSTAMP dates the message itself. For a
+  // stored component it dates the latest revision (RFC 5545 §3.8.7.2).
+  final hasMethod = source.calendarProperties.any(
+    (line) => parseContentLine(line)?.name == 'METHOD',
+  );
+  final revisionStamp = hasMethod
+      ? null
+      : _parseCalDavICalendarDate(properties['DTSTAMP']);
   final createdAt =
       _parseCalDavICalendarDate(properties['CREATED']) ??
-      _parseCalDavICalendarDate(properties['DTSTAMP']) ??
+      revisionStamp ??
       syncedAt;
   final updatedAt =
-      _parseCalDavICalendarDate(properties['LAST-MODIFIED']) ?? createdAt;
+      _parseCalDavICalendarDate(properties['LAST-MODIFIED']) ??
+      revisionStamp ??
+      createdAt;
   return projectCalendarOccurrence(
     Task(
       localId: localId,
@@ -935,9 +945,7 @@ class HttpCalDavDiscoveryService
       final directory = list.path.endsWith('/')
           ? list
           : list.replace(path: '${list.path}/');
-      final remoteUri = directory.resolve(
-        '${Uri.encodeComponent(task.uid)}.ics',
-      );
+      final remoteUri = directory.resolve(calDavCreateFileName(task));
       final session = _CalDavSession(serverUrl, username, password);
       return await _putTask(
         task: task.copyWith(
@@ -1330,6 +1338,20 @@ class HttpCalDavDiscoveryService
     final (:body, :rule) = (serialized as Success<_SerializedTask>).value;
     request.body = body;
     final response = await _send(request);
+    if (ifMatch == null && response.statusCode == 412) {
+      // A previous conditional PUT may have succeeded before its response
+      // or the local rekey was lost. Only accept the exact stored object at
+      // this address with a strong validator. Never retry as an overwrite.
+      final existing = await _getTask(
+        session: session,
+        task: task,
+        remoteUri: remoteUri,
+      );
+      if (existing case Success(:final value)
+          when value.sourceCalendarData == body) {
+        return existing;
+      }
+    }
     final failure = _failureForWriteResponse(
       response,
       unsupportedMessage: ifMatch == null
@@ -1358,7 +1380,6 @@ class HttpCalDavDiscoveryService
           sourceCalendarData: body,
           sourceTodoIndex:
               task.sourceTodoIndex ?? SourceCalendarParts.parse(body).todoIndex,
-          updatedAt: now,
           lastSyncedAt: now,
           syncStatus: TaskSyncStatus.synced,
         ),
@@ -1846,7 +1867,7 @@ class HttpCalDavDiscoveryService
           ),
       ...source.todosBefore,
       'BEGIN:VTODO',
-      ..._taskPropertyLines(task, source, sourceProperties, schedule, now),
+      ..._taskPropertyLines(task, source, sourceProperties, schedule),
       ...exclusions,
       ..._childComponentLines(
         task,
@@ -2001,7 +2022,6 @@ class HttpCalDavDiscoveryService
     SourceCalendarParts source,
     Map<String, ICalContentLine> fields,
     CalendarSchedule schedule,
-    DateTime now,
   ) {
     final creating = source.properties.isEmpty;
     final status = _parseCalDavTaskStatus(fields['STATUS']?.value);
@@ -2019,16 +2039,15 @@ class HttpCalDavDiscoveryService
     }
 
     final notes = task.description;
+    // calendarHeader rejects METHOD. Both values must describe the same
+    // edit, even if the upload is queued for days or retried.
+    final revision = _formatICalendarDateTime(task.updatedAt);
     final changes = <String, String?>{
       if (creating) 'UID': 'UID:${escapeICalendarText(task.uid)}',
-      'DTSTAMP': scalar('DTSTAMP', _formatICalendarDateTime(now)),
+      'DTSTAMP': scalar('DTSTAMP', revision),
       if (creating)
         'CREATED': 'CREATED:${_formatICalendarDateTime(task.createdAt)}',
-      if (creating || fields.containsKey('LAST-MODIFIED'))
-        'LAST-MODIFIED': scalar(
-          'LAST-MODIFIED',
-          _formatICalendarDateTime(task.updatedAt),
-        ),
+      'LAST-MODIFIED': scalar('LAST-MODIFIED', revision),
       if (creating || task.title != _displayTitle(fields['SUMMARY']))
         'SUMMARY': text('SUMMARY', task.title),
       if (notes != fields['DESCRIPTION']?.value)

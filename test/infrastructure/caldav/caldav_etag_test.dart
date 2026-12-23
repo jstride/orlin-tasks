@@ -404,9 +404,14 @@ END:VCALENDAR</c:calendar-data>
         Future<Result<Task>> write() => isCreate ? create() : update(edit);
         expect(await write(), isA<Failure<Task>>());
         expect(await write(), isA<Failure<Task>>());
-        expect(requests.map((r) => r.method), ['PUT', 'GET', 'PUT']);
-        expect(requests.last.url, requests.first.url);
-        for (final request in [requests.first, requests.last]) {
+        expect(requests.map((r) => r.method), [
+          'PUT',
+          'GET',
+          'PUT',
+          if (isCreate) 'GET',
+        ]);
+        expect(requests.map((r) => r.url), everyElement(requests.first.url));
+        for (final request in [requests.first, requests[2]]) {
           expect(
             request.headers[isCreate ? 'if-none-match' : 'if-match'],
             isCreate ? '*' : '"old"',
@@ -415,6 +420,30 @@ END:VCALENDAR</c:calendar-data>
       }
     },
   );
+
+  test('a create collision requires an exact body and strong ETag', () async {
+    for (final (tag, extra) in [
+      ('W/"weak"', ''),
+      ('"other"', 'X-OTHER:server edit\r\n'),
+    ]) {
+      requests.clear();
+      respond = (request) {
+        if (request.method == 'PUT') return http.Response('', 412);
+        return http.Response.bytes(
+          utf8.encode(
+            requests.first.body.replaceFirst('END:VTODO', '${extra}END:VTODO'),
+          ),
+          200,
+          headers: {'etag': tag},
+        );
+      };
+      final result = await create();
+      expect((result as Failure<Task>).error.code, AppErrorCode.syncConflict);
+      expect(requests.map((r) => r.method), ['PUT', 'GET']);
+      expect(requests.last.url, requests.first.url);
+      expect(requests.first.headers['if-none-match'], '*');
+    }
+  });
 
   test(
     'missing or invalid validator prevents both update and delete',

@@ -24,7 +24,8 @@ Priority reflects the impact on users, independently of the RFC requirement.
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
-R20 following the [completion checks](#repeat-compatibility). C11 and C12 follow.
+R20 following the [completion checks](#repeat-compatibility). Batch 2D
+covers C11 and C12. R09–R11 and R16 remain open in Phase 2.
 Live checks are tracked [separately](#verification).
 
 For each remaining change, reproduce the case in a regression test,
@@ -123,20 +124,20 @@ at the review baseline unless a different file is named.
       [RFC 5545 §3.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.1),
       [§3.3.11](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.11)
       and [RFC 6868 §3](https://www.rfc-editor.org/rfc/rfc6868.html#section-3).
-- [ ] **C11 — Separate task identity from resource naming.** New tasks and
-      duplicates use account and timestamp values ending in `@local`. Create
-      random UUIDs and independently generated opaque filenames. Verify a
-      retry after restart reuses both values, the filename reveals no task
-      data and existing UIDs and hrefs remain unchanged. Lines 840–849, 1475
-      and [task creation](../lib/app/startup/startup_content.dart#L1472)
-      at lines 1472, 1569 and 2286.
+- [x] **C11 — Separate task identity from resource naming.** New tasks and
+      duplicates use [random UUIDs](../lib/features/tasks/domain/task_identity.dart)
+      and independent opaque filenames. Existing UIDs and hrefs stay intact.
+      [Filename tests](../test/infrastructure/caldav/caldav_resource_id_test.dart)
+      cover legacy queues and shared occurrence history. [Retry tests](../test/features/tasks/application/task_sync_service_integration_test.dart)
+      check both sides of an interrupted create across a SQLite restart.
       [RFC 7986 §5.3](https://www.rfc-editor.org/rfc/rfc7986.html#section-5.3),
       [CalDAV §11](https://www.rfc-editor.org/rfc/rfc4791.html#section-11).
-- [ ] **C12 — Keep revision timestamps consistent.** For stored tasks without
-      `METHOD`, use the revision time for both `DTSTAMP` and `LAST-MODIFIED`.
-      Verify a delayed upload retains the edit time. When reading a task with
-      `CREATED` and `DTSTAMP` only, use the latter for the revision.
-      Lines 140–145, 1476–1478.
+- [x] **C12 — Keep revision timestamps consistent.** Stored tasks without
+      `METHOD` use the saved edit time for both `DTSTAMP` and `LAST-MODIFIED`.
+      [Revision tests](../test/infrastructure/caldav/caldav_revision_test.dart)
+      cover delayed writes, original creation time and the fallback to
+      `DTSTAMP` before `CREATED`. [Cache tests][cache] verify a stale
+      REPORT cannot immediately remove a newly uploaded task.
       [RFC 5545 §3.8.7.2](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.7.2).
 
 ### P1 — Reminders and time zones
@@ -428,6 +429,16 @@ CalDAV check disabled.
   metadata. An independent reschedule or a switch to a one-off alarm
   requires review even when the visible deadline is unchanged.
 
+**Batch 2D · 23 December 2026** — `flutter analyze --no-pub` found no
+issues. `flutter test --no-pub` passed 872 tests and skipped the opt-in
+live CalDAV check. [Widget tests][widget] exercised the editor, quick add
+and Duplicate. A loopback server returned a timeout both before and after
+storing a create. In each case, restarting from SQLite and retrying left
+one synced task and one remote resource. A different body or weak ETag
+could not confirm the previous write. Delayed create and update tests
+retained the edit time. The [combined device run](#repeat-compatibility)
+remains open.
+
 - [x] Update [fake server](../test/support/fake_caldav_server.dart) and
       [discovery fixtures](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
       with realistic hrefs, property statuses, partial failures and redirects.
@@ -435,8 +446,9 @@ CalDAV check disabled.
       exercise the redirect policy without contacting a live server.
 - [x] Replace [date expectations](../test/infrastructure/caldav/caldav_compliance_test.dart)
       that accepted equal starts and deadlines.
-- [ ] Replace URL assertions based on UIDs.
-      [Cache tests][cache] now expect the changed ETag to win on clean rows.
+- [x] Replace URL assertions based on UIDs. Create tests check the actual
+      request path and verify later writes use the confirmed address.
+      [Cache tests][cache] expect the changed ETag to win on clean rows.
 - [ ] Extend [sync integration tests](../test/features/tasks/application/task_sync_service_integration_test.dart)
       with interrupted uploads, concurrent edits, rejected deletes, offline
       restarts and server-normalised data. Check the server copy and SQLite.
@@ -641,6 +653,13 @@ a rename remains open for E03.
 
 Use disposable tasks for the following checks on the updated build.
 
+- [ ] In the next combined device run, create a task offline, duplicate
+      it and rename just the copy. Restart Orlin offline. Reconnect and
+      sync, then wait for both titles to arrive in Betterbird and Reminders.
+      Edit one in Betterbird and confirm only that task changes in Orlin.
+      Sync again and restart. Expect two tasks with no additional copies
+      or review prompts. The automated tests check the raw UIDs, paths
+      and revision times.
 - [x] Compare D01–D03 across clients by first incomplete deadline and
       check the separate completed copies in Orlin and Reminders.
 - [ ] Restart Orlin and verify the D01–D03 dates and history remain

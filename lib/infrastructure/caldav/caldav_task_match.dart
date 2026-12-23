@@ -1,5 +1,6 @@
 import 'package:orlin_tasks/features/tasks/domain/completed_occurrence_uid.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
@@ -133,12 +134,11 @@ String _references(SourceCalendarParts source, List<String> added) {
 // A 412 on a history create can mean either a retry or two independent
 // completions. Never match an unrelated resource by title and deadline.
 bool _matchesHistory(SourceCalendarParts source, Task server, Task draft) {
-  if (!draft.uid.startsWith('orlin-done-') ||
-      draft.localId !=
-          'local-${draft.accountId}-${draft.collectionId}-${draft.uid}' ||
+  if (!isHistoryDraft(draft) ||
       draft.remoteUri != null ||
       draft.sourceCalendarData != null ||
-      server.remoteUri!.pathSegments.lastOrNull != '${draft.uid}.ics' ||
+      server.remoteUri!.pathSegments.lastOrNull !=
+          Uri.decodeComponent(calDavCreateFileName(draft)) ||
       !draft.isCompleted ||
       draft.recurrenceRule != null ||
       draft.reminderAt != null ||
@@ -183,11 +183,9 @@ bool _matchesHistory(SourceCalendarParts source, Task server, Task draft) {
   }
   // A start-only task's history has no deadline to verify. Only accept
   // the original write, with its own timestamp at iCalendar precision.
-  final due = draft.dueAt;
-  return due == null
-      ? draft.createdAt.millisecondsSinceEpoch ~/ 1000 ==
-            server.createdAt.millisecondsSinceEpoch ~/ 1000
-      : isCompletedOccurrenceUid(draft.uid, due);
+  return draft.dueAt != null ||
+      draft.createdAt.millisecondsSinceEpoch ~/ 1000 ==
+          server.createdAt.millisecondsSinceEpoch ~/ 1000;
 }
 
 SourceCalendarParts _source(Task task) {

@@ -3,6 +3,7 @@ import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_identity.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
 
@@ -70,13 +71,12 @@ class TaskListRemovalService {
 
     final now = DateTime.now().toUtc();
     final created = <Task>[];
-    for (final (index, task) in tasks.indexed) {
+    for (final task in tasks) {
       // A new local id and no server address: it is a brand-new task as far as
       // the target list's server is concerned. Everything the person wrote
       // (and its uid, due time, reminder, repeat) comes along.
       final moved = Task(
-        localId:
-            'local-${task.accountId}-${now.microsecondsSinceEpoch + index}',
+        localId: newTaskLocalId(),
         accountId: task.accountId,
         collectionId: target.collectionId,
         uid: task.uid,

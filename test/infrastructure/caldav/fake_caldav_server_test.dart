@@ -266,14 +266,17 @@ END:VCALENDAR
         createdTask.localId,
         calDavResourceId('account-1', createdTask.remoteUri!),
       );
-      expect(createdTask.etag, '"1-task-1.ics"');
-      expect(collection.objects, contains('task-1.ics'));
+      final name = collection.objects.keys.single;
+      expect(name, isNot('task-1.ics'));
+      expect(createdTask.remoteUri!.pathSegments.last, name);
+      expect(createdTask.etag, '"1-$name"');
       expect(server.requests.last.headers['if-none-match'], '*');
 
       final conflict = await service.createTask(
         serverUrl: server.accountUrl('demo'),
         task: createdTask.copyWith(
-          localId: 'local-duplicate',
+          localId: 'local-1',
+          title: 'Different draft at the same address',
           syncStatus: TaskSyncStatus.pendingCreate,
         ),
         collection: TaskCollection(
@@ -286,6 +289,8 @@ END:VCALENDAR
         password: 'secret',
       );
       expect((conflict as Failure<Task>).error.code, AppErrorCode.syncConflict);
+      expect(collection.objects.keys, [name]);
+      expect(collection.objects[name]!.etag, createdTask.etag);
 
       final updated = await service.updateTask(
         serverUrl: server.accountUrl('demo'),
@@ -297,8 +302,9 @@ END:VCALENDAR
         password: 'secret',
       );
       final updatedTask = (updated as Success<Task>).value;
-      expect(updatedTask.etag, '"2-task-1.ics"');
-      expect(server.requests.last.headers['if-match'], '"1-task-1.ics"');
+      expect(updatedTask.remoteUri, createdTask.remoteUri);
+      expect(updatedTask.etag, '"2-$name"');
+      expect(server.requests.last.headers['if-match'], createdTask.etag);
 
       final staleUpdate = await service.updateTask(
         serverUrl: server.accountUrl('demo'),
@@ -318,8 +324,8 @@ END:VCALENDAR
         password: 'secret',
       );
       expect(delete, isA<Success<void>>());
-      expect(collection.objects, isNot(contains('task-1.ics')));
-      expect(server.requests.last.headers['if-match'], '"2-task-1.ics"');
+      expect(collection.objects, isEmpty);
+      expect(server.requests.last.headers['if-match'], updatedTask.etag);
     },
   );
 

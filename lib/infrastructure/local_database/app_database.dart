@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   last_synced_at TEXT,
+  last_pushed_at_ms INTEGER,
   manual_order INTEGER,
   source_calendar_data TEXT,
   source_todo_index INTEGER DEFAULT 0,
@@ -153,6 +154,7 @@ CREATE TABLE IF NOT EXISTS app_preferences (
     _addColumnIfMissing('tasks', 'pending_repeat_start', 'TEXT');
     _addColumnIfMissing('tasks', 'priority', 'INTEGER');
     _addColumnIfMissing('tasks', 'manual_order', 'INTEGER');
+    _addColumnIfMissing('tasks', 'last_pushed_at_ms', 'INTEGER');
     _addColumnIfMissing('tasks', 'source_calendar_data', 'TEXT');
     // Earlier versions read the first VTODO. Keep existing edits tied to it.
     // New writes always bind their own index, including an explicit null.

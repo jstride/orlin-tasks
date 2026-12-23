@@ -395,7 +395,12 @@ SUMMARY:Parent
 $properties
 $_alarm
 END:VTODO''');
-    expect(body, contains('$properties\n$_alarm\nEND:VTODO'));
+    expect(
+      body,
+      contains(
+        '$properties\nLAST-MODIFIED:20261201T000000Z\n$_alarm\nEND:VTODO',
+      ),
+    );
   });
 
   test(

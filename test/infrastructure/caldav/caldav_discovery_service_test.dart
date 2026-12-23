@@ -707,7 +707,10 @@ END:VCALENDAR</c:calendar-data>
     );
 
     expect(capturedRequest.method, 'PUT');
-    expect(capturedRequest.url.path, '/calendars/demo/tasks/task-1.ics');
+    expect(
+      capturedRequest.url.path,
+      matches(RegExp(r'^/calendars/demo/tasks/[0-9a-f]{64}\.ics$')),
+    );
     expect(capturedRequest.headers['if-none-match'], '*');
     expect(capturedRequest.headers['content-type'], contains('text/calendar'));
     expect(capturedRequest.body, contains('BEGIN:VTODO'));
@@ -737,10 +740,7 @@ END:VCALENDAR</c:calendar-data>
     final success = result as Success<Task>;
     expect(success.value.syncStatus, TaskSyncStatus.synced);
     expect(success.value.etag, '"etag-created"');
-    expect(
-      success.value.remoteUri,
-      Uri.parse('https://example.com/calendars/demo/tasks/task-1.ics'),
-    );
+    expect(success.value.remoteUri, capturedRequest.url);
   });
 
   test(
