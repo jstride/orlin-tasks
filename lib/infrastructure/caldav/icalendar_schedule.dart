@@ -85,6 +85,7 @@ class CalendarSchedule {
         instant,
         task.dueIsDateOnly,
         prior,
+        source,
       );
       final pending = task.pendingRepeatStart;
       final zone = retained == null
@@ -93,10 +94,11 @@ class CalendarSchedule {
               task.dueIsDateOnly,
               pending != null && prior?.tzid != null ? null : deviceZone,
               prior,
+              source,
             )
           : retained.tzid == null
           ? null
-          : resolveCalendarZone(retained.tzid!);
+          : source.resolveZone(retained.tzid!);
       final zoneId = retained?.tzid ?? zone?.name;
       if (zone != null) zones[zoneId!] = zone;
       final floating =
@@ -133,6 +135,7 @@ class CalendarSchedule {
                   prior,
                   clock,
                   task.dueIsDateOnly,
+                  source,
                   unchanged:
                       !advancing && retained != null && rule == sourceRule,
                 ) ||
@@ -175,12 +178,8 @@ class CalendarSchedule {
           '${start.substring(0, start.lastIndexOf(':'))};VALUE=DATE:${actual.value}';
     }
     final id = actual.tzid;
-    final location = id == null ? null : resolveCalendarZone(id);
-    if (id != null &&
-        location == null &&
-        !source.timezones.any((zone) => zone.tzid == id)) {
-      throw _invalid;
-    }
+    final location = id == null ? null : source.resolveZone(id);
+    if (id != null && location == null) throw _invalid;
     if (id != null && location != null) zones[id] = location;
     var normalized = repeating
         ? normalizeRuleUntil(rule, kind: actual.kind, zone: location)
@@ -242,6 +241,7 @@ ICalDateLine? _unchangedDue(
   DateTime instant,
   bool dateOnly,
   ICalDateLine? start,
+  SourceCalendarParts source,
 ) {
   if (field == null) return null;
   final date = _readDate(field.line);
@@ -252,7 +252,7 @@ ICalDateLine? _unchangedDue(
   }
   final wall = parseCalendarFields(date.value)!;
   if (date.kind == ICalDateKind.zoned) {
-    final location = resolveCalendarZone(date.tzid!);
+    final location = source.resolveZone(date.tzid!);
     if (location == null) throw _invalid;
     return importedCalendarInstant(location, wall) == instant ? date : null;
   }
@@ -283,6 +283,7 @@ tz.Location? _dueZone(
   bool dateOnly,
   tz.Location? device,
   ICalDateLine? prior,
+  SourceCalendarParts source,
 ) {
   if (dateOnly ||
       prior?.kind == ICalDateKind.utc ||
@@ -290,7 +291,10 @@ tz.Location? _dueZone(
     return null;
   }
   final named = prior?.kind == ICalDateKind.zoned;
-  final zone = device ?? (named ? resolveCalendarZone(prior!.tzid!) : null);
+  // A preserved VTIMEZONE can redefine even the device's IANA identifier.
+  // Use the same definition the receiving client will see in the object.
+  final id = device?.name ?? prior?.tzid;
+  final zone = id == null ? null : source.resolveZone(id);
   if (zone != null && calendarInstant(zone, wallClockIn(zone, due)) == due) {
     return zone;
   }
@@ -326,13 +330,14 @@ bool _excludesStart(
 bool _before(
   ICalDateLine start,
   DateTime due,
-  bool dateOnly, {
+  bool dateOnly,
+  SourceCalendarParts source, {
   required bool unchanged,
 }) {
   if (dateOnly != (start.kind == ICalDateKind.date)) return false;
   final wall = parseCalendarFields(start.value)!;
   if (start.kind != ICalDateKind.zoned) return wall.isBefore(due);
-  final zone = resolveCalendarZone(start.tzid!);
+  final zone = source.resolveZone(start.tzid!);
   if (zone == null) throw _invalid;
   final instant = calendarInstant(zone, wall);
   if (instant != null) return instant.isBefore(due);

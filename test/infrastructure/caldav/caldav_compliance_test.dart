@@ -109,6 +109,58 @@ void main() {
     expect(newYork, contains('DUE;TZID=America/New_York:20260630T230000'));
   });
 
+  test('a long timed repeat keeps its final day in Sydney winter', () async {
+    final body = await writtenBody(
+      task(
+        dueAt: DateTime.utc(2026, 6, 30, 23),
+        rrule: 'FREQ=DAILY;UNTIL=20500731',
+      ),
+      localTimeZoneId: 'Australia/Sydney',
+    );
+
+    expect(body, contains('DUE;TZID=Australia/Sydney:20260701T090000'));
+    expect(body, contains('RRULE:FREQ=DAILY;UNTIL=20500731T135959Z'));
+    expect(body, contains('RRULE:FREQ=YEARLY;BYMONTH=4;BYDAY=1SU'));
+    expect(body, contains('RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=1SU'));
+    final zone = SourceCalendarParts.parse(body)
+        .resolveZone('Australia/Sydney')!;
+    expect(
+      calendarInstant(zone, DateTime.utc(2050, 1, 5, 9)),
+      DateTime.utc(2050, 1, 4, 22),
+    );
+    expect(
+      calendarInstant(zone, DateTime.utc(2050, 7, 5, 9)),
+      DateTime.utc(2050, 7, 4, 23),
+    );
+  });
+
+  test('a new indefinite repeat after 2037 carries continuing rules', () async {
+    final body = await writtenBody(
+      task(
+        dueAt: DateTime.utc(2040, 7, 1, 8),
+        rrule: 'FREQ=DAILY',
+        reminderAt: DateTime.utc(2040, 7, 1, 7, 45),
+      ),
+      localTimeZoneId: 'Europe/London',
+    );
+
+    expect(body, contains('DTSTART;TZID=Europe/London:20400701T085959'));
+    expect(body, contains('DUE;TZID=Europe/London:20400701T090000'));
+    expect(body, contains('RRULE:FREQ=DAILY\r\n'));
+    expect(body, contains('TRIGGER;RELATED=END:-PT15M'));
+    expect(body, contains('RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\n'));
+    expect(body, contains('RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\n'));
+    final zone = SourceCalendarParts.parse(body).resolveZone('Europe/London')!;
+    expect(
+      calendarInstant(zone, DateTime.utc(2100, 1, 1, 9)),
+      DateTime.utc(2100, 1, 1, 9),
+    );
+    expect(
+      calendarInstant(zone, DateTime.utc(2100, 7, 1, 9)),
+      DateTime.utc(2100, 7, 1, 8),
+    );
+  });
+
   test('a date-only due is a DATE value', () async {
     final body = await writtenBody(
       task(dueAt: DateTime.utc(2026, 7, 3), dateOnly: true),

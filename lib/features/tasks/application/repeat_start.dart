@@ -62,24 +62,24 @@ int? positiveRepeatNumber(String? value) {
 
 const repeatWeekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
 
-ICalDateLine? _sourceStart(Task? task) {
+SourceCalendarParts? _repeatSource(Task? task) {
   final data = task?.sourceCalendarData;
   if (data == null) return null;
   try {
-    final source = SourceCalendarParts.parse(
-      data,
-      todoIndex: task?.sourceTodoIndex,
-    );
-    final line = source.dtstartLine;
-    return line == null ? null : parseDateLine(line);
+    return SourceCalendarParts.parse(data, todoIndex: task?.sourceTodoIndex);
   } on FormatException {
     return null;
   }
 }
 
+ICalDateLine? _sourceStart(SourceCalendarParts? source) {
+  final line = source?.dtstartLine;
+  return line == null ? null : parseDateLine(line);
+}
+
 /// A weekly rule with no BYDAY inherits the weekday at DTSTART.
 int? repeatStartWeekday(Task? task) {
-  final start = _sourceStart(task);
+  final start = _sourceStart(_repeatSource(task));
   return start == null
       ? null
       : parseCalendarFields(start.value.toUpperCase())?.weekday;
@@ -92,10 +92,17 @@ DateTime? repeatEndDay(String until, {Task? task}) {
   final value = until.trim().toUpperCase();
   final time = parseCalendarFields(value);
   if (time == null) return null;
-  final zoneId = value.endsWith('Z') ? _sourceStart(task)?.tzid : null;
-  final zone = zoneId == null ? null : resolveCalendarZone(zoneId);
-  final day = zone == null ? time : wallClockIn(zone, time);
-  return DateTime.utc(day.year, day.month, day.day);
+  final source = value.endsWith('Z') ? _repeatSource(task) : null;
+  final zoneId = _sourceStart(source)?.tzid;
+  if (zoneId == null) return DateTime.utc(time.year, time.month, time.day);
+  final zone = source?.resolveZone(zoneId);
+  if (zone == null) return null;
+  try {
+    final day = wallClockIn(zone, time);
+    return DateTime.utc(day.year, day.month, day.day);
+  } on FormatException {
+    return null;
+  }
 }
 
 /// A new repeat gets a calendar-day deadline in the selected display zone.

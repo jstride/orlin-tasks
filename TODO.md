@@ -9,11 +9,11 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 ## CalDAV compliance
 
 - [ ] Work through the [CalDAV compliance checklist](TODO/CALDAV-COMPLIANCE.md).
-      Phase 1, Batches 2A–2E and Batches 3A–3B passed local checks.
-      Batch 3B covers date-only alarm times and duration formatting (C15–C16).
-      Next up is Batch 3C for embedded time zones and transitions after 2037
-      (C17–C18). The [combined device checks](TODO/CALDAV-COMPLIANCE.md#repeat-compatibility)
-      still include the D02 date discrepancy in Reminders and E03–E05.
+      Phase 1, Batches 2A–2E and Batches 3A–3C passed local checks.
+      Batch 3C covers embedded time zones and transitions after 2037 (C17–C18).
+      The next open WebDAV item is C20, suspending automatic retries after
+      HTTP 507. The [combined device checks](TODO/CALDAV-COMPLIANCE.md#repeat-compatibility)
+      still include the D02 date discrepancy in Reminders and E03–E07.
 
 ## Open: device checks and store submission
 

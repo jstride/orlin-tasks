@@ -9,11 +9,13 @@ library;
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
+part 'icalendar_future_zone.dart';
+
 bool _zonesInitialized = false;
 
 /// Resolve the same calendar identifiers when reading, editing and writing.
 /// An unknown TZID must never silently become the device's local time.
-tz.Location? resolveCalendarZone(String id) {
+tz.Location? resolveCalendarZone(String id, {bool legacy = false}) {
   if (!_zonesInitialized) {
     tz_data.initializeTimeZones();
     _zonesInitialized = true;
@@ -22,7 +24,8 @@ tz.Location? resolveCalendarZone(String id) {
     'AWST' || 'W. Australia Standard Time' => 'Australia/Perth',
     _ => id.trim(),
   };
-  return tz.timeZoneDatabase.locations[name];
+  final zone = tz.timeZoneDatabase.locations[name];
+  return zone == null || legacy ? zone : _withFutureRules(zone);
 }
 
 /// Read a calendar date or timestamp without letting the device zone shift it
@@ -92,19 +95,23 @@ DateTime wallClockIn(tz.Location location, DateTime instant) {
   );
 }
 
-/// The lines of a `VTIMEZONE` for [location], covering [fromYear] to [toYear].
-///
-/// The first observance states the offset in force at the start of the window;
-/// each later one is a real transition from the zone database. Times past the
-/// database's last transition (about 2037) keep the final offset.
+/// Emit observed transitions and, where available, continuing seasonal rules.
+/// Supplying a finite [toYear] inside the table retains the explicit format.
 List<String> buildVTimezoneLines(
   tz.Location location, {
   String? tzid,
   required int fromYear,
-  int toYear = 2037,
+  int? toYear,
 }) {
+  location = _withFutureRules(location);
+  final continuation =
+      location is _SeasonalLocation &&
+          (toYear == null || toYear >= location.firstYear)
+      ? location
+      : null;
   final fromMs = DateTime.utc(fromYear).millisecondsSinceEpoch;
-  final toMs = DateTime.utc(toYear + 1).millisecondsSinceEpoch;
+  final toMs = DateTime.utc(continuation?.firstYear ?? (toYear ?? 9999) + 1)
+      .millisecondsSinceEpoch;
 
   var previous = location.timeZone(fromMs);
   final lines = <String>[
@@ -113,7 +120,7 @@ List<String> buildVTimezoneLines(
     ..._observance(
       zone: previous,
       offsetFrom: previous.offset,
-      localStart: DateTime.utc(1970),
+      localStart: DateTime.utc(fromYear < 1970 ? fromYear : 1970),
     ),
   ];
 
@@ -123,6 +130,8 @@ List<String> buildVTimezoneLines(
       continue;
     }
     final zone = location.zones[location.transitionZone[i]];
+    // Some tables end with a 32-bit boundary marker without a clock change.
+    if (toYear == null && zone == previous) continue;
     // DTSTART is the local time the change happens at, read in the offset that
     // applies *before* it (TZOFFSETFROM).
     final localStart = DateTime.fromMillisecondsSinceEpoch(
@@ -139,6 +148,21 @@ List<String> buildVTimezoneLines(
     previous = zone;
   }
 
+  if (continuation != null) {
+    final first = fromYear > continuation.firstYear
+        ? fromYear
+        : continuation.firstYear;
+    for (final change in [continuation.early, continuation.late]) {
+      lines.addAll(
+        _observance(
+          zone: change.zone,
+          offsetFrom: change.from,
+          localStart: change.wall(first),
+          rule: change.rule,
+        ),
+      );
+    }
+  }
   lines.add('END:VTIMEZONE');
   return lines;
 }
@@ -147,6 +171,7 @@ List<String> _observance({
   required tz.TimeZone zone,
   required Duration offsetFrom,
   required DateTime localStart,
+  String? rule,
 }) {
   final kind = zone.isDst ? 'DAYLIGHT' : 'STANDARD';
   return [
@@ -155,6 +180,7 @@ List<String> _observance({
     'TZOFFSETFROM:${_formatUtcOffset(offsetFrom)}',
     'TZOFFSETTO:${_formatUtcOffset(zone.offset)}',
     'TZNAME:${zone.abbreviation}',
+    if (rule != null) 'RRULE:FREQ=YEARLY;$rule',
     'END:$kind',
   ];
 }

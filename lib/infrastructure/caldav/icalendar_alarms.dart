@@ -5,6 +5,7 @@ part of 'caldav_discovery_service.dart';
 DateTime? calDavReminderFromSource(
   SourceCalendarParts source, {
   bool legacy = false,
+  bool legacyZones = false,
   String? localTimeZoneId,
   Duration dayShift = Duration.zero,
 }) {
@@ -23,7 +24,9 @@ DateTime? calDavReminderFromSource(
   }
   return _parseCalDavReminderAt(
     properties,
+    source: source,
     legacy: legacy,
+    legacyZones: legacyZones,
     localTimeZoneId: legacy ? null : localTimeZoneId,
     dayShift: dayShift,
   );
@@ -46,6 +49,7 @@ bool hasResolvableCalDavRelativeReminder(
         parseCalDavDuration(trigger.value) != null &&
         _parseCalDavReminderAt(
               properties,
+              source: source,
               localTimeZoneId: detectDeviceTimeZoneId(),
             ) !=
             null;
@@ -56,7 +60,9 @@ bool hasResolvableCalDavRelativeReminder(
 
 DateTime? _parseCalDavReminderAt(
   Map<String, ICalContentLine> properties, {
+  required SourceCalendarParts source,
   bool legacy = false,
+  bool legacyZones = false,
   required String? localTimeZoneId,
   Duration dayShift = Duration.zero,
 }) {
@@ -65,7 +71,11 @@ DateTime? _parseCalDavReminderAt(
     return null;
   }
 
-  final absoluteTrigger = _parseCalDavICalendarDate(trigger);
+  final absoluteTrigger = _parseCalDavICalendarDate(
+    trigger,
+    source: source,
+    legacyZones: legacyZones,
+  );
   if (absoluteTrigger != null) {
     return absoluteTrigger;
   }
@@ -91,16 +101,15 @@ DateTime? _parseCalDavReminderAt(
     );
   }
 
-  final start = _parseCalDavICalendarDate(field);
+  final start = _parseCalDavICalendarDate(
+    field,
+    source: source,
+    legacyZones: legacyZones,
+  );
   final offset = CalendarDuration.tryParse(trigger.rawValue);
   if (start == null || offset == null) return null;
-  final zoneId = field.parameter('TZID');
-  final zone = zoneId == null ? null : resolveCalendarZone(zoneId);
-  final floating = zoneId == null && !field.rawValue.endsWith('Z');
-  DateTime? add(DateTime anchor, CalendarDuration duration) {
-    if (duration.days != 0 && zoneId != null && zone == null) return null;
-    return duration.addTo(anchor, zone: zone, floating: floating);
-  }
+  DateTime? add(DateTime anchor, CalendarDuration duration) =>
+      duration.addToTimed(anchor, field, source, legacyZones: legacyZones);
 
   var anchor = start;
   if (durationValue != null) {
@@ -145,6 +154,7 @@ extension _AlarmWriter on HttpCalDavDiscoveryService {
     final localTimeZoneId = _resolvedLocalTimeZoneId;
     final previous = _parseCalDavReminderAt(
       original,
+      source: source,
       localTimeZoneId: localTimeZoneId,
     );
     final lines = <String>[];
@@ -168,10 +178,11 @@ extension _AlarmWriter on HttpCalDavDiscoveryService {
               parseCalDavDuration(candidate.rawValue) == null)) {
         throw _unresolvedAlarm;
       }
-      final next = _parseCalDavReminderAt({
-        ...dates,
-        'TRIGGER': candidate,
-      }, localTimeZoneId: localTimeZoneId);
+      final next = _parseCalDavReminderAt(
+        {...dates, 'TRIGGER': candidate},
+        source: source,
+        localTimeZoneId: localTimeZoneId,
+      );
       String replacement = candidate.line;
       if (selected && reminder != null && !_sameInstant(reminder, next)) {
         // A deliberate change supersedes the old reminder. An unchanged
@@ -191,6 +202,7 @@ extension _AlarmWriter on HttpCalDavDiscoveryService {
         final instant = _originalAlarmInstant(
           candidate,
           original,
+          source,
           localTimeZoneId,
         );
         replacement = _absoluteTrigger(candidate, instant);
@@ -233,6 +245,7 @@ bool _hasAnchor(ICalContentLine field, Map<String, ICalContentLine> dates) =>
 DateTime _originalAlarmInstant(
   ICalContentLine trigger,
   Map<String, ICalContentLine> original,
+  SourceCalendarParts source,
   String? localTimeZoneId,
 ) {
   final end = trigger.parameter('RELATED')?.toUpperCase() == 'END';
@@ -243,13 +256,14 @@ DateTime _originalAlarmInstant(
   if (anchor == null ||
       parseCalendarFields(anchor.rawValue) == null ||
       anchor.hasRepeatedParameter('TZID') ||
-      (zone != null && resolveCalendarZone(zone) == null)) {
+      (zone != null && source.resolveZone(zone) == null)) {
     throw _unresolvedAlarm;
   }
-  return _parseCalDavReminderAt({
-        ...original,
-        'TRIGGER': trigger,
-      }, localTimeZoneId: localTimeZoneId) ??
+  return _parseCalDavReminderAt(
+        {...original, 'TRIGGER': trigger},
+        source: source,
+        localTimeZoneId: localTimeZoneId,
+      ) ??
       (throw _unresolvedAlarm);
 }
 

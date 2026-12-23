@@ -72,6 +72,28 @@ class CalendarDuration {
         : CalendarDuration._(nominalDays, duration);
   }
 
+  /// Resolve a timed alarm in its anchor's calendar, including on later
+  /// occurrences when a nominal day may have a different length.
+  DateTime? addToTimed(
+    DateTime anchor,
+    ICalContentLine field,
+    SourceCalendarParts source, {
+    bool legacyZones = false,
+  }) {
+    final id = field.parameter('TZID');
+    final zone = id == null
+        ? null
+        : legacyZones
+        ? resolveCalendarZone(id, legacy: true)
+        : source.resolveZone(id);
+    if (days != 0 && id != null && zone == null) return null;
+    return addTo(
+      anchor,
+      zone: zone,
+      floating: id == null && !field.rawValue.endsWith('Z'),
+    );
+  }
+
   DateTime? addTo(DateTime anchor, {tz.Location? zone, bool floating = false}) {
     try {
       if (days == 0) return anchor.add(total);

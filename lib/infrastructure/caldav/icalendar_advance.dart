@@ -35,7 +35,7 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
   final rule = schedule.rule;
   if (start == null || rule == null) throw _unsafe;
   final wall = parseCalendarFields(start.value) ?? (throw _unsafe);
-  final location = start.tzid == null ? null : resolveCalendarZone(start.tzid!);
+  final location = start.tzid == null ? null : source.resolveZone(start.tzid!);
 
   DateTime instant(DateTime fields) {
     switch (start.kind) {
@@ -77,7 +77,7 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
     throw _unsafe;
   }
   var nextReminder = task.reminderAt?.add(delta);
-  final line = source.reminderTriggerLine;
+  final line = schedule.repairedTrigger ?? source.reminderTriggerLine;
   if (start.kind == ICalDateKind.date && line != null && nextReminder != null) {
     // For a relative DATE alarm calculate each midnight independently.
     // Keep the usual shift for a reminder the user has since replaced.
@@ -101,6 +101,21 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
       );
       if (at(day) == task.reminderAt) {
         nextReminder = at(day.add(delta)) ?? (throw _unsafe);
+      }
+    }
+  } else if (line != null &&
+      due != null &&
+      nextDue != null &&
+      nextReminder != null) {
+    final trigger = parseContentLine(line)!;
+    final offset = CalendarDuration.tryParse(trigger.rawValue);
+    if (trigger.parameter('RELATED')?.toUpperCase() == 'END' &&
+        offset != null &&
+        offset.days != 0) {
+      final field = parseContentLine(schedule.due!)!;
+      if (offset.addToTimed(due, field, source) == task.reminderAt) {
+        nextReminder =
+            offset.addToTimed(nextDue, field, source) ?? (throw _unsafe);
       }
     }
   }

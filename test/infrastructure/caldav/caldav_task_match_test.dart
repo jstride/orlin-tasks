@@ -3,6 +3,7 @@ import 'package:orlin_tasks/features/tasks/domain/completed_occurrence_uid.dart'
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 
 void main() {
   final now = DateTime.utc(2026, 12, 17);
@@ -235,5 +236,63 @@ void main() {
       ),
       isFalse,
     );
+  });
+
+  test('a matching advance cannot discard a redefined IANA zone', () {
+    const zone =
+        'BEGIN:VTIMEZONE\r\nTZID:Australia/Sydney\r\nBEGIN:STANDARD\r\n'
+        'DTSTART:19700101T000000\r\nTZOFFSETFROM:+1100\r\n'
+        'TZOFFSETTO:+1100\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n';
+    Task daily(Task task, int day) => task.copyWith(
+      status: TaskStatus.needsAction,
+      clearCompletedAt: true,
+      recurrenceRule: 'FREQ=DAILY',
+      dueAt: DateTime.utc(2026, 12, 17, 22),
+      sourceCalendarData: data.replaceFirst(
+        'END:VTODO',
+        'DTSTART;TZID=Australia/Sydney:202612${day}T085900\r\n'
+            'DUE;TZID=Australia/Sydney:202612${day}T090000\r\n'
+            'RRULE:FREQ=DAILY\r\nEND:VTODO',
+      ),
+    );
+    final previous = daily(draft, 17);
+    final advancing = previous.copyWith(
+      pendingRepeatStart: DateTime.utc(2026, 12, 17, 21, 59),
+      sourceCalendarData: previous.sourceCalendarData!.replaceFirst(
+        'BEGIN:VTODO',
+        '${zone}BEGIN:VTODO',
+      ),
+    );
+    expect(serverHasTaskUpdate(daily(server, 18), advancing), isFalse);
+    final generated = buildVTimezoneLines(
+      resolveCalendarZone('Australia/Sydney')!,
+      fromYear: 2025,
+    ).join('\r\n');
+    final named = advancing.copyWith(
+      sourceCalendarData: advancing.sourceCalendarData!.replaceFirst(
+        zone,
+        '$generated\r\n',
+      ),
+    );
+    expect(serverHasTaskUpdate(daily(server, 18), named), isTrue);
+  });
+
+  test('a nominal day and 24 hours only coincide outside a clock change', () {
+    Task series(String offset) => server.copyWith(
+      status: TaskStatus.needsAction,
+      clearCompletedAt: true,
+      recurrenceRule: 'FREQ=DAILY',
+      dueAt: DateTime.utc(2026, 12, 17, 22),
+      reminderAt: DateTime.utc(2026, 12, 16, 22),
+      sourceCalendarData: data.replaceFirst(
+        'END:VTODO',
+        'DTSTART;TZID=Australia/Sydney:20261218T085900\r\n'
+            'DUE;TZID=Australia/Sydney:20261218T090000\r\n'
+            'RRULE:FREQ=DAILY\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n'
+            'TRIGGER;RELATED=END:$offset\r\nEND:VALARM\r\nEND:VTODO',
+      ),
+    );
+    expect(sameUploadedSchedule(series('-P1D'), series('-P1D')), isTrue);
+    expect(sameUploadedSchedule(series('-P1D'), series('-PT24H')), isFalse);
   });
 }

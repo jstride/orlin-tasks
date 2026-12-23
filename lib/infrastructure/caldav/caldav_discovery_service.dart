@@ -259,12 +259,20 @@ Task _restoreLegacyFields(Task task, Task verified) {
       : null;
   final index = task.sourceTodoIndex;
   final reminder = task.reminderAt;
-  if (reminder != null &&
-      reminder != verified.reminderAt &&
-      (index == null || index == verified.sourceTodoIndex)) {
+  if (index == null || index == verified.sourceTodoIndex) {
     final source = SourceCalendarParts.parse(data, todoIndex: index);
-    if (calDavReminderFromSource(source, legacy: true) == reminder ||
-        calDavReminderFromSource(source) == reminder) {
+    if (!task.dueIsDateOnly &&
+        task.dueAt != null &&
+        verified.dueAt != null &&
+        task.dueAt != verified.dueAt &&
+        calDavDueFromSource(source, legacyZones: true) == task.dueAt) {
+      task = task.copyWith(dueAt: verified.dueAt);
+    }
+    if (reminder != null &&
+        reminder != verified.reminderAt &&
+        (calDavReminderFromSource(source, legacy: true, legacyZones: true) ==
+                reminder ||
+            calDavReminderFromSource(source, legacyZones: true) == reminder)) {
       return task.copyWith(
         status: status,
         reminderAt: verified.reminderAt,
@@ -380,10 +388,11 @@ Task _parseTaskFromCalendarData({
       status:
           calendarTaskStatus(properties['STATUS']?.value) ??
           TaskStatus.needsAction,
-      dueAt: _parseCalDavICalendarDate(properties['DUE']),
+      dueAt: _parseCalDavICalendarDate(properties['DUE'], source: source),
       dueIsDateOnly: _isCalDavDateOnly(properties['DUE']),
       reminderAt: _parseCalDavReminderAt(
         properties,
+        source: source,
         localTimeZoneId: localTimeZoneId,
       ),
       recurrenceRule: properties['RRULE']?.rawValue,
@@ -448,7 +457,22 @@ bool _isCalDavDateOnly(ICalContentLine? property) {
   return RegExp(r'^\d{8}$').hasMatch(value);
 }
 
-DateTime? _parseCalDavICalendarDate(ICalContentLine? property) {
+/// The previous parser used IANA, then the host clock, for every TZID.
+/// Reproduce that only to identify unchanged cached values during repair.
+DateTime? calDavDueFromSource(
+  SourceCalendarParts source, {
+  bool legacyZones = false,
+}) => _parseCalDavICalendarDate(
+  _parseTaskProperties(source)['DUE'],
+  source: source,
+  legacyZones: legacyZones,
+);
+
+DateTime? _parseCalDavICalendarDate(
+  ICalContentLine? property, {
+  SourceCalendarParts? source,
+  bool legacyZones = false,
+}) {
   final value = property?.value;
   if (value == null || value.isEmpty) {
     return null;
@@ -487,44 +511,22 @@ DateTime? _parseCalDavICalendarDate(ICalContentLine? property) {
 
     final timeZoneId = property?.parameter('TZID');
     if (timeZoneId != null && timeZoneId.trim().isNotEmpty) {
-      return _parseCalDavDateTimeInTimeZone(
-            timeZoneId: timeZoneId,
-            year: year,
-            month: month,
-            day: day,
-            hour: hour,
-            minute: minute,
-            second: second,
-          ) ??
-          DateTime(year, month, day, hour, minute, second).toUtc();
+      final location = legacyZones || source == null
+          ? resolveCalendarZone(timeZoneId, legacy: legacyZones)
+          : source.resolveZone(timeZoneId);
+      if (location != null) {
+        return importedCalendarInstant(
+          location,
+          DateTime.utc(year, month, day, hour, minute, second),
+        );
+      }
+      if (!legacyZones) return null;
     }
 
     return DateTime(year, month, day, hour, minute, second).toUtc();
   }
 
   return DateTime.tryParse(value)?.toUtc();
-}
-
-
-DateTime? _parseCalDavDateTimeInTimeZone({
-  required String timeZoneId,
-  required int year,
-  required int month,
-  required int day,
-  required int hour,
-  required int minute,
-  required int second,
-}) {
-  try {
-    final location = resolveCalendarZone(timeZoneId);
-    if (location == null) return null;
-    return importedCalendarInstant(
-      location,
-      DateTime.utc(year, month, day, hour, minute, second),
-    );
-  } on Object {
-    return null;
-  }
 }
 
 int? _parseCalDavPriority(String? value) {
@@ -1768,13 +1770,6 @@ class HttpCalDavDiscoveryService
           : null,
     );
     final CalendarSchedule schedule;
-    // An unreadable deadline looks empty in the editor. Do not interpret
-    // a title edit as permission to remove that field.
-    if (task.dueAt == null &&
-        sourceProperties.containsKey('DUE') &&
-        _parseCalDavICalendarDate(sourceProperties['DUE']) == null) {
-      return const Failure(invalidTaskSchedule);
-    }
     try {
       schedule = CalendarSchedule.forTask(
         task,
@@ -1792,6 +1787,14 @@ class HttpCalDavDiscoveryService
       children = _childComponentLines(task, source, sourceProperties, schedule);
     } on FormatException {
       return const Failure(invalidTaskAlarm);
+    }
+    // An unreadable deadline looks empty in the editor. Do not interpret
+    // a title edit as permission to remove that field.
+    if (task.dueAt == null &&
+        sourceProperties.containsKey('DUE') &&
+        _parseCalDavICalendarDate(sourceProperties['DUE'], source: source) ==
+            null) {
+      return const Failure(invalidTaskSchedule);
     }
     final lines = <String>[
       'BEGIN:VCALENDAR',

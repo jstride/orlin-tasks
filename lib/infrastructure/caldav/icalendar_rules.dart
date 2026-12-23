@@ -9,6 +9,8 @@ import 'dart:convert';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+part 'icalendar_observances.dart';
+
 // RFC 5545 §3.1 allows horizontal tab. CR and LF are permitted in user
 // input only until encoded as TEXT or parameter value escapes.
 final _forbiddenControls = RegExp(r'[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]');
@@ -484,7 +486,7 @@ String _untilFor(String raw, ICalDateKind kind, tz.Location? zone) {
 /// A single CalDAV resource can hold the master and any number of overrides
 /// in any order, or just overrides (RFC 4791 §4.1).
 class SourceCalendarParts {
-  const SourceCalendarParts._({
+  SourceCalendarParts._({
     required this.calendarProperties,
     required this._unsupportedComponents,
     required this.timezones,
@@ -525,11 +527,26 @@ class SourceCalendarParts {
     final selected = todos.isEmpty ? null : todos[selectedIndex];
 
     final timezones = <({String tzid, List<String> lines})>[];
+    final start = selected?.property('DTSTART');
+    final ownSeriesZone =
+        start != null &&
+            selected?.property('RRULE') != null &&
+            calendar?.properties.contains('PRODID:-//Orlin//Orlin Tasks//EN') ==
+                true
+        ? parseDateLine(start)?.tzid
+        : null;
     for (final zone in components.where((c) => c.name == 'VTIMEZONE')) {
       final tzidLine = zone.property('TZID');
       final tzid = tzidLine == null ? null : parseContentLine(tzidLine)?.value;
       if (tzid != null) {
-        timezones.add((tzid: tzid.trim(), lines: zone.copyLines(lines)));
+        final id = tzid.trim();
+        final original = zone.copyLines(lines);
+        timezones.add((
+          tzid: id,
+          lines: ownSeriesZone == id
+              ? _extendLegacyTable(id, original)
+              : original,
+        ));
       }
     }
 
@@ -564,7 +581,7 @@ class SourceCalendarParts {
       todosAfter: after,
       properties: selected?.properties ?? const [],
       children: children,
-      dtstartLine: selected?.property('DTSTART'),
+      dtstartLine: start,
       reminderTriggerLine: trigger,
       reminderChildIndex: reminderIndex,
     );
@@ -599,6 +616,23 @@ class SourceCalendarParts {
   }
 
   final List<({String tzid, List<String> lines})> timezones;
+
+  // A TZID has meaning within this VCALENDAR. Never install a server's
+  // definition in the shared IANA database or reuse it for another resource.
+  final _locations = <String, tz.Location?>{};
+
+  tz.Location? resolveZone(String id) => _locations.putIfAbsent(id, () {
+    final matches = timezones.where((zone) => zone.tzid == id);
+    if (matches.isEmpty) return resolveCalendarZone(id);
+    final definition = matches.singleOrNull;
+    if (definition == null) return null;
+    try {
+      return _embeddedZone(id, definition.lines);
+    } on FormatException {
+      // Ambiguous or unsupported definitions cannot safely anchor an edit.
+      return null;
+    }
+  });
 
   /// Zero-based position among the resource's VTODO components only.
   final int todoIndex;

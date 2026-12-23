@@ -178,7 +178,7 @@ CREATE TABLE IF NOT EXISTS app_preferences (
       "TEXT NOT NULL DEFAULT 'synced'",
     );
     _addColumnIfMissing('accounts', 'is_enabled', 'INTEGER NOT NULL DEFAULT 1');
-    if (_database.userVersion > 6) return;
+    if (_database.userVersion > 7) return;
     _scopeRemoteIdsToAccounts();
     _repairCachedTasks(localTimeZoneId);
   }
@@ -188,21 +188,19 @@ CREATE TABLE IF NOT EXISTS app_preferences (
   void _repairCachedTasks(String zone) {
     final version = _database.userVersion;
     var previousZone = 'UTC';
-    if (version == 6) {
+    if (version >= 6) {
       final marker = _database.select('SELECT zone_id FROM caldav_alarm_zone');
       previousZone = marker.single['zone_id'] as String;
-      if (previousZone == zone) return;
+      if (version == 7 && previousZone == zone) return;
     }
     _database.execute('BEGIN IMMEDIATE');
     try {
       if (version == 2) repairCalDavDescriptions(_database);
-      if (version < 5 || previousZone != zone) {
-        _repairedReminderIds = repairCalDavCache(
-          _database,
-          previousZone: previousZone,
-          currentZone: zone,
-        );
-      }
+      _repairedReminderIds = repairCalDavCache(
+        _database,
+        previousZone: previousZone,
+        currentZone: zone,
+      );
       _database
         ..execute('''
 CREATE TABLE IF NOT EXISTS caldav_alarm_zone (
@@ -213,7 +211,7 @@ CREATE TABLE IF NOT EXISTS caldav_alarm_zone (
         ..execute('INSERT OR REPLACE INTO caldav_alarm_zone VALUES (1, ?)', [
           zone,
         ])
-        ..userVersion = 6
+        ..userVersion = 7
         ..execute('COMMIT');
     } on Object {
       _database.execute('ROLLBACK');

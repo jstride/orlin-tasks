@@ -123,4 +123,21 @@ void main() {
       DateTime.utc(2026, 12, 25),
     );
   });
+
+  test('the repeat end day uses the start’s embedded calendar zone', () {
+    final base = withStart('DTSTART;TZID=Test/West:20261217T120000');
+    final task = base.copyWith(
+      sourceTodoIndex: base.sourceTodoIndex,
+      sourceCalendarData: base.sourceCalendarData!.replaceFirst(
+        'END:VCALENDAR',
+        'BEGIN:VTIMEZONE\r\nTZID:Test/West\r\nBEGIN:STANDARD\r\n'
+            'DTSTART:19700101T000000\r\nTZOFFSETFROM:-0330\r\n'
+            'TZOFFSETTO:-0330\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nEND:VCALENDAR',
+      ),
+    );
+    expect(
+      repeatEndDay('20261225T030000Z', task: task),
+      DateTime.utc(2026, 12, 24),
+    );
+  });
 }

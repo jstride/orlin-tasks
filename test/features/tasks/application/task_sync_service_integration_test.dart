@@ -1105,9 +1105,17 @@ void main() {
     );
   }
 
-  for (final operation in ['create', 'PUT', 'legacy PUT']) {
+  for (final operation in [
+    'create',
+    'PUT',
+    'legacy PUT',
+    'legacy PUT with a deadline edit',
+  ]) {
     final create = operation == 'create';
-    final legacy = operation == 'legacy PUT';
+    final legacy = operation.startsWith('legacy PUT');
+    final changeDue = operation == 'legacy PUT with a deadline edit';
+    const deadline = 'DUE;TZID=Australia/Sydney:20450719T090000';
+    final expectedDue = DateTime.utc(2045, 7, 18, changeDue ? 21 : 23);
     test('a newer edit stays queued while a $operation finishes on the server', () async {
       final fixture = await demoAccount();
       final repository = harness.taskRepository;
@@ -1131,6 +1139,7 @@ void main() {
             status: legacy ? 'PENDING' : 'NEEDS-ACTION',
             customProperties: [
               if (legacy) ...[
+                deadline,
                 'BEGIN:VALARM',
                 'ACTION:AUDIO',
                 'TRIGGER;VALUE=DATE-TIME:20261219T090000Z',
@@ -1148,8 +1157,10 @@ void main() {
           ),
         );
         if (legacy) {
+          // The old zone table kept Sydney on summer time past 2037.
           harness.database.raw.execute(
             "UPDATE tasks SET source_calendar_data=NULL, status='needsAction', "
+            "due_at='2045-07-18T22:00:00.000Z', "
             "reminder_at='2026-12-19T09:00:00.000Z'",
           );
         }
@@ -1164,7 +1175,11 @@ void main() {
             );
             // Also exercise two edits with the same timestamp.
             await repository.updateTask(
-              pending.copyWith(title: 'Later', description: 'New local notes'),
+              pending.copyWith(
+                title: 'Later',
+                description: 'New local notes',
+                dueAt: changeDue ? expectedDue : null,
+              ),
             );
           }),
         ),
@@ -1181,6 +1196,8 @@ void main() {
       expect(edited.sourceCalendarData, contains('SUMMARY:Submitted'));
       if (legacy) {
         expect(edited.status, TaskStatus.pending);
+        expect(stored.calendarData, contains(deadline));
+        expect(edited.dueAt, expectedDue);
         expect(edited.reminderAt, isNull);
         expect(stored.calendarData, isNot(contains('ACTION:DISPLAY')));
       }
@@ -1201,6 +1218,8 @@ void main() {
         expect(data, contains('STATUS:PENDING'));
         expect(data, contains('ACTION:AUDIO'));
         expect(data, isNot(contains('ACTION:DISPLAY')));
+        if (!changeDue) expect(data, contains(deadline));
+        expect(_singleTask(await repository.loadTasks()).dueAt, expectedDue);
       }
       expect(
         _singleTask(await repository.loadTasks()).syncStatus,

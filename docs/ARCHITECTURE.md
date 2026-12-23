@@ -193,6 +193,15 @@ or upload. It preserves cleared reminders, overrides and pending deletions.
 For a queued repeat advance from version 5 or later, the start and due date
 must both have moved by the same number of whole days.
 
+Cache version 7 re-reads timed deadlines and reminders from saved calendar
+data in batches of 128 rows. The migration checks the UID and component,
+then changes only instants that match the previous interpretation. It
+leaves deleted tasks, pending timed advances and locally edited values
+alone. It also checks saved conflict drafts. The original calendar, ETag
+and queue state stay intact. No upload is scheduled by the migration.
+If the source was missing, a matching strong ETag on a later recovery GET
+allows the same repair without overwriting newer edits.
+
 After a cache repair, notification startup updates pending alerts only
 when both the notification ID and task payload match. It leaves delivered
 notifications alone. The usual budget refresh handles any additional alerts.
@@ -822,15 +831,42 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   across daylight saving. The writer retains supplied zone definitions and
   adds missing known definitions for both the start and deadline. Existing
   UTC and floating starts keep their corresponding deadline forms.
-- **Zone must be one the database knows.** Dart does not expose the device's
-  IANA id, so `device_time_zone.dart` infers it in pure Dart (no plugin): the
-  zones whose UTC offsets match the device's over the next few years, daylight
-  saving included. Zones with the same rules give the same times; the device's
-  own zone name (`W. Australia Standard Time` from `windows_time_zones.dart`, or
-  an abbreviation such as `AWST`) only picks the right city among them (Perth
-  rather than Hong Kong, both UTC+8). If no zone can be resolved, or the device
-  is on UTC, timed dues are written as UTC (`DUE:…Z`) instead of with an invalid
-  `TZID`. The zone is read once per run; a device zone change needs a restart.
+- **Resolve a time zone within its calendar.** A matching `VTIMEZONE` takes
+  precedence even when its ID names a known city. Each resource has its own
+  [resolver](../lib/infrastructure/caldav/icalendar_observances.dart).
+  It reads STANDARD and DAYLIGHT changes from local DTSTART, RDATE and
+  supported YEARLY rules, applying TZOFFSETFROM before each change and
+  TZOFFSETTO afterwards. Orlin never contacts a TZURL. Only a missing
+  definition allows a lookup by name in the bundled time-zone data.
+  An unknown ID or an ambiguous or unsupported definition leaves the instant
+  unresolved. Orlin keeps the source and blocks writes that would silently
+  erase a deadline or change an alarm.
+- **Use the same clock throughout a series.** On import a repeated time
+  means the first occurrence and a missing time uses the preceding offset
+  ([RFC 5545 §3.3.5](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.5)).
+  New values must round-trip. Repeat end dates use the start's zone.
+  Imported day and week alarm offsets follow the anchor's calendar across
+  clock changes, so a day before 09:00 can differ from 24 hours before it.
+  A concurrent advance may omit a generated definition only when the
+  original matches the named zone's generated component in full.
+- **Keep seasonal transitions beyond the bundled table.** The
+  [zone writer](../lib/infrastructure/caldav/icalendar_timezone.dart) emits
+  explicit transitions followed by annual observances for stable seasons
+  ([RFC 5545 §3.6.5](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.6.5)).
+  The [continuation rules](../lib/infrastructure/caldav/icalendar_future_zone.dart)
+  require twelve consecutive years of matching seasonal changes covering
+  all seven positions in the weekday window. Explicit exceptions remain
+  in the table. Fixed zones and unmatched patterns keep their final offset.
+  Local lookup and outgoing calendars use the same projection, which
+  assumes current seasonal rules continue. Future legislation can change it.
+  Orlin extends a legacy table only for an Orlin series whose start zone
+  exactly matches the old generated table through 2037, including at least
+  one change. The next ordinary write carries the extended definition.
+- **Choose a device zone for new deadlines.** `device_time_zone.dart` matches
+  device offsets over the next few years, including seasonal changes.
+  The system name or abbreviation helps choose among matches, for example
+  `W. Australia Standard Time` or `AWST` for Perth. Unknown and UTC device
+  zones produce UTC deadlines. Restart after a device zone change.
 - **A new reminder is an offset from a timed due.** Written as
   `TRIGGER;RELATED=END:-PT15M` (`PT0S` at the due time), which Thunderbird,
   Betterbird and Apple Reminders show as "at due time" / "15 minutes before"

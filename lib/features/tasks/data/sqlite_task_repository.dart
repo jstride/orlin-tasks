@@ -687,12 +687,21 @@ INSERT INTO task_move_copies (
           current.status == submitted.status &&
           (uploaded.status == TaskStatus.pending ||
               uploaded.status == TaskStatus.failed);
+      final restoreDue =
+          submitted.dueAt != null &&
+          !submitted.dueIsDateOnly &&
+          current.dueAt == submitted.dueAt &&
+          !current.dueIsDateOnly &&
+          uploaded.dueAt != null &&
+          !uploaded.dueIsDateOnly &&
+          uploaded.dueAt != submitted.dueAt;
       final restoreReminder =
           submitted.reminderAt != null &&
           current.reminderAt == submitted.reminderAt &&
           uploaded.reminderAt != submitted.reminderAt;
       current = current.copyWith(
         status: restoreStatus ? uploaded.status : null,
+        dueAt: restoreDue ? uploaded.dueAt : null,
         reminderAt: restoreReminder ? uploaded.reminderAt : null,
         clearReminderAt: restoreReminder && uploaded.reminderAt == null,
       );

@@ -88,7 +88,7 @@ bool _retainsExtras(
 ) {
   // Reminders can advance the same series with just its named TZID.
   // _sameAdvance verifies both dates and their zone IDs. Allow an
-  // omitted definition only for that zone on a concurrent advance.
+  // omitted definition only for a generated zone on a concurrent advance.
   final start = after.dtstartLine;
   final advancedZone = task.pendingRepeatStart != null && start != null
       ? parseDateLine(start)?.tzid
@@ -118,7 +118,8 @@ bool _retainsExtras(
     }
     for (final zone in source.timezones) {
       if (zone.tzid == advancedZone &&
-          !after.timezones.any((other) => other.tzid == zone.tzid)) {
+          !after.timezones.any((other) => other.tzid == zone.tzid) &&
+          isGeneratedCalendarZone(zone.tzid, zone.lines)) {
         continue;
       }
       yield zone.lines.join('\n');
@@ -204,14 +205,34 @@ bool _sameAdvance(
   // An absolute trigger may fire at the expected time once, but will not
   // repeat. A timed advance must retain the offset from each deadline.
   final trigger = alarm == null ? null : parseContentLine(alarm);
-  return trigger != null &&
-      draft.dueAt != null &&
-      !trigger.hasRepeatedParameter('RELATED') &&
-      !trigger.hasRepeatedParameter('VALUE') &&
-      (trigger.parameter('VALUE') ?? 'DURATION').toUpperCase() == 'DURATION' &&
-      trigger.parameter('RELATED')?.toUpperCase() == 'END' &&
-      parseCalDavDuration(trigger.rawValue) ==
-          draft.reminderAt!.difference(draft.dueAt!);
+  if (trigger == null ||
+      due == null ||
+      draft.dueAt == null ||
+      trigger.hasRepeatedParameter('RELATED') ||
+      trigger.hasRepeatedParameter('VALUE') ||
+      (trigger.parameter('VALUE') ?? 'DURATION').toUpperCase() != 'DURATION' ||
+      trigger.parameter('RELATED')?.toUpperCase() != 'END') {
+    return false;
+  }
+  final offset = CalendarDuration.tryParse(trigger.rawValue);
+  final field = parseContentLine(due)!;
+  if (offset == null ||
+      offset.addToTimed(draft.dueAt!, field, actual) != draft.reminderAt) {
+    return false;
+  }
+  // A server can replace -P1D with -PT24H and still agree on this
+  // occurrence. Preserve the calendar units of a retained END alarm.
+  // A new or deliberately replaced timed alarm uses elapsed time only.
+  final prior = expected.repairedTrigger ?? original.reminderTriggerLine;
+  final previous = prior == null ? null : parseContentLine(prior);
+  if (previous?.parameter('RELATED')?.toUpperCase() == 'END') {
+    final saved = CalendarDuration.tryParse(previous!.rawValue);
+    if (saved != null &&
+        saved.addToTimed(draft.dueAt!, field, original) == draft.reminderAt) {
+      return saved.days == offset.days;
+    }
+  }
+  return offset.days == 0;
 }
 
 bool _sameDate(String? left, String? right) {

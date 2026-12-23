@@ -26,8 +26,8 @@ Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
 R20 following the [completion checks](#repeat-compatibility). Batch 2D
 covers C11 and C12. Batch 2E covers R09–R11 and R16. Batch 3A covers
-C13 and C14. Batch 3B covers C15 and C16. Batch 3C will cover C17 and C18.
-Run the remaining R20 device checks with E03–E05 in [verification](#verification).
+C13 and C14. Batch 3B covers C15 and C16. Batch 3C covers C17 and C18.
+Run the remaining R20 device checks with E03–E07 in [verification](#verification).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -172,16 +172,26 @@ at the review baseline unless a different file is named.
       cover both signs and zero. [Import tests](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
       retain support for `PT80172S`.
       [RFC 5545 §3.3.6](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.6).
-- [ ] **C17 — Use embedded VTIMEZONE definitions.** Unknown zone IDs currently
-      fall back to the device clock. Read a custom zone with a different
-      offset, test ambiguous and missing local times across a transition and
-      verify the original instant on a second client. Lines 325–339, 491–520.
+- [x] **C17 — Use embedded VTIMEZONE definitions.** The
+      [calendar resolver](../lib/infrastructure/caldav/icalendar_observances.dart)
+      uses the resource's own offsets and transition rules. A missing or
+      unsupported zone no longer silently takes the device offset.
+      [Loopback tests](../test/infrastructure/caldav/icalendar_embedded_zone_test.dart)
+      cover a second Orlin client, offset overrides, missing and repeated
+      hours, RDATE, finite observances and reminders across clock changes.
+      [Cache tests](../test/infrastructure/local_database/caldav_description_repair_test.dart)
+      cover existing deadlines, reminders and pending edits. E06 remains
+      open for an independent client.
       [RFC 5545 §3.2.19](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.2.19)
       and [§3.3.5](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.5).
-- [ ] **C18 — Cover the full recurrence lifetime.** The
-      [zone writer](../lib/infrastructure/caldav/icalendar_timezone.dart#L41)
-      stops transitions in 2037. Verify summer and winter offsets after 2037
-      for long and indefinite repeats, including continuing observance rules.
+- [x] **C18 — Cover the full recurrence lifetime.** The
+      [zone writer](../lib/infrastructure/caldav/icalendar_timezone.dart)
+      adds annual observances after the explicit transitions for stable
+      seasonal patterns. [Write tests](../test/infrastructure/caldav/caldav_compliance_test.dart)
+      cover both long and indefinite repeats. [Read-back tests](../test/infrastructure/caldav/icalendar_future_zone_test.dart)
+      verify summer and winter offsets under an unfamiliar ID through 2400.
+      Future offsets assume present seasonal rules continue. E07 remains
+      open for independent verification.
       [RFC 5545 §3.6.5](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.6.5).
 
 ### P1 and P2 — WebDAV and client capabilities
@@ -472,6 +482,13 @@ live CalDAV check. Local checks cover Perth midnight, both Sydney clock
 changes, cached reminders after a restart, offline completion and duration
 formatting. E05 remains open for device delivery.
 
+**Batch 3C · 23 December 2026** — `flutter analyze --no-pub` found no
+issues. `flutter test --no-pub` passed 968 tests and skipped the opt-in
+live CalDAV check. Local checks cover embedded definitions, concurrent
+advances, nominal day alarms, the repeat end day, cache version 7 and
+outgoing transitions beyond 2037. E06 and E07 remain open for external
+clients.
+
 - [x] Update [fake server](../test/support/fake_caldav_server.dart) and
       [discovery fixtures](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
       with realistic hrefs, property statuses, partial failures and redirects.
@@ -752,6 +769,16 @@ Use disposable tasks for the following checks on the updated build.
       With System time selected in Perth, check that the deadline stays
       date-only and the reminder is at 08:00 on that date. Record delivery
       separately from any “Task due” notification.
+- [ ] For C17, import a disposable E06 with a custom fixed +05:45 zone,
+      a 09:00 deadline in that zone and a reminder 15 minutes earlier.
+      In Perth expect 11:15 due and 11:00 reminder. Rename in Orlin,
+      sync twice and restart. Check the original 03:15 UTC deadline and
+      03:00 UTC alarm in a second client or its exported calendar.
+- [ ] For C18, check an indefinite daily E07 due at 09:00 in Sydney
+      across January and July 2040. In Perth the expected times are
+      06:00 in January and 07:00 in July. Verify the same two dates in
+      a second client. Inspect the exported VTIMEZONE for continuing
+      seasonal rules. There is no need to change the device clock.
 - [ ] Reopen a standalone completed copy and verify it does not reschedule
       the series.
 - [x] Check the initial due date and repeat label for B01–B09 in Reminders,
@@ -809,7 +836,7 @@ the updated build. Use disposable tasks.
 ## Done
 
 Earlier write-side review, retained as implementation history. The open
-checklists above cover remaining cases, especially C17–C18 and R18.
+checklists above cover remaining cases, including R18 and the device checks.
 The last entry supersedes the earlier UTC-only policy.
 
 - [x] **`DUE;TZID=…` was written with no `VTIMEZONE`** (RFC 5545 §3.2.19
