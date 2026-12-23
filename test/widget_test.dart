@@ -3127,7 +3127,7 @@ void main() {
       remoteCollectionId: 'Inbox',
       uid: 'move',
       title: 'My change',
-      status: TaskStatus.needsAction,
+      status: TaskStatus.pending,
       recurrenceRule: 'FREQ=WEEKLY',
       repeatStartDate: startDate,
       createdAt: now,
@@ -3137,6 +3137,7 @@ void main() {
     final server = draft.copyWith(
       collectionId: 'Inbox',
       title: 'Move pending',
+      status: TaskStatus.failed,
       clearRecurrenceRule: true,
       syncStatus: TaskSyncStatus.syncConflict,
       conflictDraft: draft,
@@ -3180,6 +3181,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('List · Inbox'), findsOneWidget);
     expect(find.text('List · Errands'), findsOneWidget);
+    expect(find.text('Pending'), findsOneWidget);
+    expect(find.text('Failed'), findsOneWidget);
     final start = MaterialLocalizations.of(
       tester.element(find.byType(HomeScreen)),
     ).formatShortDate(startDate);
@@ -11775,7 +11778,7 @@ void main() {
     Future<SqliteTaskRepository> openEditor(
       WidgetTester tester, {
       bool add = false,
-      bool imported = false,
+      String? importedRule,
       bool bulk = false,
     }) async {
       tester.view.physicalSize = add
@@ -11804,12 +11807,12 @@ void main() {
               createdAt: now,
               updatedAt: now,
               syncStatus: TaskSyncStatus.synced,
-              recurrenceRule: imported ? 'FREQ=DAILY' : null,
-              repeatStartDate: imported ? now : null,
-              sourceCalendarData: imported
+              recurrenceRule: importedRule,
+              repeatStartDate: importedRule != null ? now : null,
+              sourceCalendarData: importedRule != null
                   ? 'BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:reading\r\n'
                         'SUMMARY:Read a chapter\r\nDTSTART;VALUE=DATE:20261116\r\n'
-                        'RRULE:FREQ=DAILY\r\nEND:VTODO\r\nEND:VCALENDAR\r\n'
+                        'RRULE:$importedRule\r\nEND:VTODO\r\nEND:VCALENDAR\r\n'
                   : null,
             ),
             if (bulk)
@@ -12135,10 +12138,88 @@ void main() {
       expect(saved.dueAt, newDue);
     });
 
+    for (final rule in [
+      'FREQ=MONTHLY;BYMONTHDAY=16',
+      'byday=3mo;freq=monthly;interval=2',
+      'FREQ=MONTHLY;BYDAY=MO;BYSETPOS=3;COUNT=7',
+    ]) {
+      testWidgets('Save preserves an imported custom repeat $rule', (
+        tester,
+      ) async {
+        final tasks = await openEditor(tester, importedRule: rule);
+        final before = await stored(tasks);
+        expect(find.text('Custom repeat'), findsOneWidget);
+        await tap(tester, card('Repeat'));
+        expect(find.textContaining('Orlin can’t edit'), findsOneWidget);
+        expect(find.byKey(const ValueKey('repeat-due-date')), findsNothing);
+        await tap(tester, save());
+        final after = await stored(tasks);
+        expect(after.recurrenceRule, rule);
+        expect(after.sourceCalendarData, before.sourceCalendarData);
+        expect(after.dueAt, isNull);
+        expect(after.repeatStartDate, before.repeatStartDate);
+        expect(after.updatedAt, before.updatedAt);
+        expect(after.syncStatus, TaskSyncStatus.synced);
+      });
+    }
+
+    testWidgets('custom repeat actions stay visible at large text', (
+      tester,
+    ) async {
+      const rule = 'FREQ=WEEKLY;WKST=SU;INTERVAL=2';
+      final tasks = await openEditor(tester, importedRule: rule);
+      await tap(tester, card('Repeat'));
+      tester.view.physicalSize = const Size(420, 800);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(save().hitTestable(), findsOneWidget);
+      await tap(tester, find.text('Does not repeat'));
+      await tap(tester, save());
+      expect(
+        find.widgetWithText(FilledButton, 'Remove').hitTestable(),
+        findsOneWidget,
+      );
+      await tap(tester, find.text('Cancel'));
+      await tap(tester, find.text('Cancel'));
+      expect((await stored(tasks)).recurrenceRule, rule);
+    });
+
+    for (final remove in [false, true]) {
+      final verb = remove ? 'Remove' : 'Replace';
+      testWidgets('$verb custom repeat requires explicit confirmation', (
+        tester,
+      ) async {
+        const rule = 'FREQ=MONTHLY;BYDAY=3MO';
+        final tasks = await openEditor(tester, importedRule: rule);
+        final option = find.text(remove ? 'Does not repeat' : 'Daily');
+        await tap(tester, card('Repeat'));
+        await tap(tester, option);
+        await tap(tester, save());
+        expect(find.text('$verb custom repeat?'), findsOneWidget);
+        await tap(tester, find.text('Cancel'));
+        await tap(tester, find.byKey(const ValueKey('repeat-option-custom')));
+        await tap(tester, save());
+        final unchanged = await stored(tasks);
+        expect(unchanged.recurrenceRule, rule);
+        expect(unchanged.dueAt, isNull);
+        expect(unchanged.syncStatus, TaskSyncStatus.synced);
+
+        await tap(tester, card('Repeat'));
+        await tap(tester, option);
+        await tap(tester, save());
+        await tap(tester, find.widgetWithText(FilledButton, verb));
+        final saved = await stored(tasks);
+        expect(saved.recurrenceRule, remove ? null : 'FREQ=DAILY');
+        expect(saved.dueAt, remove ? isNull : isNotNull);
+        expect(saved.syncStatus, TaskSyncStatus.pendingUpdate);
+      });
+    }
+
     testWidgets('a priority edit keeps an imported repeat undated', (
       tester,
     ) async {
-      final tasks = await openEditor(tester, imported: true);
+      final tasks = await openEditor(tester, importedRule: 'FREQ=DAILY');
       await tap(tester, card('Priority'));
       await tap(tester, find.byKey(const ValueKey('priority-option-1')));
       await tap(tester, save());
@@ -12152,7 +12233,11 @@ void main() {
     testWidgets('bulk Clear date skips an imported undated repeat', (
       tester,
     ) async {
-      final tasks = await openEditor(tester, imported: true, bulk: true);
+      final tasks = await openEditor(
+        tester,
+        importedRule: 'FREQ=DAILY',
+        bulk: true,
+      );
       await tester.longPress(find.byKey(const ValueKey('task-row-card-daily')));
       await tester.pumpAndSettle();
       await tap(tester, find.byKey(const ValueKey('bulk-selection-more')));
@@ -12424,6 +12509,11 @@ void main() {
       ),
     );
     expect(labelText, endsWith(endDateButton.data!));
+    await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
+    await tester.pumpAndSettle();
+    final saved =
+        (await taskRepository.loadTasks() as Success<List<Task>>).value.single;
+    expect(saved.recurrenceRule, contains('UNTIL=20261225T075959Z'));
   });
 
   testWidgets('editing a date-only due date keeps it date-only', (

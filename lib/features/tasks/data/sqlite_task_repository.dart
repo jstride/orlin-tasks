@@ -7,6 +7,7 @@ import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/completed_occurrence_uid.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_identity.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
@@ -676,7 +677,19 @@ INSERT INTO task_move_copies (
         clearManualOrder: current.manualOrder == null,
       );
     }
-    return _rebaseEdit(current, uploaded);
+    // A GET can restore a previously unknown status while a second local
+    // edit is queued. Keep that correction unless the user changed status.
+    final restored =
+        submitted.sourceCalendarData?.isNotEmpty != true &&
+        submitted.status == TaskStatus.needsAction &&
+        current.status == submitted.status &&
+        current.pendingRepeatStart == null &&
+        (uploaded.status == TaskStatus.pending ||
+            uploaded.status == TaskStatus.failed);
+    return _rebaseEdit(
+      restored ? current.copyWith(status: uploaded.status) : current,
+      uploaded,
+    );
   }, pushedAt: uploaded.lastSyncedAt);
 
   @override
@@ -774,12 +787,24 @@ INSERT INTO task_move_copies (
         !sameTaskEdit(draft, task.conflictDraft!)) {
       throw StateError('The conflict has changed.');
     }
-    return keepLocal
-        ? _rebaseEdit(draft, current)
-        : current.copyWith(
-            syncStatus: TaskSyncStatus.synced,
-            clearConflictDraft: true,
-          );
+    if (!keepLocal) {
+      return current.copyWith(
+        syncStatus: TaskSyncStatus.synced,
+        clearConflictDraft: true,
+      );
+    }
+    final edit = _rebaseEdit(draft, current);
+    // A recovered create brings its own calendar. The server may have
+    // stripped alarms or extensions even when the visible fields agree.
+    if (draft.sourceCalendarData != null &&
+        (draft.syncStatus == TaskSyncStatus.pendingCreate ||
+            serverDroppedCalendarDetails(current, draft))) {
+      return edit.copyWith(
+        sourceCalendarData: draft.sourceCalendarData,
+        sourceTodoIndex: draft.sourceTodoIndex,
+      );
+    }
+    return edit;
   });
 
   Future<Result<Task>> _replaceTaskAtomically(
@@ -972,6 +997,121 @@ WHERE local_id = ?
         AppError(
           code: AppErrorCode.localCacheError,
           message: 'Could not remove the task.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<Result<List<RecoveredTask>>> recoverTaskCollection({
+    required TaskCollection removed,
+    required TaskCollection target,
+  }) async {
+    final db = database.raw;
+    final recovered = <RecoveredTask>[];
+    try {
+      db.execute('BEGIN IMMEDIATE');
+      try {
+        // The selection can go stale while the dialog is open. Verify both
+        // stored lists under the lock before changing any task's ownership.
+        final lists = db.select(
+          '''
+SELECT collection_id FROM task_collections WHERE account_id = ? AND (
+  (collection_id = ? AND collection_url = ?) OR
+  (collection_id = ? AND collection_url = ?)
+)
+''',
+          [
+            removed.accountId,
+            removed.collectionId,
+            removed.collectionUrl.toString(),
+            target.collectionId,
+            target.collectionUrl.toString(),
+          ],
+        );
+        if (removed.accountId != target.accountId || lists.length != 2) {
+          throw const AppError(
+            code: AppErrorCode.taskCollectionNotFound,
+            message: 'Check that both lists still belong to this account.',
+          );
+        }
+
+        final tasks = _loadTasksForCollections([removed.collectionId]);
+        final uids = db
+            .select(
+              '''
+SELECT uid FROM tasks WHERE account_id = ?
+AND (collection_id = ? OR remote_collection_id = ?)
+''',
+              [target.accountId, target.collectionId, target.collectionId],
+            )
+            .map((row) => row['uid'] as String)
+            .toSet();
+        final now = _dateToText(DateTime.now());
+        for (final task in tasks) {
+          // An unfinished move may still have a live copy in another list.
+          final uri = task.remoteUri;
+          final unverifiedSource =
+              task.remoteCollectionId == null &&
+              uri != null &&
+              task.syncStatus != TaskSyncStatus.synced &&
+              !isCalDavListMember(uri, removed.collectionUrl);
+          if (task.accountId != removed.accountId ||
+              task.collectionId != removed.collectionId ||
+              unverifiedSource ||
+              (task.remoteCollectionId != null &&
+                  task.remoteCollectionId != removed.collectionId) ||
+              task.conflictDraft != null ||
+              task.syncStatus == TaskSyncStatus.syncConflict) {
+            throw const AppError(
+              code: AppErrorCode.syncConflict,
+              message: 'Resolve pending moves and conflicts before moving this list.',
+            );
+          }
+          if (task.syncStatus == TaskSyncStatus.pendingDelete) continue;
+          if (!uids.add(task.uid)) {
+            throw const AppError(
+              code: AppErrorCode.syncConflict,
+              message:
+                  'Choose a list without matching tasks to avoid duplicates.',
+            );
+          }
+
+          // Rekey in place. The original calendar, VTODO index, edits and
+          // pending repeat start must travel together, even across a restart.
+          final draftId = newTaskLocalId();
+          db.execute(
+            '''
+UPDATE tasks SET local_id = ?, collection_id = ?, updated_at = ?,
+  remote_uri = NULL, remote_collection_id = NULL, etag = NULL,
+  last_synced_at = NULL, last_pushed_at_ms = NULL, sync_status = 'pendingCreate'
+WHERE local_id = ?
+''',
+            [draftId, target.collectionId, now, task.localId],
+          );
+          if (db.updatedRows != 1) throw StateError('Task was not recovered.');
+          recovered.add((original: task, draftId: draftId));
+        }
+        // Only pending deletes are left to cascade with the removed list.
+        db.execute('DELETE FROM task_collections WHERE collection_id = ?', [
+          removed.collectionId,
+        ]);
+        if (db.updatedRows != 1) throw StateError('List was not removed.');
+        db.execute('COMMIT');
+      } on Object {
+        db.execute('ROLLBACK');
+        rethrow;
+      }
+      await _emitTasks();
+      return Success(recovered);
+    } on AppError catch (error) {
+      return Failure(error);
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.localCacheError,
+          message: 'Could not recover this list safely on this device.',
           cause: error,
         ),
       );

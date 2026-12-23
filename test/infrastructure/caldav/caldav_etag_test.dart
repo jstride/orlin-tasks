@@ -109,6 +109,23 @@ void main() {
     });
   }
 
+  test(
+    'a cached edit with no component index cannot change a series',
+    () async {
+      final result = await update(
+        edit.copyWith(
+          sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+            'END:VTODO',
+            'STATUS:FAILED\r\nEND:VTODO\r\nBEGIN:VTODO\r\nUID:task\r\n'
+                'RECURRENCE-ID:20261217T090000Z\r\nEND:VTODO',
+          ),
+        ),
+      );
+      expect(requests, isEmpty);
+      expect((result as Failure<Task>).error, unsafeCalendarEdit);
+    },
+  );
+
   group('D05 timed series returned by a second client', () {
     const trigger = 'TRIGGER;RELATED=START;X-TEST="a:b":-PT15M';
     const schedule =

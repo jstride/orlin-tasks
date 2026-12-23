@@ -2,6 +2,66 @@ import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 
+/// Only return fields the Repeat picker can write back. A null result means
+/// the whole rule must stay intact unless the user explicitly replaces it.
+Map<String, String>? editableRepeatParts(String? rule) {
+  if (rule == null) return const {};
+  const supported = {
+    'FREQ',
+    'INTERVAL',
+    'COUNT',
+    'UNTIL',
+    'BYDAY',
+    'BYMONTHDAY',
+  };
+  final parts = <String, String>{};
+  for (final part in rule.toUpperCase().split(';')) {
+    final pair = part.split('=');
+    if (pair.length != 2 ||
+        !supported.contains(pair.first) ||
+        parts.containsKey(pair.first)) {
+      return null;
+    }
+    parts[pair.first] = pair.last;
+  }
+  final frequency = parts['FREQ'];
+  if (!const {'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'}.contains(frequency)) {
+    return null;
+  }
+  for (final key in ['INTERVAL', 'COUNT']) {
+    if (parts.containsKey(key) && positiveRepeatNumber(parts[key]) == null) {
+      return null;
+    }
+  }
+  final until = parts['UNTIL'];
+  if (until != null &&
+      (parts.containsKey('COUNT') || parseCalendarFields(until) == null)) {
+    return null;
+  }
+  final days = parts['BYDAY']?.split(',');
+  if (days != null &&
+      (frequency != 'WEEKLY' ||
+          !days.every(repeatWeekdays.contains) ||
+          days.toSet().length != days.length)) {
+    return null;
+  }
+  // Orlin pins the last start of each month for first-of-month deadlines.
+  final monthDay = parts['BYMONTHDAY'];
+  if (monthDay != null && (frequency != 'MONTHLY' || monthDay != '-1')) {
+    return null;
+  }
+  return parts;
+}
+
+/// COUNT and INTERVAL are positive iCalendar integers.
+int? positiveRepeatNumber(String? value) {
+  if (value == null || !RegExp(r'^\d+$').hasMatch(value)) return null;
+  final parsed = int.tryParse(value);
+  return parsed != null && parsed >= 1 && parsed <= 2147483647 ? parsed : null;
+}
+
+const repeatWeekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+
 ICalDateLine? _sourceStart(Task? task) {
   final data = task?.sourceCalendarData;
   if (data == null) return null;
@@ -50,9 +110,8 @@ DateTime proposedRepeatDue(DateTime today, {DateTime? existingStart}) {
 /// A weekly rule begins on the first selected weekday on or after the
 /// chosen day. Use calendar-day arithmetic, independent of clock changes.
 DateTime firstRepeatDay(DateTime day, Set<String> weekdays) {
-  const codes = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
   for (var i = 0; i < 7; i++) {
-    if (weekdays.contains(codes[(day.weekday - 1 + i) % 7])) {
+    if (weekdays.contains(repeatWeekdays[(day.weekday - 1 + i) % 7])) {
       return DateTime.utc(day.year, day.month, day.day + i);
     }
   }

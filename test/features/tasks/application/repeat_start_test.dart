@@ -35,6 +35,45 @@ void main() {
     );
   });
 
+  test('Repeat accepts only schedules it can write back', () {
+    expect(editableRepeatParts(null), isEmpty);
+    expect(
+      editableRepeatParts('byday=mo,th;until=20261225T075959Z;freq=weekly'),
+      {'BYDAY': 'MO,TH', 'UNTIL': '20261225T075959Z', 'FREQ': 'WEEKLY'},
+    );
+    expect(
+      editableRepeatParts('FREQ=MONTHLY;BYMONTHDAY=-1;INTERVAL=2;COUNT=3'),
+      {'FREQ': 'MONTHLY', 'BYMONTHDAY': '-1', 'INTERVAL': '2', 'COUNT': '3'},
+    );
+    for (final rule in [
+      'FREQ=MONTHLY;BYMONTHDAY=1,15',
+      'FREQ=MONTHLY;BYDAY=-1FR',
+      'FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1',
+      'FREQ=MONTHLY;BYMONTHDAY=-1;BYMONTH=3',
+      'FREQ=YEARLY;BYMONTHDAY=-1',
+      'FREQ=DAILY;BYDAY=MO,WE,FR',
+      'FREQ=WEEKLY;BYDAY=MO,1FR',
+      'FREQ=WEEKLY;BYDAY=MO,MO',
+      'FREQ=WEEKLY;BYDAY=MO,',
+      'FREQ=WEEKLY;WKST=SU;INTERVAL=2',
+      'FREQ=YEARLY;BYMONTH=12',
+      'FREQ=HOURLY',
+      'FREQ=DAILY;X-CUSTOM=keep',
+      'FREQ=DAILY;COUNT=3;UNTIL=20261225',
+      'FREQ=DAILY;UNTIL=20260229',
+      'FREQ=DAILY;INTERVAL=0',
+      'FREQ=DAILY;COUNT=2147483648',
+      'FREQ=DAILY;freq=weekly',
+      'FREQ=DAILY;COUNT=',
+      'FREQ=DAILY;broken',
+      'FREQ=DAILY;',
+      'COUNT=2',
+      '',
+    ]) {
+      expect(editableRepeatParts(rule), isNull, reason: rule);
+    }
+  });
+
   test('weekly proposal crosses a year on the next selected weekday', () {
     final day = DateTime.utc(2026, 12, 31);
     expect(firstRepeatDay(day, {'MO', 'FR'}), DateTime.utc(2027, 1, 1));

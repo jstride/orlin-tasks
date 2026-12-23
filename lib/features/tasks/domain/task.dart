@@ -1,4 +1,4 @@
-enum TaskStatus { needsAction, inProcess, completed, cancelled }
+enum TaskStatus { needsAction, inProcess, completed, cancelled, pending, failed }
 
 enum TaskSyncStatus {
   synced,

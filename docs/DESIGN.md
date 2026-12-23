@@ -1819,6 +1819,14 @@ labels an imported start as **Starts**.
   both alone. An existing deadline stays in **Due**, including its time.
   A date recognised in the title becomes an explicit Due selection when
   Repeat is saved. **Does not repeat** keeps the deadline.
+- Show **Custom repeat** when the editor cannot represent an imported rule.
+  Use the usual selected option with supporting text that explains the
+  limitation. **Save** keeps the schedule and any missing deadline intact.
+  Choosing a different option and saving opens the standard confirmation
+  dialog with **Cancel** and **Replace** or **Remove**. Cancelling returns
+  to the picker. Selecting **Custom repeat** again keeps the original rule.
+  The detail field and chip use the same label. The row tooltip reads
+  **Repeats on a custom schedule**.
 - **Clear date** on a repeating task opens the standard destructive confirm
   dialog. Ask **Remove due date and repeat?** and explain the effect on
   other devices after sync. Offer **Cancel** and **Remove both**. For a
@@ -2835,6 +2843,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.56 | 2026-12 | **Custom repeat.** Preserve imported schedules the picker cannot express and confirm replacement or removal. |
 | 9.55 | 2026-12 | **Task detail title.** Extend hover and editing across the title slot with matching padding on both sides. |
 | 9.54 | 2026-12 | **Completing repeats.** Keep one next occurrence active and the finished occurrence in Completed. |
 | 9.53 | 2026-12 | **Repeat and Due.** Show the proposed due date before saving a repeat, retain existing deadlines and confirm when clearing a deadline would also remove a repeat. |

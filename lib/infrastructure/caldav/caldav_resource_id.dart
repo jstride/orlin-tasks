@@ -10,6 +10,15 @@ String calDavResourceId(String accountId, Uri resource) =>
 
 const calDavIdSeparator = '|';
 
+/// Earlier queued edits can lack a confirmed source list. Accept the
+/// server's two common spellings of @ without decoding path separators.
+bool isCalDavListMember(Uri resource, Uri list) {
+  final path = list.path.endsWith('/') ? list.path : '${list.path}/';
+  final directory = list.replace(path: path).resolve('.');
+  return resource.resolve('.').toString().replaceAll('%40', '@') ==
+      directory.toString().replaceAll('%40', '@');
+}
+
 /// Derive the name from the independent draft key already persisted in SQLite.
 /// A history copy uses the same occurrence key across devices. Neither name
 /// changes on a retry, a rename or a move to another list before upload.

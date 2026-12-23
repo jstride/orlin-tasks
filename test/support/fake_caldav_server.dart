@@ -21,6 +21,9 @@ class FakeCalDavServer {
   /// Let tests model concurrent edits and lost responses at request boundaries.
   void Function(FakeCalDavRequest request)? beforeRequest;
 
+  /// A server that changes an uploaded calendar must omit the strong PUT tag.
+  String Function(String body)? normalizeUpload;
+
   static Future<FakeCalDavServer> start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final fake = FakeCalDavServer._(server);
@@ -299,11 +302,14 @@ class FakeCalDavServer {
       return;
     }
 
+    final body = requests.last.body;
     final next = collection.putObject(
       objectName: objectName,
-      calendarData: requests.last.body,
+      calendarData: normalizeUpload?.call(body) ?? body,
     );
-    request.response.headers.set(HttpHeaders.etagHeader, next.etag);
+    if (next.calendarData == body) {
+      request.response.headers.set(HttpHeaders.etagHeader, next.etag);
+    }
     if (escapeTaskAccount && existing == null) {
       request.response.headers.set(
         HttpHeaders.locationHeader,

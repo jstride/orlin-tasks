@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -99,7 +100,7 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
       row['description'] = 'Notes Added';
     }
     reopen();
-    expect(cache.raw.userVersion, 3);
+    expect(cache.raw.userVersion, 4);
     expect(rows(), expected);
 
     seed('later', source: original);
@@ -128,21 +129,74 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
     seed('legitimate', source: original, notes: 'Notes Added');
     seed(
       'nested',
-      source: _calendar(
-        _todo('BEGIN:VALARM\r\n$_original\r\nEND:VALARM'),
-      ),
+      source: _calendar(_todo('BEGIN:VALARM\r\n$_original\r\nEND:VALARM')),
     );
     final before = rows();
     reopen();
     expect(rows(), before);
   });
 
-  test('does not modify notes from a newer database version', () {
-    cache.raw.userVersion = 4;
-    seed('future', source: original);
-    final before = rows();
+  test('upgrades cached statuses and conflict copies without queuing edits', () {
+    cache.raw.userVersion = 3;
+    final pending = _calendar(_todo('STATUS;X-TEST=1:pending'));
+    final failed = _calendar(_todo('STATUS:FAI\r\n LED'));
+    final series = _calendar(_todo('STATUS:PENDING') + _todo('STATUS:FAILED'));
+    seed('synced', source: pending);
+    seed('offline', source: failed, status: 'pendingUpdate', notes: 'My edit');
+    seed('selected', source: series, index: 1);
+    seed('single', source: failed, index: null);
+    final draft = rows()['offline']!;
+    seed(
+      'review',
+      source: pending,
+      status: 'syncConflict',
+      conflict: jsonEncode(draft),
+    );
+    seed('ambiguous', source: series, index: null);
+    seed('wrong', source: pending.replaceFirst('UID:item', 'UID:other'));
+    seed('bad', source: pending.replaceFirst('END:VTODO', 'END:VALARM'));
+    seed(
+      'nested',
+      source: _calendar(_todo('BEGIN:VALARM\r\nSTATUS:FAILED\r\nEND:VALARM')),
+    );
+    seed(
+      'multiple',
+      source: _calendar(_todo('STATUS:PENDING\r\nSTATUS:FAILED')),
+    );
+    seed('completed', source: failed, status: 'pendingUpdate');
+    seed('advanced', source: pending, status: 'pendingUpdate');
+    cache.raw
+      ..execute(
+        "UPDATE tasks SET status='completed' WHERE local_id='completed'",
+      )
+      ..execute(
+        "UPDATE tasks SET pending_repeat_start='$_now' WHERE local_id='advanced'",
+      );
+    final expected = rows();
+    expected['synced']!['status'] = 'pending';
+    expected['offline']!['status'] = 'failed';
+    expected['single']!['status'] = 'failed';
+    expected['selected']!['status'] = 'failed';
+    expected['review']!['status'] = 'pending';
+    expected['review']!['conflict_data'] = jsonEncode({
+      ...draft,
+      'status': 'failed',
+    });
     reopen();
     expect(cache.raw.userVersion, 4);
+    expect(rows(), expected);
+    seed('later', source: failed);
+    reopen();
+    expect(rows()['later']!['status'], 'needsAction');
+  });
+
+  test('does not modify a newer database version', () {
+    cache.raw.userVersion = 5;
+    seed('future', source: original);
+    seed('future-status', source: _calendar(_todo('STATUS:FAILED')));
+    final before = rows();
+    reopen();
+    expect(cache.raw.userVersion, 5);
     expect(rows(), before);
   });
 }

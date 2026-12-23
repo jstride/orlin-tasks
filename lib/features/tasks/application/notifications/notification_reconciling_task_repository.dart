@@ -243,6 +243,38 @@ class NotificationReconcilingTaskRepository
   }
 
   @override
+  Future<Result<List<RecoveredTask>>> recoverTaskCollection({
+    required TaskCollection removed,
+    required TaskCollection target,
+  }) async {
+    final Object source = delegate;
+    if (source is! TaskCollectionRemover) {
+      return const Failure(
+        AppError(
+          code: AppErrorCode.localCacheError,
+          message: 'Could not recover this list safely on this device.',
+        ),
+      );
+    }
+    final result = await source.recoverTaskCollection(
+      removed: removed,
+      target: target,
+    );
+    if (result case Success(:final value) when value.isNotEmpty) {
+      for (final task in value) {
+        await notificationService.cancelForTask(
+          task.original,
+          showUserFeedback: false,
+        );
+      }
+      await _reconcileBudget(
+        changedTaskIds: {for (final task in value) task.draftId},
+      );
+    }
+    return result;
+  }
+
+  @override
   Future<Result<void>> removeTaskCollection(String collectionId) async {
     final Object source = delegate;
     if (source is! TaskCollectionRemover) {

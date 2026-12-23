@@ -129,7 +129,13 @@ class CalendarSchedule {
         }
       } else if (prior == null
           ? repeating
-          : !_before(prior, clock, task.dueIsDateOnly) ||
+          : !_before(
+                  prior,
+                  clock,
+                  task.dueIsDateOnly,
+                  unchanged:
+                      !advancing && retained != null && rule == sourceRule,
+                ) ||
                 _excludesStart(
                   prior,
                   parts,
@@ -248,7 +254,7 @@ ICalDateLine? _unchangedDue(
   if (date.kind == ICalDateKind.zoned) {
     final location = resolveCalendarZone(date.tzid!);
     if (location == null) throw _invalid;
-    return calendarInstant(location, wall) == instant ? date : null;
+    return importedCalendarInstant(location, wall) == instant ? date : null;
   }
   final clock = date.kind == ICalDateKind.floating
       ? _localClock(instant)
@@ -317,15 +323,25 @@ bool _excludesStart(
       !days.containsAll(prior);
 }
 
-bool _before(ICalDateLine start, DateTime due, bool dateOnly) {
+bool _before(
+  ICalDateLine start,
+  DateTime due,
+  bool dateOnly, {
+  required bool unchanged,
+}) {
   if (dateOnly != (start.kind == ICalDateKind.date)) return false;
   final wall = parseCalendarFields(start.value)!;
   if (start.kind != ICalDateKind.zoned) return wall.isBefore(due);
   final zone = resolveCalendarZone(start.tzid!);
   if (zone == null) throw _invalid;
   final instant = calendarInstant(zone, wall);
-  if (instant == null) throw _invalid;
-  return instant.isBefore(due);
+  if (instant != null) return instant.isBefore(due);
+  // Preserve an imported start in a missing hour only when its original
+  // schedule is valid. Never move that start to repair or advance a series.
+  if (unchanged && importedCalendarInstant(zone, wall).isBefore(due)) {
+    return true;
+  }
+  throw _invalid;
 }
 
 // Keep the user's deadline. Move back one unit of wire precision, respecting

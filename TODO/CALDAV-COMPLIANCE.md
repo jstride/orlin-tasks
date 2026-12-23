@@ -25,8 +25,9 @@ Priority reflects the impact on users, independently of the RFC requirement.
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
 R20 following the [completion checks](#repeat-compatibility). Batch 2D
-covers C11 and C12. R09–R11 and R16 remain open in Phase 2.
-Live checks are tracked [separately](#verification).
+covers C11 and C12. Batch 2E covers R09–R11 and R16. Phase 2 device
+checks for R20 remain open. Run them with the next reminder checks
+in [verification](#verification).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -294,21 +295,23 @@ is valid. RFC links here explain the relevant data model or recommendation.
       strong ETag must match, and the target VTODO must be unambiguous.
       [Cache tests](../test/infrastructure/local_database/caldav_description_repair_test.dart)
       cover the one-time repair of confirmed damaged descriptions.
-- [ ] **R09 — Preserve time semantics through unrelated edits.** Test a
-      floating due time, a different server zone and a UTC series on a Perth
-      device. Preserve the original `DTSTART` even when `EXDATE` excludes it.
-      **Partial** [Component tests][components] cover retaining the original
-      deadline in all four forms on a rename. Check full series and exclusions.
-      See [date writing](../lib/infrastructure/caldav/icalendar_schedule.dart)
-      and [RFC 5545 §3.8.5.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.1).
-- [ ] **R10 — Protect advanced repeat rules.** Open and save the
-      [repeat picker](../lib/app/startup/startup_content.dart#L5497) with
-      `BYMONTHDAY`, ordinal `BYDAY` and `BYSETPOS` rules. Keep their meaning
-      or clearly flag an unsupported edit before replacing the original rule.
-- [ ] **R11 — Carry source data through removed-list recovery.** Recover a
-      task with extensions, multiple alarms and recurrence overrides into a
-      surviving list. Compare the uploaded object with the original and test
-      a failed [recovery](../lib/features/tasks/application/task_list_removal_service.dart#L60).
+- [x] **R09 — Preserve time semantics through unrelated edits.** The
+      [schedule tests](../test/infrastructure/caldav/icalendar_schedule_preservation_test.dart)
+      check floating, UTC, Sydney and all-day series with Perth configured.
+      Notes edits retain the original start even when excluded, including
+      a Sydney start or deadline in the missing daylight-saving hour.
+      See [RFC 5545 §3.3.5](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.5)
+      and [§3.8.5.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.1).
+- [x] **R10 — Protect advanced repeat rules.** [Picker tests][widget]
+      verify that saving **Custom repeat** keeps imported `BYMONTHDAY`,
+      ordinal `BYDAY` and `BYSETPOS` rules. Replacing or removing one needs
+      explicit confirmation. An unchanged end day keeps its timed cutoff.
+- [x] **R11 — Carry source data through removed-list recovery.**
+      [Recovery tests](../test/features/tasks/application/task_list_removal_service_test.dart)
+      cover rollback, UID collisions, pending moves and reminders.
+      [Sync tests][sync] verify the recovered master, override, time zone,
+      alarms, exclusions and extensions after a failed PUT, restart and
+      retry. If a server strips data, both copies stay available for review.
 - [ ] **R12 — Classify server failures accurately.** The
       [response handler](../lib/infrastructure/caldav/caldav_discovery_service.dart#L1856)
       treats all 403s as bad credentials and all 409s as stale edits. Test a
@@ -338,11 +341,11 @@ is valid. RFC links here explain the relevant data model or recommendation.
       **Partial** [Sync tests](../test/features/tasks/application/task_sync_service_test.dart)
       and [UI tests][widget] cover inconsistent IDs, missing lists, direct
       verification and suppression of cleanup during partial or background sync.
-- [ ] **R16 — Preserve updated VTODO values.** The
-      [status parser](../lib/infrastructure/caldav/caldav_discovery_service.dart#L538)
-      maps `PENDING` and `FAILED` to `NEEDS-ACTION`. Round-trip both through
-      a notes edit. Keep a standalone `DURATION` without inventing dates.
-      Continue to exclude `DURATION` when writing `DUE`.
+- [x] **R16 — Preserve updated VTODO values.** [Sync tests][sync]
+      round-trip `PENDING`, `FAILED` and standalone `DURATION` through
+      a notes edit and restart. Adding `DUE` removes `DURATION`.
+      [Upgrade tests](../test/infrastructure/local_database/caldav_description_repair_test.dart)
+      check existing rows, queued edits and both sides of a saved conflict.
       [RFC 10051 §§11.1–11.2](https://www.rfc-editor.org/rfc/rfc10051.html#section-11).
 - [ ] **R19 — Keep sensitive data out of logs.** Review
       [HTTP error snippets](../lib/infrastructure/caldav/caldav_discovery_service.dart#L1242),
@@ -438,6 +441,15 @@ one synced task and one remote resource. A different body or weak ETag
 could not confirm the previous write. Delayed create and update tests
 retained the edit time. The [combined device run](#repeat-compatibility)
 remains open.
+
+**Batch 2E · 23 December 2026** — `flutter analyze --no-pub` found no
+issues. `flutter test --no-pub` passed 902 tests and skipped the opt-in
+live CalDAV check. Local tests covered excluded starts, daylight-saving
+transitions, custom repeat protection and the cache upgrade. Recovery
+after a failed upload and restart produced one complete destination copy.
+When the loopback server stripped an extension twice, the draft remained
+available for review on both attempts. All three D05 completion scenarios
+passed. The [combined device run](#repeat-compatibility) remains open.
 
 - [x] Update [fake server](../test/support/fake_caldav_server.dart) and
       [discovery fixtures](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
@@ -660,6 +672,14 @@ Use disposable tasks for the following checks on the updated build.
       Sync again and restart. Expect two tasks with no additional copies
       or review prompts. The automated tests check the raw UIDs, paths
       and revision times.
+- [ ] In Betterbird, create a disposable task that repeats on the third
+      Monday of each month. In Orlin, open Repeat, keep **Custom repeat**
+      and save. Edit only the notes. After sync, check that Betterbird
+      still shows the third Monday. Select a different repeat in Orlin
+      and save. Cancel the confirmation, close the picker with **Cancel**
+      and reopen it. Check that **Custom repeat** is still selected after
+      restart. The automated recovery tests cover list removal without
+      needing to delete a real list.
 - [x] Compare D01–D03 across clients by first incomplete deadline and
       check the separate completed copies in Orlin and Reminders.
 - [ ] Restart Orlin and verify the D01–D03 dates and history remain
@@ -756,8 +776,8 @@ the updated build. Use disposable tasks.
 ## Done
 
 Earlier write-side review, retained as implementation history. The open
-checklists above cover remaining cases, especially C13–C18 and
-R09 and R18. The last entry supersedes the earlier UTC-only policy.
+checklists above cover remaining cases, especially C13–C18 and R18.
+The last entry supersedes the earlier UTC-only policy.
 
 - [x] **`DUE;TZID=…` was written with no `VTIMEZONE`** (RFC 5545 §3.2.19
       requires one). The server used for testing added it

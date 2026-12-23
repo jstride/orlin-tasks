@@ -52,6 +52,22 @@ DateTime? calendarInstant(tz.Location zone, DateTime wall) {
   return instant;
 }
 
+/// Interpret a supplied DATE-TIME consistently on read and comparison.
+/// RFC 5545 §3.3.5 uses the pre-transition offset in a missing hour.
+/// New clock values and recurrence expansion still use [calendarInstant].
+DateTime importedCalendarInstant(tz.Location location, DateTime wall) {
+  return calendarInstant(location, wall) ??
+      tz.TZDateTime(
+        location,
+        wall.year,
+        wall.month,
+        wall.day,
+        wall.hour,
+        wall.minute,
+        wall.second,
+      ).native;
+}
+
 /// `YYYYMMDDTHHMMSS` with no zone: a wall-clock reading, used with `TZID` and
 /// inside a `VTIMEZONE`.
 String formatFloatingDateTime(DateTime value) {

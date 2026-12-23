@@ -647,6 +647,16 @@ Safe default:
   account offers recovery. The dialog shows the task and unsynced change counts.
   The person can defer, move the tasks to another list as pending creates or
   remove the local copies. These choices make no immediate server requests.
+- **Recover a removed list atomically.** SQLite verifies the source and
+  destination in the same account and rekeys the surviving rows in one
+  transaction. A stale selection, unresolved move, conflict or matching
+  destination UID stops the transfer. Pending deletes stay deleted. Each
+  new draft keeps the original UID, calendar, component index, local edits
+  and pending schedule. It drops the old href, ETag and sync timestamps.
+  Reminders are reconciled after commit. An interrupted upload retries the
+  same conditional create. If the server returns no strong ETag, compare
+  the fetched calendar with the upload before accepting the recovered copy.
+  A mismatch keeps the local calendar available for review.
 - Background: the app log is appended one write at a time; concurrent appends used
   to interleave and cut lines in half, hiding server error bodies.
 
@@ -825,6 +835,11 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   Repeat applies the rule and proposed all-day due together. This also
   lets someone explicitly schedule a start-only import. There is no
   database migration or automatic rewrite of existing tasks.
+- **Protect imported rules.** The [repeat picker helpers](../lib/features/tasks/application/repeat_start.dart)
+  recognise only rules the editor can reproduce. Other rules stay intact
+  under **Custom repeat**. Saving this selection queues no change and adds
+  no deadline. Replacing or removing it requires confirmation. An unchanged
+  end day keeps an imported timed `UNTIL`, including an earlier cutoff.
 - **Schedule changes travel together.** Clearing a dated repeat requires
   confirmation to remove both fields. Bulk clearing skips undated tasks.
   Turning off Repeat alone leaves the due date intact. The detail editor
@@ -893,12 +908,20 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   none. Stop after 4,096 steps. Unsupported selectors, ambiguous overrides
   or unsafe schedule changes cannot silently end a series. The checkbox
   reports a failure if it cannot calculate the next occurrence safely.
+- **Keep the original time basis.** Unrelated edits preserve floating,
+  UTC, date-only and named-zone schedules, including a start excluded by
+  `EXDATE`. The reader and writer interpret an imported local time in a
+  daylight-saving gap with the offset before the gap. New schedules still
+  reject ambiguous repairs. Timed exceptions remain in the source even
+  when Orlin cannot advance them. See [RFC 5545 §3.3.5](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.5)
+  and [§3.8.5.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.1).
 - **Deadlines follow starts strictly** (RFC 5545 §3.8.2.3).
   [CalendarSchedule](../lib/infrastructure/caldav/icalendar_schedule.dart)
   compares calendar days, floating clocks or instants at whole-second
   precision. It preserves an earlier compatible start, including its
   parameters. A non-repeating task with only a deadline needs no start.
-  Writing `DUE` excludes `DURATION`.
+  Keep standalone `DURATION` without inventing either date. Writing `DUE`
+  excludes `DURATION` under [RFC 10051 §11.1](https://www.rfc-editor.org/rfc/rfc10051.html#section-11.1).
 - **Orlin keeps the chosen deadline.** For a new repeat with a deadline
   or a simple start that needs repair, Orlin normally uses the preceding
   second for a time or the preceding day for a date. A weekly rule uses an
@@ -961,6 +984,13 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   Cache version 3 repairs a known Betterbird HTML prefix only on clean rows
   confirmed by the saved component and UID. The original source and ETag
   stay intact and this repair queues no upload.
+- **Keep task status separate from sync status.** [RFC 10051 §11.2](https://www.rfc-editor.org/rfc/rfc10051.html#section-11.2)
+  adds `PENDING` and `FAILED` as task states. Both remain incomplete. Cache
+  version 4 restores these values on older open rows and conflict drafts
+  only when the selected VTODO and UID confirm the status. The upgrade
+  leaves pending advances, sync state, timestamps and validators alone.
+  If an older edit has no source, a GET with the matching strong ETag can
+  supply the status. An ambiguous component selection blocks the upload.
 - **Recurrence follows the actual start** (§3.3.10). Read rule parts in
   any order and write `FREQ` first. A `DATE` start excludes `BYHOUR`,
   `BYMINUTE` and `BYSECOND`. The picker supplies a last day such as

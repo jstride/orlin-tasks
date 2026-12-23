@@ -11,6 +11,7 @@ import 'package:orlin_tasks/core/security/secure_credential_store.dart';
 import 'package:orlin_tasks/features/account_setup/data/sqlite_account_repository.dart';
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
 import 'package:orlin_tasks/features/tasks/application/task_completion.dart';
+import 'package:orlin_tasks/features/tasks/application/task_list_removal_service.dart';
 import 'package:orlin_tasks/features/tasks/application/task_sync_service.dart';
 import 'package:orlin_tasks/features/tasks/data/sqlite_task_repository.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
@@ -39,6 +40,233 @@ void main() {
     password: 'secret',
     collectionId: 'tasks',
     collectionName: 'Tasks',
+  );
+
+  for (final status in ['PENDING', 'FAILED']) {
+    test('preserves $status and standalone DURATION through edits', () async {
+      final fixture = await demoAccount();
+      final remote = fixture.remoteCollection;
+      const duration = 'DURATION;X-CLIENT=keep:PT2H\r\n';
+      final state = 'STATUS;X-CLIENT=keep:$status\r\n';
+      remote.addTask(
+        objectName: 'work.ics',
+        calendarData:
+            'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\n'
+            'UID:work\r\nSUMMARY:Work\r\n$state$duration'
+            'END:VTODO\r\nEND:VCALENDAR\r\n',
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      final task = _singleTask(await harness.taskRepository.loadTasks());
+      expect(task.status.name, status.toLowerCase());
+      expect(task.isCompleted, isFalse);
+      expect(task.syncStatus, TaskSyncStatus.synced);
+      expect(task.dueAt, isNull);
+      await harness.taskRepository.updateTask(
+        task.copyWith(
+          description: 'New notes',
+          updatedAt: DateTime.utc(2026, 12, 23),
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        ),
+      );
+      final (repo, sync) = harness.restartFromDisk();
+      for (final pushes in [1, 0]) {
+        final result = await sync.syncAccount(fixture.account);
+        expect(
+          (result as Success<TaskSyncSummary>).value.pushedChanges,
+          pushes,
+        );
+        final saved = _singleTask(await repo.loadTasks());
+        expect(saved.status, task.status);
+        expect(saved.description, 'New notes');
+        final body = remote.objects['work.ics']!.calendarData;
+        expect(body, contains(state));
+        expect(body, contains(duration));
+        expect(body, isNot(contains('DTSTART')));
+        expect(body, isNot(contains('DUE')));
+      }
+      final latest = _singleTask(await repo.loadTasks());
+      await repo.updateTask(
+        latest.copyWith(
+          dueAt: DateTime.utc(2026, 12, 24),
+          dueIsDateOnly: true,
+          updatedAt: DateTime.utc(2026, 12, 23, 1),
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        ),
+      );
+      await sync.syncAccount(fixture.account);
+      final body = remote.objects['work.ics']!.calendarData;
+      expect(body, contains(state));
+      expect(body, contains('DUE;VALUE=DATE:20261224\r\n'));
+      expect(body, isNot(contains('DURATION')));
+    });
+  }
+
+  test(
+    'removed list recovery retries the entire calendar after restart',
+    () async {
+      final fixture = await demoAccount();
+      final remote = fixture.remoteCollection;
+      final old = fixture.remoteAccount.addTaskCollection(
+        id: 'removed',
+        displayName: 'Old',
+      );
+      const zone =
+          'BEGIN:VTIMEZONE\r\nTZID:Custom\r\nBEGIN:STANDARD\r\n'
+          'DTSTART:19700101T000000\r\nTZOFFSETFROM:+0800\r\n'
+          'TZOFFSETTO:+0800\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n';
+      const override =
+          'BEGIN:VTODO\r\nUID:series\r\nSUMMARY:Previous\r\n'
+          'RECURRENCE-ID;VALUE=DATE:20261216\r\n'
+          'DTSTART;VALUE=DATE:20261216\r\nDUE;VALUE=DATE:20261217\r\n'
+          'STATUS:COMPLETED\r\nCOMPLETED:20261217T110006Z\r\nEND:VTODO\r\n';
+      const schedule =
+          'DTSTART;VALUE=DATE:20261216\r\nDUE;VALUE=DATE:20261217\r\n'
+          'RRULE:FREQ=DAILY;COUNT=3\r\nEXDATE;VALUE=DATE:20261216\r\n';
+      const alarms =
+          'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Early\r\n'
+          'TRIGGER;RELATED=END:-PT1H\r\nX-ALARM:keep\r\nEND:VALARM\r\n'
+          'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Later\r\n'
+          'TRIGGER;RELATED=END:-PT15M\r\nEND:VALARM\r\n';
+      old.addTask(
+        objectName: 'old.ics',
+        calendarData:
+            'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-CALENDAR:keep\r\n'
+            '$zone$override'
+            'BEGIN:VTODO\r\nUID:series\r\nSUMMARY:Master\r\nX-TASK:keep\r\n'
+            '$schedule$alarms'
+            'END:VTODO\r\nEND:VCALENDAR\r\n',
+      );
+      final repository = harness.taskRepository;
+      await harness.syncService.syncAccount(fixture.account);
+      final task = _singleTask(await repository.loadTasks());
+      expect(task.sourceTodoIndex, 1);
+      expect(task.dueAt, DateTime.utc(2026, 12, 18));
+      final collections = await repository.loadTaskCollections(
+        fixture.account.accountId,
+      );
+      final removed = (collections as Success<List<TaskCollection>>).value
+          .singleWhere((c) => c.collectionId == task.collectionId);
+      fixture.remoteAccount.collections.remove('removed');
+      await repository.updateTask(
+        task.copyWith(
+          title: 'Edited offline',
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        ),
+      );
+      final recovery = await TaskListRemovalService(taskRepository: repository)
+          .moveTasks(removed: removed, target: fixture.collection);
+      expect((recovery as Success<int>).value, 1);
+      final draft = _singleTask(await repository.loadPendingSyncTasks());
+      final name = calDavCreateFileName(draft);
+      final path = '${remote.path}$name';
+      harness.server.fail(method: 'PUT', path: path, statusCode: 503);
+      final failed = await harness.syncService.syncAccount(fixture.account);
+      expect(
+        (failed as Failure<TaskSyncSummary>).error.code,
+        AppErrorCode.serverUnavailable,
+      );
+      expect(remote.objects, isEmpty);
+      harness.server.clearFailures();
+
+      final (repo, sync) = harness.restartFromDisk();
+      final retry = _singleTask(await repo.loadPendingSyncTasks());
+      expect(retry.sourceCalendarData, task.sourceCalendarData);
+      expect(retry.sourceTodoIndex, 1);
+      expect(retry.remoteUri, isNull);
+      expect(retry.etag, isNull);
+      expect(retry.syncStatus, TaskSyncStatus.pendingCreate);
+      for (final pushes in [1, 0]) {
+        final result = await sync.syncAccount(fixture.account);
+        final summary = (result as Success<TaskSyncSummary>).value;
+        expect(summary.hasWarnings, isFalse);
+        expect(summary.pushedChanges, pushes);
+        final saved = _singleTask(await repo.loadTasks());
+        expect(saved.uid, task.uid);
+        expect(saved.title, 'Edited offline');
+        expect(saved.sourceTodoIndex, 1);
+        expect(saved.dueAt, task.dueAt);
+        expect(saved.reminderAt, task.reminderAt);
+        expect(saved.remoteUri?.path, path);
+        expect(saved.syncStatus, TaskSyncStatus.synced);
+      }
+      final writes = harness.server.requests.where(
+        (r) => ['PUT', 'MOVE', 'DELETE'].contains(r.method),
+      );
+      expect(writes.map((r) => r.path), [path, path]);
+      for (final write in writes) {
+        expect(write.method, 'PUT');
+        expect(write.headers['if-none-match'], '*');
+        expect(write.headers, isNot(contains('if-match')));
+      }
+      expect(remote.objects.keys, [name]);
+      final body = remote.objects[name]!.calendarData;
+      for (final part in [
+        zone,
+        override,
+        schedule,
+        alarms,
+        'X-CALENDAR:keep',
+        'X-TASK:keep',
+      ]) {
+        expect(body, contains(part));
+      }
+      expect(body, contains('SUMMARY:Edited offline\r\n'));
+      expect('BEGIN:VTODO'.allMatches(body), hasLength(2));
+      expect('BEGIN:VALARM'.allMatches(body), hasLength(2));
+    },
+  );
+
+  test(
+    'a server that strips recovered data leaves both copies for review',
+    () async {
+      final fixture = await demoAccount();
+      final old = fixture.remoteAccount.addTaskCollection(
+        id: 'old',
+        displayName: 'Old',
+      );
+      const extra = 'X-CLIENT:preserve';
+      old.addTask(
+        objectName: 'example.ics',
+        calendarData: _vtodo(
+          uid: 'example',
+          summary: 'Example',
+          customProperties: [extra],
+        ),
+      );
+      final repo = harness.taskRepository;
+      final sync = harness.syncService;
+      await sync.syncAccount(fixture.account);
+      final task = _singleTask(await repo.loadTasks());
+      final lists = await repo.loadTaskCollections(fixture.account.accountId);
+      final removed = (lists as Success<List<TaskCollection>>).value
+          .singleWhere((c) => c.collectionId == task.collectionId);
+      fixture.remoteAccount.collections.remove('old');
+      await TaskListRemovalService(taskRepository: repo)
+          .moveTasks(removed: removed, target: fixture.collection);
+      harness.server.normalizeUpload = (body) =>
+          body.replaceFirst('$extra\r\n', '');
+      await sync.syncAccount(fixture.account);
+      final review = _singleTask(await repo.loadTasks());
+      expect(review.syncStatus, TaskSyncStatus.syncConflict);
+      expect(review.sourceCalendarData, isNot(contains(extra)));
+      expect(review.conflictDraft?.sourceCalendarData, contains(extra));
+      await repo.resolveTaskConflict(review, keepLocal: true);
+      await sync.syncAccount(fixture.account);
+      final again = _singleTask(await repo.loadTasks());
+      expect(again.syncStatus, TaskSyncStatus.syncConflict);
+      expect(again.conflictDraft?.sourceCalendarData, contains(extra));
+      harness.server.normalizeUpload = null;
+      await repo.resolveTaskConflict(again, keepLocal: true);
+      await sync.syncAccount(fixture.account);
+      expect(
+        _singleTask(await repo.loadTasks()).syncStatus,
+        TaskSyncStatus.synced,
+      );
+      expect(
+        fixture.remoteCollection.objects.values.single.calendarData,
+        contains(extra),
+      );
+    },
   );
 
   test(
@@ -877,82 +1105,94 @@ void main() {
     );
   }
 
-  for (final create in [true, false]) {
-    test(
-      'a newer edit stays queued while a ${create ? "create" : "PUT"} finishes',
-      () async {
-        final fixture = await demoAccount();
-        final repository = harness.taskRepository;
-        if (create) {
-          await repository.createTask(
-            _localTask(
-              localId: 'draft',
-              accountId: fixture.account.accountId,
-              collectionId: fixture.collection.collectionId,
-              uid: 'during',
-              title: 'Submitted',
-              now: DateTime.utc(2026, 1, 1),
-            ),
-          );
-        } else {
-          fixture.remoteCollection.addTask(
-            objectName: 'during.ics',
-            calendarData: _vtodo(uid: 'during', summary: 'Initial'),
-          );
-          await harness.syncService.syncAccount(fixture.account);
-          final old = _singleTask(await repository.loadTasks());
-          await repository.updateTask(
-            old.copyWith(
-              title: 'Submitted',
-              syncStatus: TaskSyncStatus.pendingUpdate,
-            ),
-          );
-        }
-        final sync = TaskSyncService(
-          taskRepository: repository,
-          credentialStore: harness.credentialStore,
-          calDavService: HttpCalDavDiscoveryService(
-            client: _BeforePutResponse(harness.client, () async {
-              final pending = _singleTask(
-                await repository.loadPendingSyncTasks(),
-              );
-              // Also exercise two edits with the same timestamp.
-              await repository.updateTask(
-                pending.copyWith(
-                  title: 'Later',
-                  description: 'New local notes',
-                ),
-              );
-            }),
+  for (final operation in ['create', 'PUT', 'legacy PUT']) {
+    final create = operation == 'create';
+    final legacy = operation == 'legacy PUT';
+    test('a newer edit stays queued while a $operation finishes on the server', () async {
+      final fixture = await demoAccount();
+      final repository = harness.taskRepository;
+      if (create) {
+        await repository.createTask(
+          _localTask(
+            localId: 'draft',
+            accountId: fixture.account.accountId,
+            collectionId: fixture.collection.collectionId,
+            uid: 'during',
+            title: 'Submitted',
+            now: DateTime.utc(2026, 1, 1),
           ),
         );
-        expect(
-          await sync.syncAccount(fixture.account),
-          isA<Success<TaskSyncSummary>>(),
+      } else {
+        fixture.remoteCollection.addTask(
+          objectName: 'during.ics',
+          calendarData: _vtodo(
+            uid: 'during',
+            summary: 'Initial',
+            status: legacy ? 'PENDING' : 'NEEDS-ACTION',
+          ),
         );
-        final edited = _singleTask(await repository.loadPendingSyncTasks());
-        final stored = fixture.remoteCollection.objects.values.single;
-        expect(edited.title, 'Later');
-        expect(edited.description, 'New local notes');
-        expect(edited.syncStatus, TaskSyncStatus.pendingUpdate);
-        expect(edited.sourceCalendarData, contains('SUMMARY:Submitted'));
-        expect(edited.etag, stored.etag);
-        expect(edited.remoteUri, isNotNull);
-        expect(edited.localId, isNot('draft'));
-        expect(
-          await harness.syncService.syncAccount(fixture.account),
-          isA<Success<TaskSyncSummary>>(),
+        await harness.syncService.syncAccount(fixture.account);
+        final old = _singleTask(await repository.loadTasks());
+        await repository.updateTask(
+          old.copyWith(
+            title: 'Submitted',
+            syncStatus: TaskSyncStatus.pendingUpdate,
+          ),
         );
+        if (legacy) {
+          harness.database.raw.execute(
+            "UPDATE tasks SET source_calendar_data=NULL, status='needsAction'",
+          );
+        }
+      }
+      final sync = TaskSyncService(
+        taskRepository: repository,
+        credentialStore: harness.credentialStore,
+        calDavService: HttpCalDavDiscoveryService(
+          client: _BeforePutResponse(harness.client, () async {
+            final pending = _singleTask(
+              await repository.loadPendingSyncTasks(),
+            );
+            // Also exercise two edits with the same timestamp.
+            await repository.updateTask(
+              pending.copyWith(title: 'Later', description: 'New local notes'),
+            );
+          }),
+        ),
+      );
+      expect(
+        await sync.syncAccount(fixture.account),
+        isA<Success<TaskSyncSummary>>(),
+      );
+      final edited = _singleTask(await repository.loadPendingSyncTasks());
+      final stored = fixture.remoteCollection.objects.values.single;
+      expect(edited.title, 'Later');
+      expect(edited.description, 'New local notes');
+      expect(edited.syncStatus, TaskSyncStatus.pendingUpdate);
+      expect(edited.sourceCalendarData, contains('SUMMARY:Submitted'));
+      if (legacy) expect(edited.status, TaskStatus.pending);
+      expect(edited.etag, stored.etag);
+      expect(edited.remoteUri, isNotNull);
+      expect(edited.localId, isNot('draft'));
+      expect(
+        await harness.syncService.syncAccount(fixture.account),
+        isA<Success<TaskSyncSummary>>(),
+      );
+      expect(
+        fixture.remoteCollection.objects.values.single.calendarData,
+        contains('SUMMARY:Later'),
+      );
+      if (legacy) {
         expect(
           fixture.remoteCollection.objects.values.single.calendarData,
-          contains('SUMMARY:Later'),
+          contains('STATUS:PENDING'),
         );
-        expect(
-          _singleTask(await repository.loadTasks()).syncStatus,
-          TaskSyncStatus.synced,
-        );
-      },
-    );
+      }
+      expect(
+        _singleTask(await repository.loadTasks()).syncStatus,
+        TaskSyncStatus.synced,
+      );
+    });
   }
 
   test('an interrupted create rekey rolls back and retry cannot duplicate the task', () async {
@@ -3559,6 +3799,7 @@ class _SyncHarness {
 
     return _AccountFixture(
       account: account,
+      remoteAccount: remoteAccount,
       collection: collection,
       remoteCollection: remoteCollection,
     );
@@ -3579,11 +3820,13 @@ class _SyncHarness {
 class _AccountFixture {
   const _AccountFixture({
     required this.account,
+    required this.remoteAccount,
     required this.collection,
     required this.remoteCollection,
   });
 
   final CalDavAccount account;
+  final FakeCalDavAccount remoteAccount;
   final TaskCollection collection;
   final FakeCalDavTaskCollection remoteCollection;
 }

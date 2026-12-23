@@ -16,6 +16,7 @@ import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_task_status.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:xml/xml.dart';
@@ -237,6 +238,19 @@ const unsafeCalendarEdit = AppError(
 
 typedef _SerializedTask = ({String body, String? rule});
 
+// Rows without source data can only recover their original status after
+// fetching the matching revision. Keep intentional completions and advances.
+Task _restoreLegacyStatus(Task task, Task verified) {
+  final data = verified.sourceCalendarData;
+  if (data == null ||
+      task.status != TaskStatus.needsAction ||
+      task.pendingRepeatStart != null) {
+    return task;
+  }
+  final status = legacyCalendarStatus(data, task.uid, task.sourceTodoIndex);
+  return status == null ? task : task.copyWith(status: status);
+}
+
 bool _sameEditableFields(Task left, Task right) =>
     left.title == right.title &&
     left.description == right.description &&
@@ -337,7 +351,9 @@ Task _parseTaskFromCalendarData({
       description: recoverBetterbirdDescription(
         properties['DESCRIPTION']?.value,
       ),
-      status: _parseCalDavTaskStatus(properties['STATUS']?.value),
+      status:
+          calendarTaskStatus(properties['STATUS']?.value) ??
+          TaskStatus.needsAction,
       dueAt: _parseCalDavICalendarDate(properties['DUE']),
       dueIsDateOnly: _isCalDavDateOnly(properties['DUE']),
       reminderAt: _parseCalDavReminderAt(properties),
@@ -593,38 +609,13 @@ DateTime? _parseCalDavDateTimeInTimeZone({
   try {
     final location = resolveCalendarZone(timeZoneId);
     if (location == null) return null;
-    // Resolve repeated hours the same way when reading and writing. Retain
-    // the parser's gap handling for existing tasks from other clients.
-    final instant = calendarInstant(
+    return importedCalendarInstant(
       location,
       DateTime.utc(year, month, day, hour, minute, second),
-    );
-    if (instant != null) return instant;
-    final utc = tz.TZDateTime(
-      location,
-      year,
-      month,
-      day,
-      hour,
-      minute,
-      second,
-    ).toUtc();
-    return DateTime.fromMicrosecondsSinceEpoch(
-      utc.microsecondsSinceEpoch,
-      isUtc: true,
     );
   } on Object {
     return null;
   }
-}
-
-TaskStatus _parseCalDavTaskStatus(String? value) {
-  return switch (value?.toUpperCase()) {
-    'COMPLETED' => TaskStatus.completed,
-    'IN-PROCESS' => TaskStatus.inProcess,
-    'CANCELLED' => TaskStatus.cancelled,
-    _ => TaskStatus.needsAction,
-  };
 }
 
 int? _parseCalDavPriority(String? value) {
@@ -1020,7 +1011,7 @@ class HttpCalDavDiscoveryService
             return const Failure(_missingEtag);
           }
         }
-        task = task.copyWith(
+        task = _restoreLegacyStatus(task, verified).copyWith(
           sourceCalendarData: verified.sourceCalendarData,
           sourceTodoIndex: task.sourceTodoIndex ?? verified.sourceTodoIndex,
         );
@@ -1405,7 +1396,15 @@ class HttpCalDavDiscoveryService
         calendarData: body,
         syncedAt: now,
       );
+      // A list recovery can be the only surviving copy of other clients'
+      // data. Confirm the whole upload before discarding the local source.
+      final recovered = ifMatch == null && task.sourceCalendarData != null;
+      final stored = value.sourceCalendarData!;
       if (!_sameEditableFields(submitted, value) ||
+          (body != stored &&
+              (recovered
+                  ? !equivalentMoveData(body, stored, uid: task.uid)
+                  : !retainsCalendarExtras(submitted, value))) ||
           (task.pendingRepeatStart != null &&
               !sameUploadedSchedule(submitted, value))) {
         return const Failure(
@@ -1688,7 +1687,7 @@ class HttpCalDavDiscoveryService
       final target = _checkedUrl(serverUrl, _moveTarget(source, list));
       if (target == source) return failed;
       final session = _CalDavSession(serverUrl, username, password);
-      final moved = task.copyWith(
+      var moved = task.copyWith(
         localId: calDavResourceId(task.accountId, target),
         remoteCollectionId: destination.collectionId,
         remoteUri: target,
@@ -1706,6 +1705,7 @@ class HttpCalDavDiscoveryService
         );
         if (before is! Success<Task>) return failed;
         if (before.value.etag != tag) return const Failure(_missingEtag);
+        moved = _restoreLegacyStatus(moved, before.value);
         original = before.value.sourceCalendarData;
       }
       final parts = SourceCalendarParts.parse(
@@ -1825,6 +1825,11 @@ class HttpCalDavDiscoveryService
       task.sourceCalendarData,
       todoIndex: task.sourceTodoIndex,
     );
+    if (task.sourceTodoIndex == null &&
+        (source.todosBefore.isNotEmpty || source.todosAfter.isNotEmpty)) {
+      // A UID alone cannot identify the component of a legacy queued edit.
+      return const Failure(unsafeCalendarEdit);
+    }
     final sourceProperties = _parseTaskProperties(
       source,
       expectedUid: task.sourceCalendarData?.isNotEmpty == true
@@ -2024,7 +2029,8 @@ class HttpCalDavDiscoveryService
     CalendarSchedule schedule,
   ) {
     final creating = source.properties.isEmpty;
-    final status = _parseCalDavTaskStatus(fields['STATUS']?.value);
+    final status =
+        calendarTaskStatus(fields['STATUS']?.value) ?? TaskStatus.needsAction;
     final completionChanged =
         (status == TaskStatus.completed) != task.isCompleted;
 
@@ -2055,7 +2061,7 @@ class HttpCalDavDiscoveryService
             ? null
             : text('DESCRIPTION', notes),
       if (creating || status != task.status)
-        'STATUS': scalar('STATUS', _statusValue(task.status)),
+        'STATUS': scalar('STATUS', calendarStatusValue(task.status)),
       if (creating || completionChanged)
         'PERCENT-COMPLETE': scalar(
           'PERCENT-COMPLETE',
@@ -2171,15 +2177,6 @@ class HttpCalDavDiscoveryService
       return null;
     }
     return id;
-  }
-
-  String _statusValue(TaskStatus status) {
-    return switch (status) {
-      TaskStatus.needsAction => 'NEEDS-ACTION',
-      TaskStatus.inProcess => 'IN-PROCESS',
-      TaskStatus.completed => 'COMPLETED',
-      TaskStatus.cancelled => 'CANCELLED',
-    };
   }
 
   AppError? _failureForResponse(

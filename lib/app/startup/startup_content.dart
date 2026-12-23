@@ -5522,22 +5522,15 @@ class _RepeatPickerDialog extends StatefulWidget {
 enum _RepeatEnd { never, onDate, after }
 
 class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
+  static const _custom = 'custom';
   static const _frequencies = <(String, String)>[
     ('DAILY', 'Daily'),
     ('WEEKLY', 'Weekly'),
     ('MONTHLY', 'Monthly'),
     ('YEARLY', 'Yearly'),
   ];
-  static const _canonicalWeekdayOrder = <String>[
-    'MO',
-    'TU',
-    'WE',
-    'TH',
-    'FR',
-    'SA',
-    'SU',
-  ];
 
+  late final _initialParts = editableRepeatParts(widget.initialValue);
   String? _frequency;
   late final TextEditingController _intervalController;
   late final TextEditingController _occurrenceController;
@@ -5560,22 +5553,17 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
   @override
   void initState() {
     super.initState();
-    final parts = _parseRecurrenceRule(widget.initialValue);
-    final parsedFrequency = parts['FREQ'];
-    _frequency = _frequencies.any((entry) => entry.$1 == parsedFrequency)
-        ? parsedFrequency
-        : null;
+    final parts = _initialParts ?? const <String, String>{};
+    _frequency = _initialParts == null ? _custom : parts['FREQ'];
     _intervalController = TextEditingController(
-      text: _positiveRuleNumber(parts['INTERVAL'])?.toString() ?? '1',
+      text: positiveRepeatNumber(parts['INTERVAL'])?.toString() ?? '1',
     );
     _occurrenceController = TextEditingController(
-      text: _positiveRuleNumber(parts['COUNT'])?.toString() ?? '10',
+      text: positiveRepeatNumber(parts['COUNT'])?.toString() ?? '10',
     );
     final byDay = parts['BYDAY'];
     if (byDay != null) {
-      _weekdays.addAll(
-        byDay.split(',').where((day) => _canonicalWeekdayOrder.contains(day)),
-      );
+      _weekdays.addAll(byDay.split(','));
     }
     if (_weekdays.isEmpty) {
       final weekday =
@@ -5584,7 +5572,7 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
           widget.dueWeekday;
       _weekdays.add(
         weekday != null && weekday >= 1 && weekday <= 7
-            ? _canonicalWeekdayOrder[weekday - 1]
+            ? repeatWeekdays[weekday - 1]
             : 'MO',
       );
     }
@@ -5619,10 +5607,7 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: _isValid
-              ? () => Navigator.of(context)
-                    .pop<_RepeatChoice>((rule: _buildRule(), newDue: _newDue))
-              : null,
+          onPressed: _isValid ? _save : null,
           child: const Text('Save'),
         ),
       ],
@@ -5644,6 +5629,16 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
               subtitle: widget.taskTitle,
             ),
             const SizedBox(height: 16),
+            if (_initialParts == null)
+              _RepeatOption(
+                label: 'Custom repeat',
+                subtitle:
+                    'Orlin can’t edit this schedule. Choose another '
+                    'option to replace it.',
+                value: _custom,
+                groupValue: _frequency ?? _dialogClearedString,
+                onChanged: (value) => setState(() => _frequency = value),
+              ),
             _RepeatOption(
               label: 'Does not repeat',
               value: _dialogClearedString,
@@ -5685,10 +5680,10 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
   }
 
   bool get _isValid {
-    if (_frequency == null) {
+    if (_frequency == null || _frequency == _custom) {
       return true;
     }
-    if (_positiveRuleNumber(_intervalController.text) == null) {
+    if (positiveRepeatNumber(_intervalController.text) == null) {
       return false;
     }
     return switch (_repeatEnd) {
@@ -5696,8 +5691,33 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       _RepeatEnd.onDate =>
         _endDate != null && (_newDue == null || !_newDue!.isAfter(_endDate!)),
       _RepeatEnd.after =>
-        _positiveRuleNumber(_occurrenceController.text) != null,
+        positiveRepeatNumber(_occurrenceController.text) != null,
     };
+  }
+
+  Future<void> _save() async {
+    if (_frequency == _custom) {
+      // Keep the original rule and start, without proposing a deadline or
+      // queuing an update. This also handles switching back to Custom repeat.
+      Navigator.of(context).pop();
+      return;
+    }
+    if (_initialParts == null) {
+      final remove = _frequency == null;
+      final confirmed = await _showDestructiveConfirm(
+        context,
+        title: remove ? 'Remove custom repeat?' : 'Replace custom repeat?',
+        body: remove
+            ? 'This task will stop repeating on all your devices after sync. '
+                  'Orlin can’t recreate the original schedule.'
+            : 'The new repeat will apply to all your devices after sync. '
+                  'Orlin can’t recreate the original schedule.',
+        confirmLabel: remove ? 'Remove' : 'Replace',
+      );
+      if (!mounted || !confirmed) return;
+    }
+    Navigator.of(context)
+        .pop<_RepeatChoice>((rule: _buildRule(), newDue: _newDue));
   }
 
   void _toggleWeekday(String weekday) {
@@ -5722,7 +5742,7 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       if (_weekdays.length == 1) {
         _weekdays
           ..clear()
-          ..add(_canonicalWeekdayOrder[selected.weekday - 1]);
+          ..add(repeatWeekdays[selected.weekday - 1]);
       }
     });
   }
@@ -5751,26 +5771,30 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
       return null;
     }
     final parts = <String>['FREQ=$frequency'];
-    final interval = _positiveRuleNumber(_intervalController.text)!;
+    final interval = positiveRepeatNumber(_intervalController.text)!;
     if (interval > 1) {
       parts.add('INTERVAL=$interval');
     }
     if (frequency == 'WEEKLY') {
-      final orderedDays = _canonicalWeekdayOrder
-          .where(_weekdays.contains)
-          .join(',');
+      final orderedDays = repeatWeekdays.where(_weekdays.contains).join(',');
       parts.add('BYDAY=$orderedDays');
     }
-    if (frequency == 'MONTHLY' &&
-        _parseRecurrenceRule(widget.initialValue)['BYMONTHDAY'] == '-1') {
+    if (frequency == 'MONTHLY' && _initialParts?['BYMONTHDAY'] == '-1') {
       parts.add('BYMONTHDAY=-1');
     }
     switch (_repeatEnd) {
       case _RepeatEnd.never:
         break;
       case _RepeatEnd.onDate:
-        // Sync interprets this inclusive date in the series' start zone.
         final date = _endDate!;
+        // An imported cutoff can be earlier than the end of the day.
+        final until = _initialParts?['UNTIL'];
+        if (until != null &&
+            repeatEndDay(until, task: widget.sourceTask) == date) {
+          parts.add('UNTIL=$until');
+          break;
+        }
+        // Sync interprets this inclusive date in the series' start zone.
         parts.add(
           'UNTIL=${date.year.toString().padLeft(4, '0')}'
           '${date.month.toString().padLeft(2, '0')}'
@@ -5778,29 +5802,11 @@ class _RepeatPickerDialogState extends State<_RepeatPickerDialog> {
         );
         break;
       case _RepeatEnd.after:
-        parts.add('COUNT=${_positiveRuleNumber(_occurrenceController.text)!}');
+        parts.add('COUNT=${positiveRepeatNumber(_occurrenceController.text)!}');
         break;
     }
     return parts.join(';');
   }
-}
-
-Map<String, String> _parseRecurrenceRule(String? rule) {
-  if (rule == null || rule.trim().isEmpty) {
-    return const {};
-  }
-  return {
-    for (final part in rule.toUpperCase().split(';'))
-      if (part.contains('='))
-        part.substring(0, part.indexOf('=')): part.substring(
-          part.indexOf('=') + 1,
-        ),
-  };
-}
-
-int? _positiveRuleNumber(String? value) {
-  final parsed = int.tryParse(value?.trim() ?? '');
-  return parsed != null && parsed >= 1 ? parsed : null;
 }
 
 String _formatRepeatEnd(DateTime day, AppDateTimeFormatter formatter) =>
@@ -5827,8 +5833,11 @@ String _recurrenceSummary(
   required AppDateTimeFormatter dateTimeFormatter,
   bool sentence = false,
 }) {
-  final parts = _parseRecurrenceRule(recurrenceRule);
-  final interval = _positiveRuleNumber(parts['INTERVAL']) ?? 1;
+  final parts = editableRepeatParts(recurrenceRule);
+  if (parts == null) {
+    return sentence ? 'Repeats on a custom schedule' : 'Custom repeat';
+  }
+  final interval = positiveRepeatNumber(parts['INTERVAL']) ?? 1;
   final unit = switch (parts['FREQ']) {
     'DAILY' => interval == 1 ? 'day' : 'days',
     'WEEKLY' => interval == 1 ? 'week' : 'weeks',
@@ -5862,7 +5871,7 @@ String _recurrenceSummary(
 
   final until = parts['UNTIL'];
   final lastDay = until == null ? null : repeatEndDay(until, task: sourceTask);
-  final count = _positiveRuleNumber(parts['COUNT']);
+  final count = positiveRepeatNumber(parts['COUNT']);
   if (lastDay != null) {
     buffer.write(' until ${_formatRepeatEnd(lastDay, dateTimeFormatter)}');
   } else if (count != null) {
@@ -7049,9 +7058,11 @@ class _RepeatOption extends StatelessWidget {
     required this.value,
     required this.groupValue,
     required this.onChanged,
+    this.subtitle,
   });
 
   final String label;
+  final String? subtitle;
   final String value;
   final String groupValue;
   final ValueChanged<String> onChanged;
@@ -7059,13 +7070,35 @@ class _RepeatOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selected = value == groupValue;
+    final theme = Theme.of(context);
+    final title = Text(label, style: theme.textTheme.titleMedium);
 
-    return _DialogOptionRow(
-      key: ValueKey('repeat-option-$value'),
-      onTap: () => onChanged(value),
-      leading: _SelectionIndicator(selected: selected),
-      leadingTargetKey: ValueKey('repeat-option-$value-leading-target'),
-      child: Text(label, style: Theme.of(context).textTheme.titleMedium),
+    return Semantics(
+      checked: selected,
+      inMutuallyExclusiveGroup: true,
+      child: _DialogOptionRow(
+        key: ValueKey('repeat-option-$value'),
+        onTap: () => onChanged(value),
+        leading: _SelectionIndicator(selected: selected),
+        leadingTargetKey: ValueKey('repeat-option-$value-leading-target'),
+        child: subtitle == null
+            ? title
+            : Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    title,
+                    Text(
+                      subtitle!,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+      ),
     );
   }
 }
@@ -7210,7 +7243,7 @@ class _RepeatDetails extends StatelessWidget {
           _weekdays[(localizations.firstDayOfWeekIndex + offset) %
               DateTime.daysPerWeek],
     );
-    final interval = _positiveRuleNumber(intervalController.text) ?? 1;
+    final interval = positiveRepeatNumber(intervalController.text) ?? 1;
     final largeText = MediaQuery.textScalerOf(context).scale(16) > 16;
     final unit = switch (frequency) {
       'DAILY' => interval == 1 ? 'day' : 'days',
@@ -7331,7 +7364,7 @@ class _RepeatDetails extends StatelessWidget {
                   onChanged: onOccurrenceChanged,
                 ),
                 Text(
-                  (_positiveRuleNumber(occurrenceController.text) ?? 0) == 1
+                  (positiveRepeatNumber(occurrenceController.text) ?? 0) == 1
                       ? 'occurrence'
                       : 'occurrences',
                 ),
@@ -18161,6 +18194,8 @@ Future<void> _compareTaskVersions({
   final draft = server.conflictDraft;
   if (draft == null) return;
   final deleting = draft.syncStatus == TaskSyncStatus.pendingDelete;
+  final recovering = draft.syncStatus == TaskSyncStatus.pendingCreate &&
+      draft.sourceCalendarData != null;
   final moving = !deleting && draft.collectionId != server.collectionId;
   final repository = await ref.read(taskRepositoryProvider.future);
   final listNames = <String, String>{};
@@ -18180,6 +18215,8 @@ Future<void> _compareTaskVersions({
       TaskStatus.completed => 'Completed',
       TaskStatus.inProcess => 'In progress',
       TaskStatus.cancelled => 'Cancelled',
+      TaskStatus.pending => 'Pending',
+      TaskStatus.failed => 'Failed',
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -18227,6 +18264,10 @@ Future<void> _compareTaskVersions({
                 ? 'Deleting will remove the updated task on the next sync.'
                 : moving
                 ? 'Keeping your changes will move this task on the next sync.'
+                : recovering
+                ? 'The recovered task may differ in details that aren’t shown '
+                      'here, such as extra reminders. Keeping your changes '
+                      'will replace the server copy on the next sync.'
                 : 'Your changes will replace the server copy on the next sync.',
           ),
         ],

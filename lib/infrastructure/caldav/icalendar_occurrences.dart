@@ -1,6 +1,7 @@
 import 'package:orlin_tasks/features/tasks/domain/recurrence_step.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_task_status.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 
 /// Show the first unexcluded occurrence without altering the source or RRULE.
@@ -119,14 +120,11 @@ _Projection? _projection(Task task, {bool findNext = false}) {
     }
     final rule = fields['RRULE']?.rawValue;
     if (rule == null) return null;
-    final status = switch (fields['STATUS']?.value.toUpperCase()) {
-      null || 'NEEDS-ACTION' => TaskStatus.needsAction,
-      'IN-PROCESS' => TaskStatus.inProcess,
-      'COMPLETED' => TaskStatus.completed,
-      _ => null,
-    };
+    final status = calendarTaskStatus(fields['STATUS']?.value);
     final stamp = fields['COMPLETED'];
-    if (status == null || stamp != null && status != TaskStatus.completed) {
+    if (status == null ||
+        status == TaskStatus.cancelled ||
+        stamp != null && status != TaskStatus.completed) {
       return null;
     }
     final first = _day(fields['DTSTART']);

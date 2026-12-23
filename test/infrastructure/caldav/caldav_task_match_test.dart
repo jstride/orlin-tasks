@@ -55,6 +55,28 @@ void main() {
     },
   );
 
+  test('a missing extension blocks automatic resolution without hiding server edits', () {
+    Task extra(Task task, String line) => task.copyWith(
+      sourceCalendarData: data.replaceFirst('END:VTODO', '$line\r\nEND:VTODO'),
+      sourceTodoIndex: 0,
+    );
+    final original = extra(draft, 'X-CLIENT:keep');
+    expect(serverHasTaskUpdate(server, original), isFalse);
+    expect(serverDroppedCalendarDetails(server, original), isTrue);
+    expect(
+      serverDroppedCalendarDetails(extra(server, 'X-NEW:added'), original),
+      isFalse,
+    );
+    expect(
+      serverDroppedCalendarDetails(server.copyWith(title: 'Changed'), original),
+      isFalse,
+    );
+    expect(
+      serverHasTaskUpdate(extra(server, 'X-CLIENT:keep'), original),
+      isTrue,
+    );
+  });
+
   test('requires the same resource, operation and all editable fields', () {
     for (final (reason, edit) in [
       ('create', draft.copyWith(syncStatus: TaskSyncStatus.pendingCreate)),

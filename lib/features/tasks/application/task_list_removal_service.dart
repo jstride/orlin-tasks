@@ -3,7 +3,6 @@ import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
-import 'package:orlin_tasks/features/tasks/domain/task_identity.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
 
@@ -25,94 +24,38 @@ class TaskListRemovalService {
 
   final TaskRepository taskRepository;
 
-  /// Moves every task of [removed] into [target] and drops [removed] from this
-  /// device. The tasks are created in [target] as new tasks waiting to upload
-  /// (the server has no copy of them to move), so nothing is lost. Returns how
-  /// many tasks moved.
-  ///
-  /// Creates every new task before removing any old one: if saving fails part
-  /// way, the old list is still complete.
+  /// Queue new uploads in [target] and drop [removed] together. A failed
+  /// attempt leaves the original list intact and no partial copies to retry.
   Future<Result<int>> moveTasks({
     required TaskCollection removed,
     required TaskCollection target,
   }) async {
-    if (removed.collectionId == target.collectionId) {
+    if (removed.collectionId == target.collectionId ||
+        removed.accountId != target.accountId) {
       return const Failure(
         AppError(
           code: AppErrorCode.validationFailed,
-          message: 'Choose a different list to move the tasks to.',
+          message: 'Choose a different list in the same account.',
         ),
       );
     }
-    final tasksResult = await taskRepository.loadTasks();
-    if (tasksResult case Failure(:final error)) {
-      return Failure(error);
-    }
-    final tasks = (tasksResult as Success<List<Task>>).value
-        .where((task) => task.collectionId == removed.collectionId)
-        .toList(growable: false);
-
-    // A move into the missing list may still have its original on the
-    // server. Recreating it here would duplicate it and lose the validator.
-    if (tasks.any(
-      (task) =>
-          task.conflictDraft != null ||
-          (task.remoteCollectionId != null &&
-              task.remoteCollectionId != removed.collectionId),
-    )) {
+    final Object repository = taskRepository;
+    if (repository is! TaskCollectionRemover) {
       return const Failure(
         AppError(
-          code: AppErrorCode.syncConflict,
-          message:
-              'Resolve pending moves and conflicts before moving this list.',
+          code: AppErrorCode.localCacheError,
+          message: 'Could not recover this list safely on this device.',
         ),
       );
     }
-
-    final now = DateTime.now().toUtc();
-    final created = <Task>[];
-    for (final task in tasks) {
-      // A new local id and no server address: it is a brand-new task as far as
-      // the target list's server is concerned. Everything the person wrote
-      // (and its uid, due time, reminder, repeat) comes along.
-      final moved = Task(
-        localId: newTaskLocalId(),
-        accountId: task.accountId,
-        collectionId: target.collectionId,
-        uid: task.uid,
-        title: task.title,
-        description: task.description,
-        status: task.status,
-        dueAt: task.dueAt,
-        dueIsDateOnly: task.dueIsDateOnly,
-        reminderAt: task.reminderAt,
-        recurrenceRule: task.recurrenceRule,
-        repeatStartDate: task.repeatStartDate,
-        priority: task.priority,
-        completedAt: task.completedAt,
-        createdAt: task.createdAt,
-        updatedAt: now,
-        manualOrder: task.manualOrder,
-        syncStatus: TaskSyncStatus.pendingCreate,
-      );
-      final result = await taskRepository.createTask(moved);
-      if (result case Failure(:final error)) {
-        return Failure(error);
-      }
-      created.add(moved);
-    }
-
-    for (final task in tasks) {
-      final result = await taskRepository.removeTask(task.localId);
-      if (result case Failure(:final error)) {
-        return Failure(error);
-      }
-    }
-    final removal = await _removeList(removed);
-    if (removal case Failure(:final error)) {
-      return Failure(error);
-    }
-    return Success(created.length);
+    final result = await repository.recoverTaskCollection(
+      removed: removed,
+      target: target,
+    );
+    return switch (result) {
+      Success(:final value) => Success(value.length),
+      Failure(:final error) => Failure(error),
+    };
   }
 
   /// Deletes [removed] and every task stored under it from this device.

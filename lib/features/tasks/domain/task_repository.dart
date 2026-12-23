@@ -88,10 +88,20 @@ abstract interface class TaskMoveJournal {
   Future<Result<void>> recordTaskCopy(Task task, Uri target, String targetEtag);
 }
 
+/// The old notification identity and its replacement after local recovery.
+typedef RecoveredTask = ({Task original, String draftId});
+
 /// Optional capability to drop a task list from the local cache once the user
 /// has decided what happens to its tasks. Removing a list never touches the
 /// server: it is only used for lists the server no longer has.
 abstract interface class TaskCollectionRemover {
+  /// Requeue every surviving task and remove the old list in one transaction.
+  /// Only a different list in the same account can receive the drafts.
+  Future<Result<List<RecoveredTask>>> recoverTaskCollection({
+    required TaskCollection removed,
+    required TaskCollection target,
+  });
+
   /// Removes the list and any tasks still stored under it.
   Future<Result<void>> removeTaskCollection(String collectionId);
 }

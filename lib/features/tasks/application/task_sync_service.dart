@@ -9,6 +9,7 @@ import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
 
@@ -803,13 +804,9 @@ class TaskSyncService {
   Task _withSourceList(Task task, List<TaskCollection> collections) {
     final uri = task.remoteUri;
     if (uri == null || task.remoteCollectionId != null) return task;
-    final parent = uri.resolve('.').toString().replaceAll('%40', '@');
     for (final list in collections) {
       if (list.accountId != task.accountId) continue;
-      final url = list.collectionUrl;
-      final path = url.path.endsWith('/') ? url.path : '${url.path}/';
-      final directory = url.replace(path: path).resolve('.');
-      if (parent == directory.toString().replaceAll('%40', '@')) {
+      if (isCalDavListMember(uri, list.collectionUrl)) {
         return list.collectionId == task.collectionId
             ? task
             : task.copyWith(remoteCollectionId: list.collectionId);

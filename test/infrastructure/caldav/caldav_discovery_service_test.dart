@@ -928,6 +928,33 @@ END:VCALENDAR
     syncStatus: TaskSyncStatus.pendingUpdate,
   );
 
+  test('restores the status of a legacy edit from a verified GET', () async {
+    final requests = <http.Request>[];
+    final service = HttpCalDavDiscoveryService(
+      client: MockClient((request) async {
+        requests.add(request);
+        if (request.method == 'GET') {
+          return http.Response(
+            etagSource.replaceFirst('NEEDS-ACTION', 'FAILED'),
+            200,
+            headers: {'etag': '"etag-1"'},
+          );
+        }
+        return http.Response('', 204, headers: {'etag': '"etag-2"'});
+      }),
+    );
+    final result = await service.updateTask(
+      serverUrl: Uri.parse('https://example.com/caldav/'),
+      task: etagTestTask(DateTime.utc(2026, 6, 23, 10))
+          .copyWith(clearSourceCalendarData: true),
+      username: 'demo',
+      password: 'secret',
+    );
+    expect(requests.map((r) => r.method), ['GET', 'PUT']);
+    expect(requests.last.body, contains('STATUS:FAILED\r\n'));
+    expect((result as Success<Task>).value.status, TaskStatus.failed);
+  });
+
   test('updates a legacy VTODO only after verifying the source ETag', () async {
     final requests = <http.Request>[];
     final service = HttpCalDavDiscoveryService(
