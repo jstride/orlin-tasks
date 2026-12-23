@@ -2043,8 +2043,10 @@ symptoms of forking it.
 - **Header controls share one state-layer language.** Icon buttons and the title
   checkbox take the standard **circular 40dp** state layer; the **editable title**
   takes a **shape-small (8) rounded** layer with the text field's own padding
-  (≈ 8 horizontal / 4 vertical) — never a square-cornered box drawn tight to the
-  glyphs, which reads as a text selection rather than a control. All three use the
+  (8dp on both sides and 4dp above and below). Even a short title fills its
+  available slot. Hover, focus and click share that area, including the blank
+  space after the text. Keep the checkbox and overflow menu independent.
+  On touch platforms the title target is at least 48dp tall. All three use the
   same **8% hover** opacity, so no one control's affordance is heavier than the
   others': the title is the largest element on the surface, so an over-bright
   layer on it dominates the header. A state layer must not be clipped by the
@@ -2130,10 +2132,10 @@ list, a user list, search.
   pinned when task detail was full-screen only; in a ≈580dp drawer it fits ≈30
   characters a line, so ordinary task titles wrapped as a matter of course. The
   title block's height is the one part of §page header allowed to vary.
-- **The title wraps against the full content width, not the first line's width.**
-  Reserve room for the trailing action group on **line 1 only**; lines 2+ run to
-  the surface's trailing content margin. A title box that subtracts `more_vert` from
-  every line wraps earlier than it needs to and leaves a short, ragged second line.
+- **The title uses the full available width.** In a drawer reserve the trailing
+  menu slot on **line 1 only**. The following lines use the full width inside
+  the title padding. When the menu sits above the title, every line gets that
+  full width.
 - Content is identical in both hosts — **do not fork task detail.** Only the
   container changes.
 
@@ -2833,6 +2835,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.55 | 2026-12 | **Task detail title.** Extend hover and editing across the title slot with matching padding on both sides. |
 | 9.54 | 2026-12 | **Completing repeats.** Keep one next occurrence active and the finished occurrence in Completed. |
 | 9.53 | 2026-12 | **Repeat and Due.** Show the proposed due date before saving a repeat, retain existing deadlines and confirm when clearing a deadline would also remove a repeat. |
 | 9.52 | 2026-12 | **§task item — rows line up with the title on phones.** On single-pane pages (Today, a list, a smart list) the checkbox box sat 29dp inside the title and section headers 14dp inside it. Rows now reach 16dp past the page margin so the **checkbox box, section headers and divider line start on the title's keyline**; the divider ends on the trailing margin and the list dot stays under the ⋮. Titles gain ~29dp before truncating. The 48dp checkbox target is unchanged; two-pane layouts are unchanged |

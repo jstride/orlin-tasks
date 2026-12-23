@@ -3852,8 +3852,15 @@ void main() {
       tester.getRect(firstLineRegion).right,
       closeTo(tester.getRect(continuationRegion).right - 40, 0.1),
     );
+    final wrappedControl = tester.getRect(
+      find.byKey(const ValueKey('task-detail-title-control')),
+    );
     expect(
       tester.getRect(continuationRegion).right,
+      closeTo(wrappedControl.right - 8, 0.1),
+    );
+    expect(
+      wrappedControl.right,
       closeTo(
         tester
             .getRect(find.byKey(const ValueKey('task-detail-card-grid')))
@@ -8965,17 +8972,6 @@ void main() {
       listTheme.colorScheme.onSurface.withValues(alpha: 0.08),
     );
     expect(
-      tester
-          .widgetList<Padding>(
-            find.descendant(of: titleControl, matching: find.byType(Padding)),
-          )
-          .any(
-            (padding) =>
-                padding.padding == const EdgeInsets.fromLTRB(8, 4, 0, 4),
-          ),
-      isTrue,
-    );
-    expect(
       tester.getTopLeft(detailTitle).dx -
           tester.getTopRight(detailCheckboxVisual).dx,
       closeTo(16, 0.1),
@@ -10713,6 +10709,50 @@ void main() {
     );
     expect(dueGlyph.left - tile('Due').left, 18);
 
+    final titleControl = find.byKey(
+      const ValueKey('task-detail-title-control'),
+    );
+    final detailTitle = find.byKey(const ValueKey('task-detail-title-text'));
+    expect(
+      find.byKey(const ValueKey('task-detail-title-continuation-region')),
+      findsNothing,
+    );
+    final titleBounds = tester.getRect(titleControl);
+    final titleTextBounds = tester.getRect(detailTitle);
+    final menuBounds = tester.getRect(
+      find.byKey(const ValueKey('task-detail-header-actions')),
+    );
+    expect(titleBounds.right, closeTo(menuBounds.left, 0.1));
+    expect(titleTextBounds.left - titleBounds.left, closeTo(8, 0.1));
+    expect(titleBounds.right - titleTextBounds.right, closeTo(8, 0.1));
+    expect(titleTextBounds.center.dy, closeTo(titleBounds.center.dy, 0.1));
+
+    // Hovering the blank end of a short title must leave the task alone.
+    // Clicking that same space opens the inline editor.
+    final blank = Offset(menuBounds.left - 6, titleBounds.center.dy);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(blank);
+    await tester.pumpAndSettle();
+    expect(titleControl, findsOneWidget);
+    expect(find.text('Task one'), findsWidgets);
+    await mouse.down(blank);
+    await mouse.up();
+    await tester.pumpAndSettle();
+    await mouse.removePointer();
+    expect(titleControl, findsNothing);
+    final input = find.widgetWithText(TextFormField, 'Task one');
+    expect(input, findsOneWidget);
+    expect(tester.getRect(input).right, closeTo(menuBounds.left, 0.1));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(titleControl, findsOneWidget);
+    final untouched =
+        (await taskRepository.loadTasks() as Success<List<Task>>).value;
+    final task = untouched.singleWhere((t) => t.localId == 'task-one');
+    expect(task.title, 'Task one');
+    expect(task.syncStatus, TaskSyncStatus.synced);
+
     // The checkbox of a row in the list works with the sheet open: it
     // completes that task, and the sheet stays where it was.
     await tester.tap(find.byKey(const ValueKey('task-row-checkbox-task-two')));
@@ -11039,7 +11079,7 @@ void main() {
           accountId: accountId,
           collectionId: collectionId,
           uid: 'task-1@example.com',
-          title: 'Compact detail task',
+          title: 'D03',
           status: TaskStatus.needsAction,
           createdAt: now,
           updatedAt: now,
@@ -11103,7 +11143,7 @@ void main() {
       rowBox: compactListDivider,
       rowBleed: kSinglePaneTaskRowBleed,
     );
-    await tester.tap(find.text('Compact detail task').first);
+    await tester.tap(find.text('D03').first);
     await tester.pumpAndSettle();
 
     expect(
@@ -11116,9 +11156,16 @@ void main() {
       rowBox: find.byKey(const ValueKey('task-detail-card-grid')),
     );
 
+    // The compact menu sits above the title, leaving the full width free.
+    final detailGrid = find.byKey(const ValueKey('task-detail-card-grid'));
+    final titleBounds = tester.getRect(
+      find.byKey(const ValueKey('task-detail-title-control')),
+    );
+    expect(titleBounds.right, closeTo(tester.getRect(detailGrid).right, 0.1));
+    expect(titleBounds.height, greaterThanOrEqualTo(48));
+
     // Compact stacks the metadata tiles in one column (DESIGN.md / DS
     // DetailTile); the List tile leads with the list's 32dp colour tile.
-    final detailGrid = find.byKey(const ValueKey('task-detail-card-grid'));
     Finder tileFor(String label) => find
         .ancestor(of: find.text(label), matching: find.byType(InkWell))
         .first;

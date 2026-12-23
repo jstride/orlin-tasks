@@ -20406,6 +20406,7 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
           style: textTheme.headlineMedium,
           decoration: const InputDecoration(
             isDense: true,
+            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             border: UnderlineInputBorder(),
           ),
           onTapOutside: (_) => _titleFocusNode.unfocus(),
@@ -20414,18 +20415,21 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
       );
     }
 
-    return Semantics(
-      button: true,
-      label: 'Edit task title',
-      child: Align(
-        alignment: Alignment.centerLeft,
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Semantics(
+        button: true,
+        label: 'Edit task title',
         child: InkWell(
           key: const ValueKey('task-detail-title-control'),
           onTap: _startTitleEdit,
           borderRadius: BorderRadius.circular(OrlinRadii.sm),
           overlayColor: _stateLayer(Theme.of(context).colorScheme.onSurface),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(8, 4, 0, 4),
+          child: Container(
+            constraints: BoxConstraints(
+              minHeight: _hasPaddedHeaderTargets(context) ? 48 : 0,
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: AnimatedDefaultTextStyle(
               duration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero
@@ -20524,14 +20528,23 @@ class _TaskDetailTitleText extends StatelessWidget {
         final firstLine = textPainter.getLineBoundary(
           const TextPosition(offset: 0),
         );
+        textPainter.dispose();
 
+        // Fill the title slot even for a short label. On desktop the menu
+        // occupies the end of line one, with room below it for longer titles.
         if (firstLine.end >= text.length) {
-          return Text(
-            key: const ValueKey('task-detail-title-text'),
-            text,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            softWrap: true,
+          return Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: SizedBox(
+              width: firstLineWidth,
+              child: Text(
+                key: const ValueKey('task-detail-title-text'),
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           );
         }
 
