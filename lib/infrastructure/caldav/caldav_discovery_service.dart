@@ -143,6 +143,10 @@ class _CalDavUnavailable implements Exception {
   final AppError error;
 }
 
+class _UnconfirmedWrite extends _CalDavUnavailable {
+  _UnconfirmedWrite() : super('The server did not confirm the task change.');
+}
+
 class _UnsafeCalDavUrl implements Exception {
   const _UnsafeCalDavUrl();
 
@@ -223,6 +227,16 @@ String? _strongEtag(String? value) =>
 const _missingEtag = AppError(
   code: AppErrorCode.syncConflict,
   message: 'The task version could not be verified. Review the server copy.',
+);
+
+const _unconfirmedDelete = AppError(
+  code: AppErrorCode.deleteUnconfirmed,
+  message: 'The server has not confirmed deletion. Sync again to retry.',
+);
+
+const _authenticationFailed = AppError(
+  code: AppErrorCode.authenticationFailed,
+  message: 'The CalDAV username or password was not accepted.',
 );
 
 const missingRepeatStart = AppError(
@@ -991,19 +1005,34 @@ class HttpCalDavDiscoveryService
         ..headers['if-match'] = etag;
       final response = await _send(request);
 
-      if (response.statusCode == 404 || response.statusCode == 410) {
+      if (const {200, 204, 404, 410}.contains(response.statusCode)) {
         return const Success(null);
+      }
+      if (response.statusCode == 202) {
+        // RFC 9110 §9.3.5. Acceptance does not confirm removal. Check the
+        // original URI once, without following a job URL or adopting a new
+        // validator that could authorise deleting a replacement.
+        final after = await _readCalendarObject(session, remoteUri);
+        if (after.statusCode == 404 || after.statusCode == 410) {
+          return const Success(null);
+        }
+        if (after.statusCode == 401 || after.statusCode == 403) {
+          return const Failure(_authenticationFailed);
+        }
+        final current = _strongEtag(after.headers['etag']);
+        if (after.statusCode == 200 && current != null && current != etag) {
+          return const Failure(_missingEtag);
+        }
+        return const Failure(_unconfirmedDelete);
       }
 
       final failure = _failureForWriteResponse(
         response,
         unsupportedMessage: 'The task could not be deleted.',
       );
-      if (failure != null) {
-        return Failure(failure);
-      }
-
-      return const Success(null);
+      return Failure(failure ?? _unconfirmedDelete);
+    } on _UnconfirmedWrite {
+      return const Failure(_unconfirmedDelete);
     } on FormatException {
       return const Failure(
         AppError(
@@ -1418,7 +1447,7 @@ class HttpCalDavDiscoveryService
         } on FormatException {
           // Treat an unreadable Multi-Status as unconfirmed too.
         }
-        throw _CalDavUnavailable('The server did not confirm the task change.');
+        throw _UnconfirmedWrite();
       }
       if (response.statusCode >= 400) {
         _log.warning(message);
@@ -2074,10 +2103,7 @@ class HttpCalDavDiscoveryService
     required String unsupportedMessage,
   }) {
     if (response.statusCode == 401 || response.statusCode == 403) {
-      return const AppError(
-        code: AppErrorCode.authenticationFailed,
-        message: 'The CalDAV username or password was not accepted.',
-      );
+      return _authenticationFailed;
     }
 
     if (response.statusCode != 207) {
@@ -2096,10 +2122,7 @@ class HttpCalDavDiscoveryService
     required String unsupportedMessage,
   }) {
     if (response.statusCode == 401 || response.statusCode == 403) {
-      return const AppError(
-        code: AppErrorCode.authenticationFailed,
-        message: 'The CalDAV username or password was not accepted.',
-      );
+      return _authenticationFailed;
     }
 
     if (response.statusCode == 409 || response.statusCode == 412) {

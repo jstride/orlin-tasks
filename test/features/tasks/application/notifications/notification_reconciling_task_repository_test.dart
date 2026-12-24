@@ -120,6 +120,30 @@ void main() {
       ]);
     });
 
+    test('a late delete cannot cancel a replacement reminder', () async {
+      final gateway = _RecordingNotificationGateway();
+      final repository = NotificationReconcilingTaskRepository(
+        delegate: _MemoryTaskRepository(),
+        notificationService: TaskNotificationService(
+          gateway: gateway,
+          rules: const TaskNotificationRules(),
+          clock: _FixedClock(start),
+        ),
+      );
+      final replacement = hourlyTasks(1).single;
+      await repository.createTask(replacement);
+      expect(gateway.scheduled, isNotEmpty);
+      gateway.cancelled.clear();
+      final result = await repository.removeTask(
+        replacement.localId,
+        expected: replacement.copyWith(
+          syncStatus: TaskSyncStatus.pendingDelete,
+        ),
+      );
+      expect(result, isA<Failure<void>>());
+      expect(gateway.cancelled, isEmpty);
+    });
+
     test('an unrelated edit touches only the edited task', () async {
       final gateway = _RecordingNotificationGateway();
       final repository = NotificationReconcilingTaskRepository(
@@ -654,7 +678,15 @@ class _MemoryTaskRepository implements TaskRepository {
   }
 
   @override
-  Future<Result<void>> removeTask(String localId) async {
+  Future<Result<void>> removeTask(String localId, {Task? expected}) async {
+    final current = _tasks[localId];
+    if (expected != null &&
+        current != null &&
+        !sameTaskEdit(current, expected)) {
+      return const Failure(
+        AppError(code: AppErrorCode.localCacheError, message: 'Task changed.'),
+      );
+    }
     _tasks.remove(localId);
     return const Success(null);
   }

@@ -3055,9 +3055,10 @@ void main() {
     return (database: database, account: account, lists: lists);
   }
 
-  Future<_StorageBlockedSyncService> pumpBlockedTask(
+  Future<_BlockedWriteSyncService> pumpBlockedTask(
     WidgetTester tester, {
     required bool deleted,
+    bool deletePaused = false,
   }) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1;
@@ -3079,10 +3080,11 @@ void main() {
         syncStatus: deleted
             ? TaskSyncStatus.pendingDelete
             : TaskSyncStatus.pendingUpdate,
-        storageBlocked: true,
+        storageBlocked: !deletePaused,
+        deletePaused: deletePaused,
       ),
     );
-    final sync = _StorageBlockedSyncService();
+    final sync = _BlockedWriteSyncService(storageBlocked: !deletePaused);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -3121,6 +3123,27 @@ void main() {
     sync.delay!.complete();
     await tester.pumpAndSettle();
     expect(sync.requests, [false, false, true, false]);
+    expect(find.text('Synced.'), findsNothing);
+  });
+
+  testWidgets('a hidden delete still offers Retry after a successful refresh', (
+    tester,
+  ) async {
+    final sync = await pumpBlockedTask(
+      tester,
+      deleted: true,
+      deletePaused: true,
+    );
+    expect(find.text('Blocked task'), findsNothing);
+    expect(sync.requests, [false]);
+    await tester.tap(find.byKey(const ValueKey('sync-glance-button')));
+    await tester.pumpAndSettle();
+    expect(find.text(TaskSyncSummary.deleteWarning), findsOneWidget);
+    expect(find.text(TaskSyncSummary.storageWarning), findsNothing);
+    expect(find.text('Reconnect account'), findsNothing);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(sync.requests, [false, true]);
     expect(find.text('Synced.'), findsNothing);
   });
 
@@ -16133,7 +16156,10 @@ class _SuccessfulTaskSyncService extends TaskSyncService {
   }
 }
 
-class _StorageBlockedSyncService extends _SuccessfulTaskSyncService {
+class _BlockedWriteSyncService extends _SuccessfulTaskSyncService {
+  _BlockedWriteSyncService({required this.storageBlocked});
+
+  final bool storageBlocked;
   final requests = <bool>[];
   Completer<void>? delay;
 
@@ -16144,12 +16170,12 @@ class _StorageBlockedSyncService extends _SuccessfulTaskSyncService {
   }) async {
     requests.add(userInitiated);
     await delay?.future;
-    return const Success(
+    return Success(
       TaskSyncSummary(
         pushedChanges: 0,
         refreshedLists: 0,
         refreshedTasks: 0,
-        storageBlockedCount: 1,
+        storageBlockedCount: storageBlocked ? 1 : 0,
       ),
     );
   }
@@ -16432,7 +16458,8 @@ class _UnusedTaskRepository implements TaskRepository {
   Future<Result<void>> deleteTask(String localId) => _unused();
 
   @override
-  Future<Result<void>> removeTask(String localId) => _unused();
+  Future<Result<void>> removeTask(String localId, {Task? expected}) =>
+      _unused();
 }
 
 class _UnusedCalDavService implements CalDavDiscoveryService {

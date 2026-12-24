@@ -440,6 +440,7 @@ class AccountSetupController extends Notifier<AccountSetupState> {
         "Couldn't sign in — check your password or app-specific password.",
       AppErrorCode.localCacheError ||
       AppErrorCode.taskMoveRejected ||
+      AppErrorCode.deleteUnconfirmed ||
       AppErrorCode.secureStorageUnavailable ||
       AppErrorCode.validationFailed => error.message,
       AppErrorCode.taskCollectionNotFound =>

@@ -2592,12 +2592,11 @@ each dialog's header carries a "1 of 2" subtitle and the next opens after a shor
 pause (`OrlinMotion.sheet`), so a second dialog is never mistaken for the first
 one re-appearing; with one list there is no counter. **Decide later** — or
 dismissing — changes nothing; the question is not repeated by later syncs in the
-same session. Neither choice touches the server. Separately, a change the server
-**refuses outright** (HTTP 404 / 405 / 410 — for example a task created in a list
-that has just been deleted) is **set aside**, kept on the device and marked as
-needing attention, so one rejected task can no longer stop every other list from
-syncing; a manual sync tries it again, an automatic one does not. Timeouts and
-5xx are not "refused": they stop the sync and are retried as before.
+same session. Neither choice touches the server. Separately, a refused create
+or update (for example a task created in a list that has just been deleted)
+stays on the device and is marked as needing attention. Other lists keep
+syncing. A manual sync retries the change. Timeouts and transient server
+failures stop the sync and leave changes queued.
 
 The popover is **state-adaptive** — same anatomy (status line on top, primary
 action, then “Open sync settings”), contents by state:
@@ -2647,6 +2646,11 @@ In practice most rows show **no** pending marker — the ambient indicator suffi
   that the user needs to free space on the server before retrying. Mark
   affected task rows with the error glyph. Automatic refreshes leave the
   operation paused without repeating the snackbar.
+- **Deletion awaiting confirmation** keeps the task hidden. Show “A task
+  deletion is still pending. Retry sync to confirm it.” in the sync menu
+  with **Retry**. Keep the warning across restarts and successful syncs
+  of unrelated changes. If the server copy changed, use **Needs review**
+  and the existing version comparison before deleting it.
 - **Persistent failure** (auth expired, server unreachable) → an inline `error`
   notice on the **Settings account row** (and a small `error` dot on the ambient
   indicator), because it needs a deliberate fix, not a fleeting toast.
@@ -2869,6 +2873,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.59 | 2026-12 | **Pending deletions.** Keep refused and unconfirmed deletions hidden and offer Retry in the sync menu. |
 | 9.58 | 2026-12 | **Task rows and selection.** Mark standalone reminder times with a bell. Close task detail on selection, exclude collapsed history and confirm Delete with a count and series warning. |
 | 9.57 | 2026-12 | **Reminders.** Preserve a one-off reminder when clearing its deadline and protect newer reminder changes during Schedule and Undo. |
 | 9.56 | 2026-12 | **Custom repeat.** Preserve imported schedules the picker cannot express and confirm replacement or removal. |

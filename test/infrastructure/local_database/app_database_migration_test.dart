@@ -85,12 +85,13 @@ INSERT INTO tasks (
     return {for (final task in tasks) task.localId: task};
   }
 
-  test('adding the storage pause keeps existing deletes queued', () async {
+  test('adding retry pauses keeps existing deletes queued', () async {
     createOldDatabase([(id: 'deleted', dueAt: null, source: null)]);
     // Recreate the previous cache with all data repairs already applied.
     final previous = AppDatabase.open(path);
     previous.raw
       ..execute('ALTER TABLE tasks DROP COLUMN storage_blocked')
+      ..execute('ALTER TABLE tasks DROP COLUMN delete_paused')
       ..execute("UPDATE tasks SET sync_status = 'pendingDelete', etag = 'v1'");
     previous.close();
 
@@ -102,6 +103,7 @@ INSERT INTO tasks (
     expect(task.syncStatus, TaskSyncStatus.pendingDelete);
     expect(task.etag, 'v1');
     expect(task.storageBlocked, isFalse);
+    expect(task.deletePaused, isFalse);
     expect(
       (await repository.loadTasks() as Success<List<Task>>).value,
       isEmpty,

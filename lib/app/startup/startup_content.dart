@@ -1167,12 +1167,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         return;
       }
       _lastSyncedAt ??= _latestTaskSyncedAt(data.tasks);
-      if (_hasStorageBlockedChanges(data)) {
+      final warning = _queuedSyncWarning(data);
+      if (warning != null) {
         ref
             .read(syncStatusProvider.notifier)
             .setState(
               FailedSyncState(
-                reason: TaskSyncSummary.storageWarning,
+                reason: warning,
                 isPersistent: false,
                 lastSyncedAt: _lastSyncedAt,
               ),
@@ -1187,11 +1188,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return tasks.where((task) => _hasQueuedSyncChange(task.syncStatus)).length;
   }
 
-  bool _hasStorageBlockedChanges(CachedHomeData data) {
+  String? _queuedSyncWarning(CachedHomeData data) {
     bool enabled(String id) => widget.allAccounts.any(
       (account) => account.isEnabled && account.accountId == id,
     );
-    return data.tasks.any(
+    if (data.tasks.any(
           (task) => task.storageBlocked && enabled(task.accountId),
         ) ||
         data.collections.any(
@@ -1199,7 +1200,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               list.metadataSyncStatus ==
                   TaskCollectionMetadataSyncStatus.storageBlocked &&
               enabled(list.accountId),
-        );
+        )) {
+      return TaskSyncSummary.storageWarning;
+    }
+    if (data.tasks.any(
+      (task) => task.deletePaused && enabled(task.accountId),
+    )) {
+      return TaskSyncSummary.deleteWarning;
+    }
+    return null;
   }
 
   Future<CachedHomeData> _loadQueuedSyncState() async {
@@ -3192,31 +3201,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     } else {
       _lastSyncedAt = now;
       var queuedCount = 0;
-      var storageBlocked = summaries.any((s) => s.storageBlockedCount > 0);
+      String? queueWarning = summaries.any((s) => s.storageBlockedCount > 0)
+          ? TaskSyncSummary.storageWarning
+          : null;
       try {
         final queue = await _loadQueuedSyncState();
         if (!mounted) return;
         queuedCount = queue.tasks.length + queue.collections.length;
-        storageBlocked = storageBlocked || _hasStorageBlockedChanges(queue);
+        queueWarning ??= _queuedSyncWarning(queue);
       } on Object catch (error) {
         _log.warning('Could not refresh queued sync count after sync', error);
       }
       if (!mounted) {
         return;
       }
-      if (storageBlocked || summaries.any((summary) => summary.hasWarnings)) {
+      if (queueWarning != null ||
+          summaries.any((summary) => summary.hasWarnings)) {
         ref
             .read(syncStatusProvider.notifier)
             .setState(
               FailedSyncState(
-                reason: storageBlocked
-                    ? TaskSyncSummary.storageWarning
-                    : _syncWarningMessage(
-                        summaries.firstWhere((summary) => summary.hasWarnings),
-                      ),
+                reason:
+                    queueWarning ??
+                    _syncWarningMessage(
+                      summaries.firstWhere((summary) => summary.hasWarnings),
+                    ),
                 isPersistent: false,
                 conflictsOnly:
-                    !storageBlocked &&
+                    queueWarning == null &&
                     summaries.every((s) => s.rejected.isEmpty),
                 lastSyncedAt: _lastSyncedAt,
               ),

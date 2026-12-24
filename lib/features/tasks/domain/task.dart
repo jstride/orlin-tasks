@@ -21,6 +21,7 @@ class Task {
     required this.updatedAt,
     required this.syncStatus,
     this.storageBlocked = false,
+    this.deletePaused = false,
     this.remoteUri,
     this.remoteCollectionId,
     this.etag,
@@ -102,6 +103,10 @@ class Task {
   /// operation. In particular, a pending delete must stay a delete.
   final bool storageBlocked;
 
+  /// A refused or unconfirmed DELETE waits for an explicit retry. Keep it
+  /// hidden and queued as pendingDelete, separate from HTTP 507 failures.
+  final bool deletePaused;
+
   bool get isCompleted => status == TaskStatus.completed;
 
   /// A rejected create still has no server resource to update. An edit,
@@ -150,6 +155,7 @@ class Task {
     bool clearLastSyncedAt = false,
     TaskSyncStatus? syncStatus,
     bool? storageBlocked,
+    bool? deletePaused,
     int? manualOrder,
     bool clearManualOrder = false,
     String? sourceCalendarData,
@@ -199,6 +205,9 @@ class Task {
           ? null
           : lastSyncedAt ?? this.lastSyncedAt,
       syncStatus: syncStatus ?? this.syncStatus,
+      deletePaused:
+          (syncStatus ?? this.syncStatus) == TaskSyncStatus.pendingDelete &&
+          (deletePaused ?? this.deletePaused),
       storageBlocked:
           storageBlocked ??
           (this.storageBlocked &&

@@ -50,8 +50,8 @@ INSERT INTO tasks (
   reminder_at, recurrence_rule, priority,
   completed_at, created_at, updated_at, last_synced_at, last_pushed_at_ms, manual_order,
   source_calendar_data, source_todo_index, sync_status, remote_collection_id, repeat_start_date, pending_repeat_start,
-  storage_blocked
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  storage_blocked, delete_paused
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(local_id) DO UPDATE SET
   account_id = excluded.account_id,
   collection_id = excluded.collection_id,
@@ -84,7 +84,8 @@ ON CONFLICT(local_id) DO UPDATE SET
     ELSE excluded.source_todo_index
   END,
   sync_status = excluded.sync_status,
-  storage_blocked = excluded.storage_blocked
+  storage_blocked = excluded.storage_blocked,
+  delete_paused = excluded.delete_paused
 WHERE tasks.conflict_data IS NULL OR excluded.sync_status = 'syncConflict'
 ''';
 
@@ -117,7 +118,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
        source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start,
-       storage_blocked
+       storage_blocked, delete_paused
 FROM tasks
 WHERE sync_status != ?
 ORDER BY completed_at IS NOT NULL, due_at IS NULL, due_at, updated_at DESC
@@ -147,7 +148,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
        source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start,
-       storage_blocked
+       storage_blocked, delete_paused
 FROM tasks
 WHERE sync_status IN (?, ?, ?)
 ORDER BY updated_at
@@ -685,6 +686,7 @@ INSERT INTO task_move_copies (
       throw StateError('The upload no longer matches the local task.');
     }
     if (uploaded.storageBlocked ||
+        uploaded.deletePaused ||
         uploaded.syncStatus == TaskSyncStatus.syncError) {
       // A rejected upload hasn't changed the server. Only mark the exact
       // version that was refused, never a newer edit or a deleted draft.
@@ -694,6 +696,7 @@ INSERT INTO task_move_copies (
       return current.copyWith(
         syncStatus: uploaded.syncStatus,
         storageBlocked: uploaded.storageBlocked,
+        deletePaused: uploaded.deletePaused,
         remoteCollectionId: submitted.remoteCollectionId,
       );
     }
@@ -844,7 +847,13 @@ INSERT INTO task_move_copies (
         clearConflictDraft: true,
       );
     }
-    final edit = _rebaseEdit(draft, current);
+    // Keeping a deletion authorises a retry against the reviewed version.
+    final edit = _rebaseEdit(
+      draft.syncStatus == TaskSyncStatus.pendingDelete
+          ? draft.copyWith(deletePaused: false, storageBlocked: false)
+          : draft,
+      current,
+    );
     // A recovered create brings its own calendar. The server may have
     // stripped alarms or extensions even when the visible fields agree.
     if (draft.sourceCalendarData != null &&
@@ -1140,9 +1149,31 @@ WHERE local_id = ?
   }
 
   @override
-  Future<Result<void>> removeTask(String localId) async {
+  Future<Result<void>> removeTask(String localId, {Task? expected}) async {
+    final db = database.raw;
     try {
-      database.raw.execute('DELETE FROM tasks WHERE local_id = ?', [localId]);
+      db.execute('BEGIN IMMEDIATE');
+      try {
+        // A delayed response must not erase an edit or replacement that
+        // arrived while the conditional DELETE was in flight.
+        final row = expected == null ? null : _taskRow(localId);
+        if (expected != null && row != null) {
+          final current = _taskFromRow(row);
+          if (expected.localId != localId ||
+              current.syncStatus != TaskSyncStatus.pendingDelete ||
+              current.conflictDraft != null ||
+              current.remoteUri != expected.remoteUri ||
+              current.etag != expected.etag ||
+              !sameTaskEdit(current, expected)) {
+            throw StateError('The queued deletion has changed.');
+          }
+        }
+        db.execute('DELETE FROM tasks WHERE local_id = ?', [localId]);
+        db.execute('COMMIT');
+      } on Object {
+        db.execute('ROLLBACK');
+        rethrow;
+      }
       await _emitTasks();
       return const Success(null);
     } on Object catch (error) {
@@ -1313,7 +1344,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
        source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start,
-       storage_blocked
+       storage_blocked, delete_paused
 FROM tasks
 WHERE collection_id IN ($placeholders)
    OR (sync_status != 'synced' AND remote_collection_id IN ($placeholders))
@@ -1467,6 +1498,7 @@ WHERE collection_id IN ($placeholders)
       _dateToTextOrNull(task.repeatStartDate),
       _dateToTextOrNull(task.pendingRepeatStart),
       task.storageBlocked ? 1 : 0,
+      task.deletePaused ? 1 : 0,
     ];
   }
 
@@ -1598,6 +1630,7 @@ LIMIT 1
         sourceTodoIndex: row['source_todo_index'] as int?,
         syncStatus: _taskSyncStatus(row['sync_status'] as String),
         storageBlocked: row['storage_blocked'] == 1,
+        deletePaused: row['delete_paused'] == 1,
       ),
       localTimeZoneId: database.localTimeZoneId,
     );

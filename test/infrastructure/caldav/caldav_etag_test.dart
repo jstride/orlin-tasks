@@ -615,6 +615,82 @@ END:VCALENDAR</c:calendar-data>
   });
 
   test(
+    'DELETE accepts only a completed operation or an absent resource',
+    () async {
+      for (final status in [200, 204, 404, 410, 201, 206, 207, 208]) {
+        requests.clear();
+        respond = (_) => http.Response('', status);
+        final result = await delete(edit);
+        if (const {200, 204, 404, 410}.contains(status)) {
+          expect(result, isA<Success<void>>(), reason: 'HTTP $status');
+        } else {
+          expect(
+            (result as Failure<void>).error.code,
+            AppErrorCode.deleteUnconfirmed,
+            reason: 'HTTP $status',
+          );
+        }
+        expect(requests.single.method, 'DELETE');
+        expect(requests.single.headers['if-match'], edit.etag);
+      }
+    },
+  );
+
+  group('DELETE accepted for later processing', () {
+    for (final (status, tag, error) in [
+      (404, null, null),
+      (410, null, null),
+      (200, '"old"', AppErrorCode.deleteUnconfirmed),
+      (200, null, AppErrorCode.deleteUnconfirmed),
+      (200, 'W/"weak"', AppErrorCode.deleteUnconfirmed),
+      (200, '"replacement"', AppErrorCode.syncConflict),
+      (202, null, AppErrorCode.deleteUnconfirmed),
+      (302, null, AppErrorCode.deleteUnconfirmed),
+      (401, null, AppErrorCode.authenticationFailed),
+      (403, null, AppErrorCode.authenticationFailed),
+      (503, null, AppErrorCode.serverUnavailable),
+      (507, null, AppErrorCode.insufficientStorage),
+      (null, null, AppErrorCode.serverUnavailable),
+    ]) {
+      test(
+        'checks the original resource once after 202 ($status, $tag)',
+        () async {
+          respond = (request) {
+            if (request.method == 'DELETE') {
+              return http.Response(
+                '',
+                202,
+                headers: {'location': 'https://other.example.test/jobs/1'},
+              );
+            }
+            if (status == null) throw http.ClientException('Connection lost');
+            return http.Response(
+              '',
+              status,
+              headers: {
+                'etag': ?tag,
+                if (status == 302) 'location': 'https://other.example.test/',
+              },
+            );
+          };
+          final result = await delete(edit);
+          expect(requests.map((r) => r.method), ['DELETE', 'GET']);
+          expect(requests.first.headers['if-match'], edit.etag);
+          expect(requests.last.url, edit.remoteUri);
+          expect(requests.last.followRedirects, isFalse);
+          expect(requests.last.headers['cache-control'], 'no-cache');
+          expect(requests.last.headers['if-match'], isNull);
+          if (error == null) {
+            expect(result, isA<Success<void>>());
+          } else {
+            expect((result as Failure<void>).error.code, error);
+          }
+        },
+      );
+    }
+  });
+
+  test(
     'missing or invalid validator prevents both update and delete',
     () async {
       respond = (_) => http.Response('', 204);

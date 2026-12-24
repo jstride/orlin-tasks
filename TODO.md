@@ -18,9 +18,10 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 ## CalDAV compliance
 
 - [ ] Work through the [CalDAV compliance checklist](TODO/CALDAV-COMPLIANCE.md).
-      Phase 1 and Batches 2A–2E, 3A–3C and 4A passed local checks.
-      Batch 4A pauses automatic retries after HTTP 507 (C20).
-      The next WebDAV item is C21, authentication and credential validation.
+      Phase 1 and Batches 2A–2E, 3A–3C and 4A–4B passed local checks.
+      Batch 4B preserves pending deletions across retries and restarts (R13).
+      Next are server failure classification (R12) and authentication and
+      credential validation (C21).
       The [combined device checks](TODO/CALDAV-COMPLIANCE.md#repeat-compatibility)
       still include the D02 date discrepancy in Reminders and E03–E07.
 

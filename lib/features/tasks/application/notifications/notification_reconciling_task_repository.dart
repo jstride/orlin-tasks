@@ -248,7 +248,12 @@ class NotificationReconcilingTaskRepository
   }
 
   @override
-  Future<Result<void>> removeTask(String localId) async {
+  Future<Result<void>> removeTask(String localId, {Task? expected}) async {
+    // Queuing the delete has already withdrawn its alerts. A replacement
+    // under the same ID may now have its own reminders.
+    if (expected != null) {
+      return delegate.removeTask(localId, expected: expected);
+    }
     final existingTask = await _loadTask(localId);
     final result = await delegate.removeTask(localId);
     if (result case Failure()) {

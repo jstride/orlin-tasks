@@ -38,7 +38,9 @@ abstract interface class TaskRepository {
 
   Future<Result<void>> deleteTask(String localId);
 
-  Future<Result<void>> removeTask(String localId);
+  /// A server acknowledgement may only remove the submitted deletion.
+  /// An already absent row is safe to acknowledge again.
+  Future<Result<void>> removeTask(String localId, {Task? expected});
 }
 
 /// Compares the pending operation and its contents independently of sync metadata.

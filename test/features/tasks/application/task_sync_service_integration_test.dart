@@ -2270,9 +2270,14 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     },
   );
 
-  for (final method in ['PUT', 'DELETE']) {
+  for (final (method, status) in [
+    ('PUT', 507),
+    ('DELETE', 507),
+    ('DELETE', 405),
+    ('DELETE', 202),
+  ]) {
     test(
-      'HTTP 507 pauses only the refused $method until a manual retry',
+      'HTTP $status pauses only the affected $method until a manual retry',
       () async {
         final fixture = await demoAccount();
         final remote = fixture.remoteCollection;
@@ -2295,11 +2300,29 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
             ),
           );
         }
-        harness.server.fail(method: method, path: path, statusCode: 507);
+        harness.server.fail(method: method, path: path, statusCode: status);
         final failed = await harness.syncService.pushAccountChanges(
           fixture.account,
         );
         expect((failed as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
+        expect(failed.value.pushedChanges, 0);
+        expect(failed.value.storageBlockedCount, status == 507 ? 1 : 0);
+        if (status != 507) {
+          expect(
+            failed.value.rejected.single.action,
+            TaskSyncStatus.pendingDelete,
+          );
+          final held = _singleTask(await tasks.loadPendingSyncTasks());
+          expect(held.syncStatus, TaskSyncStatus.pendingDelete);
+          expect(held.deletePaused, isTrue);
+          expect(held.remoteUri, original.remoteUri);
+          expect(held.etag, original.etag);
+          expect(held.sourceCalendarData, original.sourceCalendarData);
+          expect(
+            (await tasks.loadTasks() as Success<List<Task>>).value,
+            isEmpty,
+          );
+        }
         harness.server.clearFailures();
         final (repo, sync) = harness.restartFromDisk();
         final other = _localTask(
@@ -2332,6 +2355,14 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
           (r) => r.path == path && (r.method == 'PUT' || r.method == 'DELETE'),
         );
         expect(writes.map((r) => r.method), [method]);
+        if (status == 202) {
+          expect(
+            harness.server.requests.where(
+              (r) => r.path == path && r.method == 'GET',
+            ),
+            hasLength(1),
+          );
+        }
         expect(remote.objects['one.ics']!.etag, original.etag);
         final pending = _singleTask(await repo.loadPendingSyncTasks());
         expect(pending.localId, original.localId);
@@ -2370,6 +2401,114 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
             contains('SUMMARY:Edited'),
           );
         }
+      },
+    );
+  }
+
+  test('a delayed deletion clears only after the resource is gone', () async {
+    final fixture = await demoAccount();
+    final remote = fixture.remoteCollection;
+    remote.addTask(
+      objectName: 'delayed.ics',
+      calendarData: _vtodo(uid: 'delayed', summary: 'Delayed'),
+    );
+    await harness.syncService.syncAccount(fixture.account);
+    final tasks = harness.taskRepository;
+    final task = _singleTask(await tasks.loadTasks());
+    final path = task.remoteUri!.path;
+    await tasks.deleteTask(task.localId);
+    harness.server.fail(method: 'DELETE', path: path, statusCode: 202);
+    await harness.syncService.pushAccountChanges(fixture.account);
+    expect(
+      _singleTask(await tasks.loadPendingSyncTasks()).deletePaused,
+      isTrue,
+    );
+
+    // A failed explicit retry must not release the pause on disk.
+    harness.server.fail(method: 'DELETE', path: path, statusCode: 503);
+    final failed = await harness.syncService.syncAccount(fixture.account);
+    expect(
+      (failed as Failure<TaskSyncSummary>).error.code,
+      AppErrorCode.serverUnavailable,
+    );
+    final (repo, sync) = harness.restartFromDisk();
+    harness.server.clearFailures();
+    remote.removeObject('delayed.ics');
+    await sync.syncAccount(fixture.account, userInitiated: false);
+    expect(_singleTask(await repo.loadPendingSyncTasks()).deletePaused, isTrue);
+    final retry = await sync.syncAccount(fixture.account);
+    expect((retry as Success<TaskSyncSummary>).value.hasWarnings, isFalse);
+    expect(
+      (await repo.loadPendingSyncTasks() as Success<List<Task>>).value,
+      isEmpty,
+    );
+    final requests = harness.server.requests.where((r) => r.path == path);
+    expect(requests.map((r) => r.method), [
+      'DELETE',
+      'GET',
+      'DELETE',
+      'DELETE',
+    ]);
+    for (final request in requests.where((r) => r.method == 'DELETE')) {
+      expect(request.headers['if-match'], task.etag);
+    }
+  });
+
+  for (final keepLocal in [false, true]) {
+    test(
+      'a refused delete needs review after a server edit (keep local: $keepLocal)',
+      () async {
+        final fixture = await demoAccount();
+        final remote = fixture.remoteCollection;
+        remote.addTask(
+          objectName: 'changed.ics',
+          calendarData: _vtodo(uid: 'changed', summary: 'Original'),
+        );
+        await harness.syncService.syncAccount(fixture.account);
+        final tasks = harness.taskRepository;
+        final task = _singleTask(await tasks.loadTasks());
+        final path = task.remoteUri!.path;
+        await tasks.deleteTask(task.localId);
+        harness.server.fail(method: 'DELETE', path: path, statusCode: 405);
+        await harness.syncService.pushAccountChanges(fixture.account);
+        harness.server.clearFailures();
+        final changed = remote.putObject(
+          objectName: 'changed.ics',
+          calendarData: _vtodo(uid: task.uid, summary: 'New version'),
+        );
+        final (repo, sync) = harness.restartFromDisk();
+        final result = await sync.syncAccount(fixture.account);
+        expect(
+          (result as Success<TaskSyncSummary>).value.warnings.single.action,
+          TaskSyncStatus.pendingDelete,
+        );
+        final conflict = _singleTask(await repo.loadTasks());
+        expect(conflict.title, 'New version');
+        expect(
+          conflict.conflictDraft?.syncStatus,
+          TaskSyncStatus.pendingDelete,
+        );
+        expect(conflict.conflictDraft?.etag, task.etag);
+        final decision = await repo.resolveTaskConflict(
+          conflict,
+          keepLocal: keepLocal,
+        );
+        expect(decision, isA<Success<Task>>());
+        await sync.pushAccountChanges(fixture.account);
+        final writes = harness.server.requests.where(
+          (r) => r.path == path && (r.method == 'DELETE' || r.method == 'PUT'),
+        );
+        expect(writes.every((r) => r.method == 'DELETE'), isTrue);
+        expect(writes.map((r) => r.headers['if-match']), [
+          task.etag,
+          task.etag,
+          if (keepLocal) changed.etag,
+        ]);
+        expect(remote.objects.containsKey('changed.ics'), !keepLocal);
+        expect(
+          (await repo.loadPendingSyncTasks() as Success<List<Task>>).value,
+          isEmpty,
+        );
       },
     );
   }

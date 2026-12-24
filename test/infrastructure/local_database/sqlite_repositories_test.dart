@@ -1369,6 +1369,47 @@ END:VCALENDAR''',
     expect(rows.single['sync_status'], TaskSyncStatus.pendingDelete.name);
   });
 
+  test('only the matching delete can be acknowledged, even twice', () async {
+    await saveAccount();
+    final original = task(
+      localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
+      uid: 'task-1',
+      title: 'Queued deletion',
+    );
+    await taskRepository.saveRemoteSnapshot(
+      collections: [collection()],
+      tasks: [original],
+    );
+    await taskRepository.deleteTask(original.localId);
+    Future<List<Task>> pending() async =>
+        (await taskRepository.loadPendingSyncTasks() as Success<List<Task>>)
+            .value;
+    final submitted = (await pending()).single;
+    Future<Result<void>> acknowledge(Task expected) =>
+        taskRepository.removeTask(original.localId, expected: expected);
+
+    for (final stale in [
+      submitted.copyWith(localId: 'other'),
+      submitted.copyWith(uid: 'other'),
+      submitted.copyWith(remoteUri: original.remoteUri!.resolve('other.ics')),
+      submitted.copyWith(etag: '"older"'),
+      submitted.copyWith(updatedAt: DateTime.utc(2000)),
+    ]) {
+      expect(await acknowledge(stale), isA<Failure<void>>());
+      expect((await pending()).single.uid, original.uid);
+    }
+
+    expect(await acknowledge(submitted), isA<Success<void>>());
+    expect(await pending(), isEmpty);
+    expect(await acknowledge(submitted), isA<Success<void>>());
+
+    final replacement = original.copyWith(title: 'Replacement task');
+    await taskRepository.updateTask(replacement);
+    expect(await acknowledge(submitted), isA<Failure<void>>());
+    final visible = await taskRepository.loadTasks() as Success<List<Task>>;
+    expect(visible.value.single.title, replacement.title);
+  });
+
   test('delete removes unsynced pending creates', () async {
     await saveAccount();
 

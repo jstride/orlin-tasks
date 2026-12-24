@@ -27,7 +27,7 @@ checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
 R20 following the [completion checks](#repeat-compatibility). Batch 2D
 covers C11 and C12. Batch 2E covers R09–R11 and R16. Batch 3A covers
 C13 and C14. Batch 3B covers C15 and C16. Batch 3C covers C17 and C18.
-Batch 4A covers C20.
+Batch 4A covers C20. Batch 4B covers R13. Next are R12 and C21.
 Run the remaining R20 device checks with E03–E07 in [verification](#verification).
 
 For each remaining change, reproduce the case in a regression test,
@@ -341,12 +341,12 @@ is valid. RFC links here explain the relevant data model or recommendation.
       **Partial** [Request tests][request] cover HTTP 408, 429, transient
       5xx responses, insufficient storage (C20) and stalled requests.
       The write rejection cases above remain open.
-- [ ] **R13 — Keep delete intent through retries.** Batch 4A preserves a
-      delete across HTTP 507, restart and manual retry. Other rejections
-      stored as `syncError` can still become updates on
-      [retry](../lib/features/tasks/application/task_sync_service.dart#L395).
-      Test those cases and a 202 response followed by a resource still
-      present. Confirm deletion before dropping the queue entry.
+- [x] **R13 — Keep delete intent through retries.** [Sync tests][sync]
+      cover HTTP 405, 507 and 202 across restart and manual retry, including
+      server edits that require review. The original conditional DELETE
+      stays queued until confirmed. [Request tests][etag] cover the one
+      verification GET after 202 and [cache tests][cache] protect a newer
+      local row from a delayed acknowledgement.
       [HTTP §9.3.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5).
 - [x] **R14 — Detect an unauthenticated principal.** A 207 with
       `DAV:unauthenticated` must fail setup and [reconnection](../lib/app/startup/startup_content.dart#L2577)
@@ -501,7 +501,15 @@ live CalDAV check. The local server simulated HTTP 507, including a
 failed retry followed by a restart. Tests verified the original method,
 destination and conditional headers, continued sync of unrelated tasks
 and the Retry action for hidden deletes. There is no need to fill a live
-account to test C20. R12 and R13 remain open for other server responses.
+account to test C20.
+
+**Batch 4B · 24 December 2026** — `flutter analyze --no-pub` found no
+issues. `flutter test --no-pub` passed 1,030 tests and skipped the opt-in
+live CalDAV check. Local server and SQLite tests verified that a refused
+or delayed DELETE survives a restart without turning into a PUT. They
+also covered a failed retry, an unrelated upload and both conflict choices
+after a server edit. A widget test checked that a hidden deletion still
+offers **Retry** after an otherwise successful refresh.
 
 - [x] Update [fake server](../test/support/fake_caldav_server.dart) and
       [discovery fixtures](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
@@ -513,9 +521,11 @@ account to test C20. R12 and R13 remain open for other server responses.
 - [x] Replace URL assertions based on UIDs. Create tests check the actual
       request path and verify later writes use the confirmed address.
       [Cache tests][cache] expect the changed ETag to win on clean rows.
-- [ ] Extend [sync integration tests](../test/features/tasks/application/task_sync_service_integration_test.dart)
-      with interrupted uploads, concurrent edits, rejected deletes, offline
-      restarts and server-normalised data. Check the server copy and SQLite.
+- [x] Exercise rejected and delayed deletes across restarts in the
+      [sync integration tests][sync]. Check the server copy and SQLite.
+- [ ] Extend [sync integration tests][sync] with interrupted uploads,
+      concurrent edits, offline restarts and server-normalised data.
+      Check the server copy and SQLite.
 - [ ] Round-trip sanitised fixtures from Betterbird, Thunderbird, Apple
       Reminders and Nextcloud. Compare the original data, the PUT and the
       reloaded copy after a single edit.

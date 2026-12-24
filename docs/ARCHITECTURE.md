@@ -694,12 +694,23 @@ recreate a deleted task.
   server rejects as a conflict. The compact task-detail page also follows the
   live cached task by `localId`, so it never shows a stale copy.
 
-- A push the server refuses for good (HTTP 404 / 405 / 410 — typically a task
-  created in a list that no longer exists) does **not** abort the sync. The task is
-  kept on the device, marked `syncError` and reported on the sync summary; a
-  manual sync resets it to pending and tries again, an automatic one does not (or
-  it would fail on every pass). Authentication failures still stop the sync
-  for the affected account.
+- A refused create or update (for example, a PUT to a missing list) stays
+  visible as `syncError`. A manual sync tries it again. Authentication
+  failures still stop the sync for the affected account.
+- A refused DELETE (for example, HTTP 405) or an unconfirmed deletion stays
+  hidden as `pendingDelete`. SQLite stores the pause in `tasks.delete_paused`,
+  defaulting to zero on upgrade. Older `syncError` rows have no record of the
+  original operation, so migration never assumes they were deletions.
+  Automatic sync skips paused deletions and continues with other changes.
+  **Retry** or **Sync now** sends DELETE with the original URI and strong
+  ETag. Only an explicit conflict decision can authorise a newer version.
+- DELETE succeeds on HTTP 200 or 204, or if the resource is already absent
+  (404 or 410). After [HTTP 202](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5)
+  Orlin checks the original URI once with a no-cache GET. Only 404 or 410
+  confirms absence. A different strong ETag triggers conflict review.
+  An inconclusive response leaves the deletion queued. Acknowledgement
+  rechecks the queued edit, URI and ETag in a transaction before removing
+  the local row, protecting a replacement and its notifications.
 - A write refused for insufficient server storage (HTTP 507, including
   a DAV status inside a 207 response) pauses only that operation until
   **Sync now** or **Retry** under
@@ -711,8 +722,8 @@ recreate a deleted task.
   Startup, timers and automatic pushes skip paused writes and report them
   in the sync summary. A manual retry keeps the pause on disk while the
   request is in flight, so a timeout or restart cannot release it.
-- A multi-status response to a single-task PUT, MOVE or DELETE without
-  a storage error leaves the write unconfirmed and queued for normal retry.
+- A multi-status response without a storage error leaves a single-task
+  PUT or MOVE queued for normal retry. DELETE waits for manual retry.
 - The CalDAV request itself establishes server availability. A 60-second
   deadline covers response headers and body. HTTP 408, 429, other 5xx and
   transport failures stop the pass and leave work queued for a later sync.

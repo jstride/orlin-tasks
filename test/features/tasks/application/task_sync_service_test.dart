@@ -1361,7 +1361,7 @@ class _FakeTaskRepository implements TaskRepository {
   Future<Result<void>> deleteTask(String localId) async => const Success(null);
 
   @override
-  Future<Result<void>> removeTask(String localId) async {
+  Future<Result<void>> removeTask(String localId, {Task? expected}) async {
     removedLocalIds.add(localId);
     return const Success(null);
   }

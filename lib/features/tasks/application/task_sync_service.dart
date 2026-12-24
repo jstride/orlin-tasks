@@ -40,7 +40,8 @@ class TaskSyncService {
   );
 
   /// A full refresh can also run on startup or on a timer. Only an explicit
-  /// Sync now or Retry authorises another attempt after insufficient storage.
+  /// Sync now or Retry authorises another attempt after insufficient storage
+  /// or a refused or unconfirmed deletion.
   Future<Result<TaskSyncSummary>> syncAccount(
     CalDavAccount account, {
     bool userInitiated = true,
@@ -390,8 +391,8 @@ class TaskSyncService {
     ]);
   }
 
-  /// A manual sync tries again the changes the server refused earlier (the
-  /// automatic ones do not, or a task whose list is gone would fail every time).
+  /// Only creates and updates use syncError. A refused delete stays in the
+  /// hidden pendingDelete queue and must never be inferred from a URI.
   Future<void> _retryRejectedTasks(String accountId) async {
     final tasksResult = await taskRepository.loadTasks();
     if (tasksResult is! Success<List<Task>>) {
@@ -695,11 +696,15 @@ class TaskSyncService {
         storageBlockedCount++;
         continue;
       }
+      if (pending.deletePaused && !userInitiated) {
+        rejected.add(_rejectedChange(pending, TaskSyncSummary.deleteWarning));
+        continue;
+      }
       // Clear the pause only on the submitted copy. A timeout or a restart
       // during an explicit retry must not release the saved operation.
       final task = _withSourceList(
-        pending.storageBlocked
-            ? pending.copyWith(storageBlocked: false)
+        pending.storageBlocked || pending.deletePaused
+            ? pending.copyWith(storageBlocked: false, deletePaused: false)
             : pending,
         collections,
       );
@@ -762,6 +767,7 @@ class TaskSyncService {
           continue;
         }
         if (error.code == AppErrorCode.taskCollectionNotFound ||
+            error.code == AppErrorCode.deleteUnconfirmed ||
             error.code == AppErrorCode.taskMoveRejected ||
             error == missingRepeatStart ||
             error == invalidTaskSchedule ||
@@ -777,23 +783,17 @@ class TaskSyncService {
             'localId=${task.localId} collection=${task.collectionId} '
             'code=${error.code.name}',
           );
+          final deleting = task.syncStatus == TaskSyncStatus.pendingDelete;
           final marked = await taskRepository.applyUploadedTask(
             submitted: task,
-            uploaded: task.copyWith(syncStatus: TaskSyncStatus.syncError),
+            uploaded: deleting
+                ? task.copyWith(deletePaused: true)
+                : task.copyWith(syncStatus: TaskSyncStatus.syncError),
           );
           if (marked case Failure(error: final markError)) {
             return Failure(markError);
           }
-          rejected.add(
-            TaskSyncWarning(
-              action: task.syncStatus,
-              uid: task.uid,
-              localId: task.localId,
-              collectionId: task.collectionId,
-              taskTitle: task.title,
-              message: error.message,
-            ),
-          );
+          rejected.add(_rejectedChange(task, error.message));
           continue;
         }
         return Failure(error);
@@ -811,6 +811,15 @@ class TaskSyncService {
       ),
     );
   }
+
+  TaskSyncWarning _rejectedChange(Task task, String message) => TaskSyncWarning(
+    action: task.syncStatus,
+    uid: task.uid,
+    localId: task.localId,
+    collectionId: task.collectionId,
+    taskTitle: task.title,
+    message: message,
+  );
 
   // Record a refusal against the exact submitted row. A successful MOVE
   // can change its local ID and validator before the following PUT fails.
@@ -1006,7 +1015,7 @@ class TaskSyncService {
       'localId=${task.localId} '
       'remote=${task.remoteUri == null ? '<none>' : safeUriForLog(task.remoteUri!)}',
     );
-    return taskRepository.removeTask(task.localId);
+    return taskRepository.removeTask(task.localId, expected: task);
   }
 }
 
@@ -1040,6 +1049,8 @@ class TaskSyncSummary {
   /// Includes hidden deletes and list changes, even on later automatic syncs.
   final int storageBlockedCount;
   static String get storageWarning => insufficientStorage.message;
+  static const deleteWarning =
+      'A task deletion is still pending. Retry sync to confirm it.';
 
   bool get hasWarnings =>
       storageBlockedCount > 0 || warnings.isNotEmpty || rejected.isNotEmpty;

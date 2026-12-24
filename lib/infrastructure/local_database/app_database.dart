@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   conflict_data TEXT,
   sync_status TEXT NOT NULL,
   storage_blocked INTEGER NOT NULL DEFAULT 0,
+  delete_paused INTEGER NOT NULL DEFAULT 0,
   FOREIGN KEY(account_id) REFERENCES accounts(account_id) ON DELETE CASCADE,
   FOREIGN KEY(collection_id) REFERENCES task_collections(collection_id) ON DELETE CASCADE
 )
@@ -170,6 +171,7 @@ CREATE TABLE IF NOT EXISTS app_preferences (
     _addColumnIfMissing('tasks', 'source_todo_index', 'INTEGER DEFAULT 0');
     _addColumnIfMissing('tasks', 'conflict_data', 'TEXT');
     _addColumnIfMissing('tasks', 'storage_blocked', 'INTEGER NOT NULL DEFAULT 0');
+    _addColumnIfMissing('tasks', 'delete_paused', 'INTEGER NOT NULL DEFAULT 0');
     _addColumnIfMissing('tasks', 'remote_collection_id', 'TEXT');
     _addColumnIfMissing('task_collections', 'calendar_color_hex', 'TEXT');
     _addColumnIfMissing('task_collections', 'color_palette_key', 'TEXT');
