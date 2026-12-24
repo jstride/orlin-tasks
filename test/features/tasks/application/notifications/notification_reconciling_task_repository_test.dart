@@ -240,6 +240,88 @@ void main() {
     expect(gateway.cancelled, containsAll(notificationIdsForTask('remote-2')));
   });
 
+  group('Windows notification date limit', () {
+    late _RecordingNotificationGateway gateway;
+    late NotificationReconcilingTaskRepository repository;
+    final january = _task(
+      localId: 'E07-Jan',
+      dueAt: DateTime.utc(2040, 1, 19, 22),
+    ).copyWith(recurrenceRule: 'FREQ=DAILY');
+
+    setUp(() {
+      gateway = _RecordingNotificationGateway();
+      repository = NotificationReconcilingTaskRepository(
+        delegate: _MemoryTaskRepository(),
+        notificationService: TaskNotificationService(
+          gateway: gateway,
+          rules: TaskNotificationRules(
+            scheduleBefore: DateTime.utc(2038, 1, 19, 3, 14, 8),
+          ),
+          clock: _FixedClock(DateTime.utc(2026, 12, 23, 12, 37)),
+        ),
+      );
+    });
+
+    test('sync keeps both E07 series and schedules nearby alerts', () async {
+      final july = _task(
+        localId: 'E07-Jul',
+        dueAt: DateTime.utc(2040, 7, 19, 23),
+      ).copyWith(recurrenceRule: 'FREQ=DAILY');
+      final snapshot = await repository.saveRemoteSnapshot(
+        collections: const [],
+        tasks: [
+          january,
+          _task(
+            localId: 'E05',
+            dueAt: DateTime.utc(2026, 12, 24),
+            reminderAt: DateTime.utc(2026, 12, 24),
+          ).copyWith(dueIsDateOnly: true),
+          july,
+          _task(
+            localId: 'E06',
+            dueAt: DateTime.utc(2026, 12, 24, 3, 15),
+            reminderAt: DateTime.utc(2026, 12, 24, 3),
+          ),
+        ],
+      );
+
+      expect(snapshot, isA<Success<Set<String>>>());
+      final saved = (await repository.loadTasks() as Success<List<Task>>).value;
+      for (final series in [january, july]) {
+        final task = saved.singleWhere((t) => t.localId == series.localId);
+        expect(task.dueAt, series.dueAt);
+        expect(task.recurrenceRule, 'FREQ=DAILY');
+      }
+      expect(
+        gateway.scheduled.map((r) => (r.taskLocalId, r.scheduledAt)).toSet(),
+        {
+          ('E05', DateTime.utc(2026, 12, 24)),
+          ('E05', DateTime(2026, 12, 24, 9).toUtc()),
+          ('E06', DateTime.utc(2026, 12, 24, 3)),
+          ('E06', DateTime.utc(2026, 12, 24, 3, 15)),
+        },
+      );
+    });
+
+    test('date edits across the limit cancel and restore the alert', () async {
+      final near = january.copyWith(dueAt: DateTime.utc(2027, 1, 19, 22));
+      await repository.createTask(near);
+      expect(gateway.scheduled.single.scheduledAt, near.dueAt);
+      gateway.scheduled.clear();
+      gateway.cancelled.clear();
+
+      await repository.updateTask(january);
+      expect(gateway.scheduled, isEmpty);
+      expect(
+        gateway.cancelled,
+        containsAll(notificationIdsForTask(near.localId)),
+      );
+
+      await repository.updateTask(near);
+      expect(gateway.scheduled.single.scheduledAt, near.dueAt);
+    });
+  });
+
   test('cancels notifications for tasks removed by a sync snapshot', () async {
     final delegate = _MemoryTaskRepository();
     final gateway = _RecordingNotificationGateway();

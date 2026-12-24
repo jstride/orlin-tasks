@@ -64,6 +64,7 @@ final taskNotificationServiceProvider = Provider<TaskNotificationService>((
     rules: TaskNotificationRules(
       remindersEnabled: preferences.remindersEnabled,
       dueDateFallbackOffset: preferences.dueDateReminderTiming.offset,
+      scheduleBefore: FlutterLocalTaskNotificationGateway.scheduleBefore,
     ),
     clock: const SystemClock(),
     legacyReminderIds: database?.legacyReminderIds ?? const {},

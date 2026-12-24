@@ -306,6 +306,18 @@ Platform constraints that affect v1:
   notification inspection require package identity, so production Windows
   releases should use MSIX or equivalent packaging. Repeating notifications are
   not supported on Windows by the package.
+- The Windows notification plugin (`flutter_local_notifications_windows`
+  4.0.1) passes Unix seconds as a [signed 32-bit C integer](https://api.dart.dev/dart-ffi/Int-class.html).
+  From 19 January 2038 at 03:14:08 UTC this can wrap to a past date.
+  [Windows can reject past notifications](https://learn.microsoft.com/en-us/uwp/api/windows.ui.notifications.toastnotifier.addtoschedule)
+  in native code before Dart can catch the error. The gateway supplies
+  the exclusive limit to the scheduling rules and checks direct calls
+  before touching the plugin. Each alert is checked after resolving
+  offsets and local time, before it can consume a budget slot. An earlier
+  reminder can still fire for a later deadline. The limit applies only to
+  Windows notifications. SQLite and CalDAV retain the original dates,
+  repeats and alarms. Revisit the limit when the plugin supports 64-bit
+  timestamps across the native boundary.
 - Notification payloads should identify the local task only, for example
   `task:<localId>`, so tapping a toast can route to the relevant task without
   embedding sensitive task details.

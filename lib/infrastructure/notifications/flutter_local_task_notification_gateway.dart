@@ -28,6 +28,19 @@ class FlutterLocalTaskNotificationGateway
   static const _pluginTimeout = Duration(seconds: 5);
   static final _log = appLogger('notifications');
 
+  // flutter_local_notifications_windows 4.0.1 passes epoch seconds as a
+  // signed C int. A later instant wraps into the past and can abort the
+  // process inside WinRT before Dart can catch an error.
+  static final _windowsScheduleBefore = DateTime.fromMillisecondsSinceEpoch(
+    0x80000000 * Duration.millisecondsPerSecond,
+    isUtc: true,
+  );
+
+  static DateTime? get scheduleBefore =>
+      defaultTargetPlatform == TargetPlatform.windows
+      ? _windowsScheduleBefore
+      : null;
+
   final FlutterLocalNotificationsPlugin _plugin;
   final ValueChanged<String>? onActivation;
   final Map<int, Timer> _windowsAuditTimers = {};
@@ -151,6 +164,16 @@ class FlutterLocalTaskNotificationGateway
     TaskNotificationRequest request, {
     bool verifyPending = true,
   }) async {
+    // Defend direct calls too, before replacing any existing schedule.
+    final limit = scheduleBefore;
+    if (limit != null && !request.scheduledAt.isBefore(limit)) {
+      return const Failure(
+        AppError(
+          code: AppErrorCode.validationFailed,
+          message: 'This reminder is too far in the future for Windows.',
+        ),
+      );
+    }
     final initialized = await _ensureInitialized();
     if (initialized case Failure(:final error)) {
       return Failure(error);

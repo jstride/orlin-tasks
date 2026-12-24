@@ -715,6 +715,22 @@ Orlin's “Task due” alert for E02 iOS at 23:07. This confirms delivery
 at the deadline. Whether a relative reminder and daily repeat survive
 a rename remains open for E03.
 
+**Windows device run · 23 December 2026, Perth.** An automatic retry at
+20:37 uploaded E04 after a connection timeout. The Orlin cache held one
+synced copy of each test task, including E05 as date-only with an 08:00
+reminder, E06 at 11:15 with an 11:00 reminder and the two daily E07 series
+at 06:00 in January and 07:00 in July 2040. Betterbird also showed the
+expected E07 instants. Windows delivered E04's reminder at 20:40 while its
+20:55 deadline was still set. Repeat the clear-deadline check with a new
+future time.
+
+The debug app aborted during this run. No native stack was captured.
+The [Windows scheduling tests](../test/infrastructure/notifications/windows_notification_schedule_test.dart)
+reproduced the out-of-range E07 request before the fix. Verify the updated
+build by leaving both E07 tasks in place, renaming E06, syncing twice and
+restarting. Confirm a near-term alert still arrives. A refresh with no
+changed tasks may skip notification reconciliation.
+
 Use disposable tasks for the following checks on the updated build.
 
 - [ ] In the next combined device run, create a task offline, duplicate

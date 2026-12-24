@@ -41,11 +41,16 @@ class TaskNotificationRules {
     this.remindersEnabled = true,
     this.dueDateFallbackOffset = Duration.zero,
     this.dateOnlyDueTime = const Duration(hours: 9),
+    this.scheduleBefore,
   });
 
   final bool remindersEnabled;
   final Duration dueDateFallbackOffset;
   final Duration dateOnlyDueTime;
+
+  /// Exclusive limit of the device scheduler. Apply it to each alert's
+  /// resolved instant, since a reminder can fit even when its deadline cannot.
+  final DateTime? scheduleBefore;
 
   List<TaskNotificationRequest> requestsForTask({
     required Task task,
@@ -59,11 +64,15 @@ class TaskNotificationRules {
     }
 
     final nowUtc = now.toUtc();
+    bool eligible(DateTime time) =>
+        time.isAfter(nowUtc) &&
+        (scheduleBefore == null || time.isBefore(scheduleBefore!));
+
     final requests = <TaskNotificationRequest>[];
     final reminderAt = task.reminderAt?.toUtc();
     final dueAt = _dueScheduledTimeForTask(task);
 
-    if (reminderAt != null && reminderAt.isAfter(nowUtc)) {
+    if (reminderAt != null && eligible(reminderAt)) {
       requests.add(
         _request(
           task: task,
@@ -75,7 +84,7 @@ class TaskNotificationRules {
     }
 
     if (dueAt != null &&
-        dueAt.isAfter(nowUtc) &&
+        eligible(dueAt) &&
         !requests.any(
           (request) => request.scheduledAt.isAtSameMomentAs(dueAt),
         )) {
