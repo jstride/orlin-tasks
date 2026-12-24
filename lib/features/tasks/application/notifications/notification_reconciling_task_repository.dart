@@ -8,6 +8,7 @@ import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 class NotificationReconcilingTaskRepository
     implements
         TaskRepository,
+        TaskBatchDeleter,
         TaskCollectionRemover,
         TaskMoveJournal,
         RecurringTaskWriter {
@@ -219,6 +220,28 @@ class NotificationReconcilingTaskRepository
         showUserFeedback: false,
       );
       // The freed slot goes to the next soonest reminder.
+      await _reconcileBudget(changedTaskIds: const {});
+    }
+    return result;
+  }
+
+  @override
+  Future<Result<void>> deleteTasks(List<Task> tasks) async {
+    if (tasks.isEmpty) return const Success(null);
+    final Object source = delegate;
+    if (source is! TaskBatchDeleter) {
+      return const Failure(
+        AppError(
+          code: AppErrorCode.localCacheError,
+          message: 'Could not delete the selected tasks safely on this device.',
+        ),
+      );
+    }
+    final result = await source.deleteTasks(tasks);
+    if (result is Success<void>) {
+      for (final task in tasks) {
+        await notificationService.cancelForTask(task, showUserFeedback: false);
+      }
       await _reconcileBudget(changedTaskIds: const {});
     }
     return result;

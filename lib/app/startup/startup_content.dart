@@ -101,7 +101,6 @@ class _TaskCompletionViewState extends ChangeNotifier {
 class _BulkSelectionController extends ChangeNotifier {
   final Set<String> _selectedTaskIds = {};
 
-  Set<String> get selectedTaskIds => Set.unmodifiable(_selectedTaskIds);
   bool get isActive => _selectedTaskIds.isNotEmpty;
   bool contains(String taskId) => _selectedTaskIds.contains(taskId);
 
@@ -121,6 +120,12 @@ class _BulkSelectionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void deselectAll(Iterable<String> taskIds) {
+    final count = _selectedTaskIds.length;
+    _selectedTaskIds.removeAll(taskIds);
+    if (count != _selectedTaskIds.length) notifyListeners();
+  }
+
   void clear() {
     if (_selectedTaskIds.isEmpty) return;
     _selectedTaskIds.clear();
@@ -136,6 +141,7 @@ class _BulkSelectionScope extends InheritedWidget {
     required this.onPriority,
     required this.onMarkComplete,
     required this.onMarkIncomplete,
+    required this.onDelete,
     required super.child,
   });
 
@@ -145,6 +151,7 @@ class _BulkSelectionScope extends InheritedWidget {
   final Future<void> Function(List<Task> tasks) onPriority;
   final Future<void> Function(List<Task> tasks) onMarkComplete;
   final Future<void> Function(List<Task> tasks) onMarkIncomplete;
+  final Future<void> Function(List<Task> tasks) onDelete;
 
   static _BulkSelectionScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_BulkSelectionScope>();
@@ -163,6 +170,7 @@ Widget _preserveBulkSelectionScope(_BulkSelectionScope? scope, Widget child) {
     onPriority: scope.onPriority,
     onMarkComplete: scope.onMarkComplete,
     onMarkIncomplete: scope.onMarkIncomplete,
+    onDelete: scope.onDelete,
     child: child,
   );
 }
@@ -595,7 +603,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final Map<String, bool> _pendingTaskCompletionStates = {};
   final Set<String> _departingTaskIds = {};
   final _taskCompletionViewState = _TaskCompletionViewState();
-  final _bulkSelectionController = _BulkSelectionController();
+  late final _bulkSelectionController = _BulkSelectionController()
+    ..addListener(_closeDetailForSelection);
+  bool _deletingSelection = false;
+
+  void _closeDetailForSelection() {
+    if (_bulkSelectionController.isActive && _selectedTaskId != null) {
+      setState(() => _selectedTaskId = null);
+    }
+  }
+
   List<String>? _todayChipSnapshotCollectionIds;
   Set<String>? _todayActiveFilterOverride;
   bool _isPeekingAllTodayLists = false;
@@ -819,6 +836,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
             );
             final content = _HomeDestinationView(
+              homeDataProvider: _homeDataProvider,
               accounts: accounts,
               collections: filteredCollections,
               hiddenCollections: hiddenCollections,
@@ -867,6 +885,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onBulkPriority: _bulkPrioritizeTasks,
               onBulkMarkComplete: _bulkCompleteTasks,
               onBulkMarkIncomplete: _bulkIncompleteTasks,
+              onBulkDelete: _deleteSelectedTasks,
               onTaskSelected: (task) {
                 setState(() {
                   _selectedTaskId = task.localId;
@@ -2255,14 +2274,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     required String source,
     Task? expectedSchedule,
     ValueChanged<Task>? onSaved,
-    bool selectSavedTask = true,
   }) async {
     final repository = await ref.read(taskRepositoryProvider.future);
     final latestTask = await _latestTaskSnapshot(repository, task.localId);
+    // A delayed edit or Schedule Undo must never recreate a deleted task.
+    if (latestTask == null) {
+      _showQuickTaskError('Could not find this task. Check your list.');
+      return;
+    }
     // Due edits and Undo also write the reminder from the original snapshot.
     final writesReminder = source == 'update-due' || source == 'undo-due';
     if (expectedSchedule != null &&
-        latestTask != null &&
         (latestTask.recurrenceRule != expectedSchedule.recurrenceRule ||
             latestTask.dueAt != expectedSchedule.dueAt ||
             latestTask.dueIsDateOnly != expectedSchedule.dueIsDateOnly ||
@@ -2272,9 +2294,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _showQuickTaskError('The schedule changed. Open the task to review it.');
       return;
     }
-    final taskToSave = latestTask == null
-        ? task
-        : _mergeDetailEdit(latest: latestTask, edited: task, source: source);
+    final taskToSave = _mergeDetailEdit(
+      latest: latestTask,
+      edited: task,
+      source: source,
+    );
     final now = DateTime.now().toUtc();
     final result = await repository.updateTask(
       taskToSave.copyWith(
@@ -2286,14 +2310,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     switch (result) {
       case Success(value: final savedTask):
-        setState(() {
-          if (selectSavedTask) {
+        if (!mounted) return;
+        // Saving the field that just lost focus can finish after the user
+        // switched rows or entered selection. Keep their current context.
+        if (_selectedTaskId == task.localId) {
+          setState(() {
             _selectedTaskId = savedTask.localId;
-          }
-          _selectedListId = savedTask.collectionId;
-          _lastSelectedListId = savedTask.collectionId;
-        });
-        await _clearTodayListFilter();
+            if (_selectedSmartListType == null) {
+              _selectedListId = savedTask.collectionId;
+              _lastSelectedListId = savedTask.collectionId;
+            }
+          });
+          if (source == 'update-list') await _clearTodayListFilter();
+        }
+        if (!mounted) return;
         _invalidateHomeData();
         onSaved?.call(savedTask);
         final syncAccount = _accountForTask(savedTask);
@@ -2454,6 +2484,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   void _openNotificationPayload(String payload) {
     if (payload == todayOverdueNotificationPayload) {
+      _bulkSelectionController.clear();
       setState(() {
         _destination = _HomeDestination.today;
         _selectedTaskId = null;
@@ -2469,6 +2500,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (localId.isEmpty) {
       return;
     }
+    _bulkSelectionController.clear();
     setState(() {
       _destination = _HomeDestination.today;
       _selectedTaskId = localId;
@@ -2825,7 +2857,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     final repository = await ref.read(taskRepositoryProvider.future);
     final now = DateTime.now().toUtc();
-    final wasSelected = _selectedTaskId == task.localId;
     final result = await setTaskCompletion(
       repository,
       task,
@@ -2840,11 +2871,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         if (savedTask.isCompleted != isCompleting) {
           _taskCompletionViewState.clear(task.localId);
         }
-        setState(() {
-          if (wasSelected) {
-            _selectedTaskId = savedTask.localId;
-          }
-        });
+        if (_selectedTaskId == task.localId) {
+          setState(() => _selectedTaskId = savedTask.localId);
+        }
         _invalidateHomeData();
         if (!disableAnimations) {
           await Future<void>.delayed(OrlinMotion.state);
@@ -2882,15 +2911,57 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  Future<void> _deleteTask(Task task) async {
-    final confirmed = await _showDestructiveConfirm(
+  Future<bool> _confirmTaskDeletion(List<Task> tasks) {
+    final count = tasks.length;
+    final label = count == 1 ? 'Delete task' : 'Delete $count tasks';
+    final subject = count == 1
+        ? '"${tasks.single.title}"'
+        : 'These $count tasks';
+    final repeats = tasks.any((task) => task.recurrenceRule != null);
+    return _showDestructiveConfirm(
       context,
-      title: 'Delete task?',
+      title: '$label?',
       body:
-          '"${task.title}" will be deleted from this device and your server. '
+          '$subject will be deleted from this device and your server. '
+          '${repeats ? 'Deleting a repeating task removes the whole series. ' : ''}'
           "This can't be undone.",
-      confirmLabel: 'Delete task',
+      confirmLabel: label,
     );
+  }
+
+  Future<void> _deleteSelectedTasks(List<Task> tasks) async {
+    if (_deletingSelection || tasks.isEmpty) return;
+    _deletingSelection = true;
+    try {
+      if (!await _confirmTaskDeletion(tasks) || !mounted) return;
+      final Object repository = await ref.read(taskRepositoryProvider.future);
+      if (!mounted) return;
+      if (repository is! TaskBatchDeleter) {
+        _showQuickTaskError('Could not delete the selected tasks safely.');
+        return;
+      }
+      final result = await repository.deleteTasks(tasks);
+      if (!mounted) return;
+      if (result case Failure(:final error)) {
+        _showQuickTaskError(error.message);
+        return;
+      }
+      _bulkSelectionController.deselectAll(tasks.map((task) => task.localId));
+      _invalidateHomeData();
+    } finally {
+      _deletingSelection = false;
+    }
+    final accountIds = tasks.map((task) => task.accountId).toSet();
+    for (final account in widget.allAccounts) {
+      if (!mounted) return;
+      if (accountIds.contains(account.accountId)) {
+        await _pushPendingChanges(source: 'bulk-delete', account: account);
+      }
+    }
+  }
+
+  Future<void> _deleteTask(Task task) async {
+    final confirmed = await _confirmTaskDeletion([task]);
     if (!confirmed || !mounted) {
       return;
     }
@@ -7760,6 +7831,7 @@ String _quickTimeLabel(AppDateTimeFormatter formatter, int hour, int minute) {
 
 class _HomeDestinationView extends StatelessWidget {
   const _HomeDestinationView({
+    required this.homeDataProvider,
     required this.accounts,
     required this.collections,
     required this.hiddenCollections,
@@ -7794,6 +7866,7 @@ class _HomeDestinationView extends StatelessWidget {
     required this.onBulkPriority,
     required this.onBulkMarkComplete,
     required this.onBulkMarkIncomplete,
+    required this.onBulkDelete,
     required this.onTaskSelected,
     required this.onTaskSelectionCleared,
     required this.onTodayTaskRescheduled,
@@ -7839,6 +7912,7 @@ class _HomeDestinationView extends StatelessWidget {
     required this.syncPreferences,
   });
 
+  final FutureProvider<CachedHomeData> homeDataProvider;
   final List<CalDavAccount> accounts;
   final List<TaskCollection> collections;
   final List<TaskCollection> hiddenCollections;
@@ -7879,6 +7953,7 @@ class _HomeDestinationView extends StatelessWidget {
   final Future<void> Function(List<Task> tasks) onBulkPriority;
   final Future<void> Function(List<Task> tasks) onBulkMarkComplete;
   final Future<void> Function(List<Task> tasks) onBulkMarkIncomplete;
+  final Future<void> Function(List<Task> tasks) onBulkDelete;
   final ValueChanged<Task> onTaskSelected;
   final VoidCallback onTaskSelectionCleared;
   final Future<bool> Function(Task task, TodayGroup group, int targetIndex)
@@ -7947,6 +8022,7 @@ class _HomeDestinationView extends StatelessWidget {
       onPriority: onBulkPriority,
       onMarkComplete: onBulkMarkComplete,
       onMarkIncomplete: onBulkMarkIncomplete,
+      onDelete: onBulkDelete,
       child: switch (destination) {
         _HomeDestination.today => _TodayHome(
           accounts: accounts,
@@ -7988,6 +8064,7 @@ class _HomeDestinationView extends StatelessWidget {
           onBrowseLists: onBrowseLists,
         ),
         _HomeDestination.lists => _ListsHome(
+          homeDataProvider: homeDataProvider,
           accounts: accounts,
           collections: collections,
           tasks: tasks,
@@ -8213,6 +8290,7 @@ class _TaskDetailDrawerHostState extends State<_TaskDetailDrawerHost>
                       width: drawerWidth,
                       child: Focus(
                         focusNode: _drawerFocusNode,
+                        descendantsAreFocusable: _isOpen,
                         child: KeyedSubtree(
                           key: const ValueKey('today-detail-drawer'),
                           // surfaceContainerLow, 16dp radius on the leading edge,
@@ -8240,7 +8318,10 @@ class _TaskDetailDrawerHostState extends State<_TaskDetailDrawerHost>
                                 contentKey: const ValueKey(
                                   'today-detail-content',
                                 ),
-                                child: retainedDetail,
+                                child: IgnorePointer(
+                                  ignoring: !_isOpen,
+                                  child: retainedDetail,
+                                ),
                               ),
                             ),
                           ),
@@ -10044,6 +10125,7 @@ class _TodayFilterEmptyState extends StatelessWidget {
 
 class _ListsHome extends StatelessWidget {
   const _ListsHome({
+    required this.homeDataProvider,
     required this.accounts,
     required this.collections,
     required this.tasks,
@@ -10090,6 +10172,7 @@ class _ListsHome extends StatelessWidget {
     required this.onSmartListSortModeChanged,
   });
 
+  final FutureProvider<CachedHomeData> homeDataProvider;
   final List<CalDavAccount> accounts;
   final List<TaskCollection> collections;
   final List<Task> tasks;
@@ -10656,6 +10739,42 @@ class _ListsHome extends StatelessWidget {
     return null;
   }
 
+  // A pushed list sits above the home selection scope. Share its actions
+  // and follow local edits so deleted rows disappear even while offline.
+  Future<void> _pushListPage(
+    BuildContext context,
+    Widget Function(BuildContext, StateSetter, List<Task>) buildPage,
+  ) async {
+    final scope = _BulkSelectionScope.maybeOf(context);
+    final visibleLists = collections.map((list) => list.collectionId).toSet();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => _preserveBulkSelectionScope(
+          scope,
+          Consumer(
+            builder: (context, ref, _) {
+              final live = ref.watch(homeDataProvider).value?.tasks;
+              final current =
+                  live
+                      ?.where(
+                        (task) =>
+                            visibleLists.contains(task.collectionId) &&
+                            task.syncStatus != TaskSyncStatus.pendingDelete,
+                      )
+                      .toList(growable: false) ??
+                  tasks;
+              return StatefulBuilder(
+                builder: (context, setState) =>
+                    buildPage(context, setState, current),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    if (context.mounted) scope?.controller.clear();
+  }
+
   Future<void> _openSinglePaneCollectionDetail(
     BuildContext context,
     TaskCollection collection,
@@ -10666,85 +10785,76 @@ class _ListsHome extends StatelessWidget {
     var sortMode =
         listSortModes[collection.collectionId] ?? _ListSortMode.dueTime;
 
-    return Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (routeContext) => StatefulBuilder(
-          builder: (context, setRouteState) {
-            final colorScheme = Theme.of(context).colorScheme;
-            final collectionNames = {
-              for (final collection in collections)
-                collection.collectionId: collection.displayName,
-            };
-            final collectionColors = {
-              for (final indexed in collections.indexed)
-                indexed.$2.collectionId: _collectionAccentColorForCollection(
-                  colorScheme: colorScheme,
-                  collection: indexed.$2,
-                  fallbackIndex: indexed.$1,
-                  muteToTheme: calendarColorPreferences.muteToTheme,
-                ),
-            };
-            final listTasks = _sortedListTasks(
-              tasks
-                  .where(
-                    (task) =>
-                        task.collectionId == collection.collectionId &&
-                        task.syncStatus != TaskSyncStatus.pendingDelete,
-                  )
-                  .toList(),
-            );
+    return _pushListPage(context, (context, setRouteState, current) {
+      final colorScheme = Theme.of(context).colorScheme;
+      final collectionNames = {
+        for (final collection in collections)
+          collection.collectionId: collection.displayName,
+      };
+      final collectionColors = {
+        for (final indexed in collections.indexed)
+          indexed.$2.collectionId: _collectionAccentColorForCollection(
+            colorScheme: colorScheme,
+            collection: indexed.$2,
+            fallbackIndex: indexed.$1,
+            muteToTheme: calendarColorPreferences.muteToTheme,
+          ),
+      };
+      final listTasks = _sortedListTasks(
+        current
+            .where((task) => task.collectionId == collection.collectionId)
+            .toList(),
+      );
 
-            return Scaffold(
-              // The page covers the home FAB, so it brings its own, adding to
-              // this list (DESIGN.md §FAB).
-              floatingActionButton: _AddTaskFab(
-                key: const ValueKey('list-detail-add-task'),
-                onPressed: () => onAddTask(collection.collectionId),
-              ),
-              body: _StatusBarAwareSafeArea(
-                child: Padding(
-                  // The pane pins its own top app bar and supplies its own
-                  // side margins, so the bar's colour spans the screen.
-                  padding: const EdgeInsets.only(bottom: 32),
-                  child: _ListDetailPane(
-                    pinnedAppBar: true,
-                    collection: collection,
-                    tasks: listTasks,
-                    pendingTaskCompletionStates: pendingTaskCompletionStates,
-                    departingTaskIds: departingTaskIds,
-                    collectionNames: collectionNames,
-                    collectionColors: collectionColors,
-                    showCompleted: showCompleted,
-                    sortMode: sortMode,
-                    dateTimeFormatter: dateTimeFormatter,
-                    onTaskSelected: (task) => _selectTask(routeContext, task),
-                    onTaskCompletionToggled: onTaskCompletionToggled,
-                    onListEdited: () => onListEdited(collection),
-                    onListHidden: () {
-                      onListHidden(collection);
-                      Navigator.of(routeContext).pop();
-                    },
-                    onShowCompletedChanged: (value) {
-                      setRouteState(() => showCompleted = value);
-                      onShowCompletedChanged(collection.collectionId, value);
-                    },
-                    onSortModeChanged: (value) {
-                      setRouteState(() => sortMode = value);
-                      onSortModeChanged(collection.collectionId, value);
-                    },
-                    leading: IconButton(
-                      tooltip: 'Back',
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Symbols.arrow_back),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
+      return Scaffold(
+        // The page covers the home FAB, so it brings its own, adding to
+        // this list (DESIGN.md §FAB).
+        floatingActionButton: _AddTaskFab(
+          key: const ValueKey('list-detail-add-task'),
+          selectionController: _BulkSelectionScope.maybeOf(context)?.controller,
+          onPressed: () => onAddTask(collection.collectionId),
         ),
-      ),
-    );
+        body: _StatusBarAwareSafeArea(
+          child: Padding(
+            // The pane pins its own top app bar and supplies its own
+            // side margins, so the bar's colour spans the screen.
+            padding: const EdgeInsets.only(bottom: 32),
+            child: _ListDetailPane(
+              pinnedAppBar: true,
+              collection: collection,
+              tasks: listTasks,
+              pendingTaskCompletionStates: pendingTaskCompletionStates,
+              departingTaskIds: departingTaskIds,
+              collectionNames: collectionNames,
+              collectionColors: collectionColors,
+              showCompleted: showCompleted,
+              sortMode: sortMode,
+              dateTimeFormatter: dateTimeFormatter,
+              onTaskSelected: (task) => _selectTask(context, task),
+              onTaskCompletionToggled: onTaskCompletionToggled,
+              onListEdited: () => onListEdited(collection),
+              onListHidden: () {
+                onListHidden(collection);
+                Navigator.of(context).pop();
+              },
+              onShowCompletedChanged: (value) {
+                setRouteState(() => showCompleted = value);
+                onShowCompletedChanged(collection.collectionId, value);
+              },
+              onSortModeChanged: (value) {
+                setRouteState(() => sortMode = value);
+                onSortModeChanged(collection.collectionId, value);
+              },
+              leading: IconButton(
+                tooltip: 'Back',
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Symbols.arrow_back),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
   }
 
   Future<void> _openSinglePaneSmartListDetail(
@@ -10753,81 +10863,74 @@ class _ListsHome extends StatelessWidget {
   ) {
     var sortMode = smartListSortModes[smartListType] ?? _ListSortMode.dueTime;
 
-    return Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (routeContext) => StatefulBuilder(
-          builder: (context, setRouteState) {
-            final colorScheme = Theme.of(context).colorScheme;
-            final collectionNames = {
-              for (final collection in collections)
-                collection.collectionId: collection.displayName,
-            };
-            final collectionColors = {
-              for (final indexed in collections.indexed)
-                indexed.$2.collectionId: _collectionAccentColorForCollection(
-                  colorScheme: colorScheme,
-                  collection: indexed.$2,
-                  fallbackIndex: indexed.$1,
-                  muteToTheme: calendarColorPreferences.muteToTheme,
-                ),
-            };
-            final smartListTasks = _sortedSmartListTasks(
-              tasks
-                  .where(
-                    (task) =>
-                        task.syncStatus != TaskSyncStatus.pendingDelete &&
-                        _taskBelongsToSmartList(
-                          task,
-                          smartListType,
-                          dateTimeFormatter,
-                        ),
-                  )
-                  .toList(),
-              sortMode,
-            );
+    return _pushListPage(context, (context, setRouteState, current) {
+      final colorScheme = Theme.of(context).colorScheme;
+      final collectionNames = {
+        for (final collection in collections)
+          collection.collectionId: collection.displayName,
+      };
+      final collectionColors = {
+        for (final indexed in collections.indexed)
+          indexed.$2.collectionId: _collectionAccentColorForCollection(
+            colorScheme: colorScheme,
+            collection: indexed.$2,
+            fallbackIndex: indexed.$1,
+            muteToTheme: calendarColorPreferences.muteToTheme,
+          ),
+      };
+      final smartListTasks = _sortedSmartListTasks(
+        current
+            .where(
+              (task) => _taskBelongsToSmartList(
+                task,
+                smartListType,
+                dateTimeFormatter,
+              ),
+            )
+            .toList(),
+        sortMode,
+      );
 
-            return Scaffold(
-              // The page covers the home FAB, so it brings its own.
-              floatingActionButton: _AddTaskFab(
-                key: const ValueKey('smart-list-detail-add-task'),
-                onPressed: onAddTask,
-              ),
-              body: _StatusBarAwareSafeArea(
-                child: Padding(
-                  // The pane pins its own top app bar and supplies its own
-                  // side margins, so the bar's colour spans the screen.
-                  padding: const EdgeInsets.only(bottom: 32),
-                  child: _SmartListDetailPane(
-                    pinnedAppBar: true,
-                    smartListType: smartListType,
-                    tasks: smartListTasks,
-                    pendingTaskCompletionStates: pendingTaskCompletionStates,
-                    departingTaskIds: departingTaskIds,
-                    collectionNames: collectionNames,
-                    collectionColors: collectionColors,
-                    sortMode: sortMode,
-                    dateTimeFormatter: dateTimeFormatter,
-                    onTaskSelected: (task) => _selectTask(routeContext, task),
-                    onTaskCompletionToggled: onTaskCompletionToggled,
-                    onShowCompletedChanged: (value) =>
-                        onSmartListShowCompletedChanged(smartListType, value),
-                    onSortModeChanged: (value) {
-                      setRouteState(() => sortMode = value);
-                      onSmartListSortModeChanged(smartListType, value);
-                    },
-                    leading: IconButton(
-                      tooltip: 'Back',
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Symbols.arrow_back),
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
+      return Scaffold(
+        // The page covers the home FAB, so it brings its own.
+        floatingActionButton: _AddTaskFab(
+          key: const ValueKey('smart-list-detail-add-task'),
+          selectionController: _BulkSelectionScope.maybeOf(context)?.controller,
+          onPressed: onAddTask,
         ),
-      ),
-    );
+        body: _StatusBarAwareSafeArea(
+          child: Padding(
+            // The pane pins its own top app bar and supplies its own
+            // side margins, so the bar's colour spans the screen.
+            padding: const EdgeInsets.only(bottom: 32),
+            child: _SmartListDetailPane(
+              pinnedAppBar: true,
+              smartListType: smartListType,
+              tasks: smartListTasks,
+              pendingTaskCompletionStates: pendingTaskCompletionStates,
+              departingTaskIds: departingTaskIds,
+              collectionNames: collectionNames,
+              collectionColors: collectionColors,
+              sortMode: sortMode,
+              dateTimeFormatter: dateTimeFormatter,
+              onTaskSelected: (task) => _selectTask(context, task),
+              onTaskCompletionToggled: onTaskCompletionToggled,
+              onShowCompletedChanged: (value) =>
+                  onSmartListShowCompletedChanged(smartListType, value),
+              onSortModeChanged: (value) {
+                setRouteState(() => sortMode = value);
+                onSmartListSortModeChanged(smartListType, value);
+              },
+              leading: IconButton(
+                tooltip: 'Back',
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Symbols.arrow_back),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
   }
 
   void _selectTask(BuildContext context, Task task) {
@@ -13076,6 +13179,7 @@ Future<bool> _showDestructiveConfirm(
     builder: (context) {
       final colorScheme = Theme.of(context).colorScheme;
       return AlertDialog(
+        scrollable: true,
         icon: Center(
           child: Icon(
             Symbols.delete,
@@ -17005,7 +17109,7 @@ class _BulkSelectionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final selected = _selectedTasks;
     final title = Text(
-      '${scope.controller.selectedTaskIds.length} selected',
+      '${selected.length} selected',
       maxLines: pinned ? 1 : null,
       overflow: pinned ? TextOverflow.ellipsis : null,
       style: Theme.of(context).textTheme.titleLarge,
@@ -17064,8 +17168,7 @@ class _BulkSelectionBar extends StatelessWidget {
   }
 }
 
-/// The selection bar's overflow: Select all, and Mark complete / incomplete
-/// depending on what is selected. Renders through the shared `_AppMenu`.
+/// The selection bar keeps destructive actions below the routine ones.
 class _BulkSelectionMoreMenu extends StatefulWidget {
   const _BulkSelectionMoreMenu({
     required this.tasks,
@@ -17128,6 +17231,17 @@ class _BulkSelectionMoreMenuState extends State<_BulkSelectionMoreMenu> {
                 );
               }),
             ),
+            if (selected.isNotEmpty) ...[
+              const _AppMenuDivider(),
+              _AppMenuActionItem(
+                icon: Symbols.delete,
+                label: 'Delete',
+                iconColor: Theme.of(context).colorScheme.error,
+                textColor: Theme.of(context).colorScheme.error,
+                onPressed: () =>
+                    _selectAction(() => unawaited(scope.onDelete(selected))),
+              ),
+            ],
           ],
         ),
       ],
@@ -17778,7 +17892,7 @@ class _TaskRow extends StatelessWidget {
       colorScheme: colorScheme,
       orlinColors: orlinColors,
     );
-    final rowColor = isBulkSelected || isSelected
+    final rowColor = (isBulkSelectionActive ? isBulkSelected : isSelected)
         ? colorScheme.secondaryContainer
         : Colors.transparent;
     final borderRadius = BorderRadius.circular(OrlinRadii.md);
@@ -18065,7 +18179,29 @@ class _TaskRow extends StatelessWidget {
       );
     } else if (task.reminderAt != null) {
       addRecurrenceIcon();
-      addText(dateTimeFormatter.formatTime(task.reminderAt!));
+      final time = dateTimeFormatter.formatTime(task.reminderAt!);
+      children.addAll([
+        Tooltip(
+          message: 'Reminder',
+          excludeFromSemantics: true,
+          child: Icon(
+            Symbols.notifications,
+            size: 16,
+            color: colorScheme.onSurfaceVariant,
+            fill: 0,
+            weight: 400,
+            opticalSize: 24,
+          ),
+        ),
+        const SizedBox(width: 5),
+        Flexible(
+          child: _MetadataText(
+            time,
+            style: textStyle,
+            semanticsLabel: 'Reminder, $time',
+          ),
+        ),
+      ]);
     } else {
       addRecurrenceIcon();
     }
@@ -18201,15 +18337,17 @@ class _TaskRow extends StatelessWidget {
 }
 
 class _MetadataText extends StatelessWidget {
-  const _MetadataText(this.text, {required this.style});
+  const _MetadataText(this.text, {required this.style, this.semanticsLabel});
 
   final String text;
   final TextStyle? style;
+  final String? semanticsLabel;
 
   @override
   Widget build(BuildContext context) {
     return Text(
       text,
+      semanticsLabel: semanticsLabel,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: style,
@@ -18821,7 +18959,10 @@ class _ListDetailPane extends StatelessWidget {
       onShowCompletedChanged: onShowCompletedChanged,
       onSortModeChanged: onSortModeChanged,
     );
-    final selectionTasks = [...activeTasks, ...completedTasks];
+    final selectionTasks = [
+      ...activeTasks,
+      if (showCompleted) ...completedTasks,
+    ];
     final Widget header = pinnedAppBar
         ? _PageHeader(
             part: _PageHeaderPart.titleBlock,
@@ -18949,7 +19090,15 @@ class _ListDetailPane extends StatelessWidget {
                   _CompletedDisclosure(
                     count: completedTasks.length,
                     isExpanded: showCompleted,
-                    onPressed: () => onShowCompletedChanged(!showCompleted),
+                    onPressed: () {
+                      if (showCompleted) {
+                        _BulkSelectionScope.maybeOf(context)?.controller
+                            .deselectAll(
+                              completedTasks.map((task) => task.localId),
+                            );
+                      }
+                      onShowCompletedChanged(!showCompleted);
+                    },
                   ),
                 if (showCompleted && completedTasks.isNotEmpty)
                   _TaskGroup(
@@ -20308,6 +20457,8 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                                 icon: Symbols.select_check_box,
                                 label: 'Select',
                                 onPressed: () => _selectMoreAction(() async {
+                                  if (!mounted) return;
+                                  widget.onClose?.call();
                                   bulkSelectionScope.controller.select(
                                     task.localId,
                                   );

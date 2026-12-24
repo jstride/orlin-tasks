@@ -149,6 +149,22 @@ void main() {
       expect(result, isA<Success<void>>());
     }
 
+    test('bulk delete protects both sides of an interrupted move', () async {
+      expect(await taskRepository.deleteTasks([pending]), isA<Failure<void>>());
+      await record();
+      await taskRepository.updateTask(copy);
+      expect(await taskRepository.deleteTasks([copy]), isA<Failure<void>>());
+      expect(await taskRepository.deleteTasks([pending]), isA<Failure<void>>());
+      expect(
+        database.raw.select('SELECT * FROM task_move_copies'),
+        hasLength(1),
+      );
+      expect(
+        (await taskRepository.loadTasks() as Success<List<Task>>).value,
+        hasLength(2),
+      );
+    });
+
     test('a receipt survives edits, rejection and restart', () async {
       final before = await taskRepository.copiedTaskEtag(pending, target);
       expect((before as Success<String?>).value, isNull);
@@ -1170,6 +1186,160 @@ void main() {
       expect(secondRow['last_synced_at'], firstRow['last_synced_at']);
     },
   );
+
+  group('bulk delete', () {
+    final series =
+        task(
+          localId: 'https://example.com/calendars/demo/tasks/series.ics',
+          uid: 'series',
+          title: 'Master',
+        ).copyWith(
+          sourceCalendarData: _overrideFirst,
+          sourceTodoIndex: 1,
+          recurrenceRule: 'FREQ=WEEKLY',
+        );
+    final other = task(
+      localId: 'https://example.com/calendars/demo/tasks/other.ics',
+      uid: 'other',
+      title: 'Other',
+    );
+    final draft = Task(
+      localId: 'draft',
+      accountId: series.accountId,
+      collectionId: series.collectionId,
+      uid: 'draft',
+      title: 'Draft',
+      status: TaskStatus.needsAction,
+      createdAt: series.createdAt,
+      updatedAt: series.updatedAt,
+      syncStatus: TaskSyncStatus.pendingCreate,
+    );
+
+    setUp(() async {
+      await saveAccount();
+      await taskRepository.saveRemoteSnapshot(
+        collections: [collection()],
+        tasks: [series, other],
+      );
+      await taskRepository.createTask(draft);
+    });
+
+    Future<List<Task>> visible() async =>
+        (await taskRepository.loadTasks() as Success<List<Task>>).value;
+
+    test(
+      'publishes once, drops a draft and queues the selected series',
+      () async {
+        final events = <List<Task>>[];
+        final subscription = taskRepository.watchTasks().listen(events.add);
+        addTearDown(subscription.cancel);
+        await Future<void>.delayed(Duration.zero);
+        expect(events.single, hasLength(3));
+        events.clear();
+
+        final result = await taskRepository.deleteTasks([draft, series]);
+        expect(result, isA<Success<void>>());
+        await Future<void>.delayed(Duration.zero);
+        expect(events.single.single.localId, other.localId);
+        final queued =
+            (await taskRepository.loadPendingSyncTasks() as Success<List<Task>>)
+                .value
+                .single;
+        expect(queued.syncStatus, TaskSyncStatus.pendingDelete);
+        expect(queued.remoteUri, series.remoteUri);
+        expect(queued.etag, series.etag);
+        expect(queued.sourceCalendarData, _overrideFirst);
+        expect(queued.sourceTodoIndex, 1);
+        expect(queued.lastSyncedAt, isNull);
+      },
+    );
+
+    test(
+      'replaces a pending edit with a delete for the same resource',
+      () async {
+        final edit = other.copyWith(
+          syncStatus: TaskSyncStatus.pendingUpdate,
+          storageBlocked: true,
+          sourceCalendarData: '''BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:other
+SUMMARY:Other
+END:VTODO
+END:VCALENDAR''',
+        );
+        await taskRepository.updateTask(edit);
+        final result = await taskRepository.deleteTasks([draft, edit]);
+        expect(result, isA<Success<void>>());
+        expect((await visible()).single.localId, series.localId);
+        final pending = await taskRepository.loadPendingSyncTasks();
+        final queued = (pending as Success<List<Task>>).value.single;
+        expect(queued.syncStatus, TaskSyncStatus.pendingDelete);
+        expect(queued.storageBlocked, isFalse);
+        expect(queued.remoteUri, other.remoteUri);
+        expect(queued.etag, other.etag);
+      },
+    );
+
+    test(
+      'rolls back all changes for a stale, missing or conflicted row',
+      () async {
+        for (final stale in [
+          other.copyWith(etag: '"old"'),
+          other.copyWith(title: 'Old title'),
+          other.copyWith(localId: 'missing'),
+        ]) {
+          final result = await taskRepository.deleteTasks([
+            draft,
+            series,
+            stale,
+          ]);
+          expect(result, isA<Failure<void>>());
+          expect(await visible(), hasLength(3));
+        }
+        final conflict = other.copyWith(
+          syncStatus: TaskSyncStatus.syncConflict,
+        );
+        await taskRepository.updateTask(conflict);
+        final result = await taskRepository.deleteTasks([
+          draft,
+          series,
+          conflict,
+        ]);
+        expect(result, isA<Failure<void>>());
+        expect(await visible(), hasLength(3));
+      },
+    );
+
+    test(
+      'rejects an unrelated VTODO, a second master or an override alone',
+      () async {
+        for (final ambiguous in [
+          series.copyWith(
+            sourceCalendarData: _overrideFirst.replaceFirst(
+              'UID:series',
+              'UID:other',
+            ),
+            sourceTodoIndex: 1,
+          ),
+          series.copyWith(
+            sourceCalendarData: _overrideFirst.replaceFirst(
+              'RECURRENCE-ID:20260630T090000Z\n',
+              '',
+            ),
+            sourceTodoIndex: 1,
+          ),
+          series.copyWith(sourceTodoIndex: 0),
+          series.copyWith(clearRecurrenceRule: true),
+        ]) {
+          await taskRepository.updateTask(ambiguous);
+          final result = await taskRepository.deleteTasks([draft, ambiguous]);
+          expect(result, isA<Failure<void>>());
+          expect(await visible(), hasLength(3));
+        }
+      },
+    );
+  });
 
   test('delete hides synced tasks and queues remote deletion', () async {
     await saveAccount();

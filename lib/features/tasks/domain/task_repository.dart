@@ -78,6 +78,12 @@ abstract interface class TaskBatchWriter {
   Future<Result<List<Task>>> updateTasks(List<Task> tasks);
 }
 
+/// Delete the confirmed revisions in one local transaction. A changed,
+/// missing or conflicted task leaves the entire selection untouched.
+abstract interface class TaskBatchDeleter {
+  Future<Result<void>> deleteTasks(List<Task> tasks);
+}
+
 /// Proof that this client created the destination of an unfinished move.
 /// A matching UID or calendar body alone cannot establish that ownership.
 abstract interface class TaskMoveJournal {

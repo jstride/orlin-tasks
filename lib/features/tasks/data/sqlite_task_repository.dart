@@ -12,6 +12,7 @@ import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
 import 'package:material_color_utilities/hct/hct.dart';
 
@@ -19,6 +20,7 @@ class SqliteTaskRepository
     implements
         TaskRepository,
         TaskBatchWriter,
+        TaskBatchDeleter,
         RecurringTaskWriter,
         TaskCollectionRemover,
         TaskMoveJournal {
@@ -1005,24 +1007,10 @@ LIMIT 1
       if (rows.single['conflict_data'] != null) {
         return const Failure(_reviewFirst);
       }
-      final syncStatus = _taskSyncStatus(rows.single['sync_status'] as String);
-      if (syncStatus == TaskSyncStatus.pendingCreate) {
-        database.raw.execute('DELETE FROM tasks WHERE local_id = ?', [localId]);
-      } else {
-        database.raw.execute(
-          '''
-UPDATE tasks
-SET sync_status = ?, updated_at = ?, last_synced_at = NULL,
-    storage_blocked = CASE WHEN sync_status = 'pendingDelete' THEN storage_blocked ELSE 0 END
-WHERE local_id = ?
-''',
-          [
-            TaskSyncStatus.pendingDelete.name,
-            _dateToText(DateTime.now().toUtc()),
-            localId,
-          ],
-        );
-      }
+      _deleteTaskRow(
+        localId,
+        _taskSyncStatus(rows.single['sync_status'] as String),
+      );
       await _emitTasks();
       return const Success(null);
     } on Object catch (error) {
@@ -1032,6 +1020,121 @@ WHERE local_id = ?
           message: 'Could not delete the task.',
           cause: error,
         ),
+      );
+    }
+  }
+
+  @override
+  Future<Result<void>> deleteTasks(List<Task> tasks) async {
+    if (tasks.isEmpty) return const Success(null);
+    final db = database.raw;
+    try {
+      db.execute('BEGIN IMMEDIATE');
+      try {
+        for (final expected in tasks) {
+          // Sync may have replaced the displayed revision during confirmation.
+          final row = _taskRow(expected.localId);
+          final current = row == null ? null : _taskFromRow(row);
+          if (current == null ||
+              current.syncStatus == TaskSyncStatus.pendingDelete ||
+              current.syncStatus == TaskSyncStatus.syncConflict ||
+              current.conflictDraft != null ||
+              expected.conflictDraft != null ||
+              current.etag != expected.etag ||
+              current.remoteUri != expected.remoteUri ||
+              current.remoteCollectionId != expected.remoteCollectionId ||
+              current.sourceCalendarData != expected.sourceCalendarData ||
+              current.sourceTodoIndex != expected.sourceTodoIndex ||
+              !sameTaskEdit(current, expected)) {
+            throw const AppError(
+              code: AppErrorCode.syncConflict,
+              message: 'Review the selected tasks before deleting them. Nothing was deleted.',
+            );
+          }
+          if (_hasUnfinishedMove(current)) {
+            throw const AppError(
+              code: AppErrorCode.syncConflict,
+              message: 'Sync the moved tasks before deleting this selection.',
+            );
+          }
+          final data = current.sourceCalendarData;
+          if (current.syncStatus != TaskSyncStatus.pendingCreate &&
+              data != null &&
+              !canDeleteTaskResource(
+                data,
+                uid: current.uid,
+                todoIndex: current.sourceTodoIndex,
+                repeating: current.recurrenceRule != null,
+              )) {
+            throw const AppError(
+              code: AppErrorCode.syncConflict,
+              message: 'One of these tasks cannot be deleted safely. Nothing was deleted.',
+            );
+          }
+          _deleteTaskRow(current.localId, current.syncStatus);
+        }
+        db.execute('COMMIT');
+      } on Object {
+        db.execute('ROLLBACK');
+        rethrow;
+      }
+      await _emitTasks();
+      return const Success(null);
+    } on AppError catch (error) {
+      return Failure(error);
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.localCacheError,
+          message: 'Could not delete the selected tasks.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  bool _hasUnfinishedMove(Task task) {
+    final uri = task.remoteUri;
+    if (uri == null) return false;
+    // A fallback move can leave a verified copy in the destination until the
+    // source is removed. Deleting either side would break that recovery.
+    final copies = database.raw.select(
+      'SELECT 1 FROM task_move_copies '
+      'WHERE local_id = ? OR (account_id = ? AND target_uri = ?)',
+      [task.localId, task.accountId, uri.toString()],
+    );
+    if (copies.isNotEmpty) return true;
+    if (task.remoteCollectionId != null) {
+      return task.remoteCollectionId != task.collectionId;
+    }
+    if (task.syncStatus == TaskSyncStatus.synced) return false;
+    // Older queued changes have no confirmed list ID.
+    final list = database.raw.select(
+      'SELECT collection_url FROM task_collections WHERE collection_id = ?',
+      [task.collectionId],
+    ).single;
+    return !isCalDavListMember(
+      uri,
+      Uri.parse(list['collection_url'] as String),
+    );
+  }
+
+  void _deleteTaskRow(String localId, TaskSyncStatus syncStatus) {
+    if (syncStatus == TaskSyncStatus.pendingCreate) {
+      database.raw.execute('DELETE FROM tasks WHERE local_id = ?', [localId]);
+    } else {
+      database.raw.execute(
+        '''
+UPDATE tasks
+SET sync_status = ?, updated_at = ?, last_synced_at = NULL,
+    storage_blocked = CASE WHEN sync_status = 'pendingDelete' THEN storage_blocked ELSE 0 END
+WHERE local_id = ?
+''',
+        [
+          TaskSyncStatus.pendingDelete.name,
+          _dateToText(DateTime.now().toUtc()),
+          localId,
+        ],
       );
     }
   }

@@ -1,7 +1,40 @@
 # orlin — TODO
 
-> Source of truth: `docs/DESIGN.md` **v9.19**. Review history:
+> Source of truth: [Orlin design guide](../docs/DESIGN.md). Review history:
 > `docs/REVIEW-2026-08-05.md`. Earlier checklists in `TODO/archive/`.
+
+## §17 Task rows and selection
+
+Orlin's [task item](../docs/DESIGN.md#task-item) and
+[bulk selection](../docs/DESIGN.md#bulk-task-selection) rules apply Material 3
+[list guidance](https://m3.material.io/components/lists/guidelines),
+[contextual app bars](https://developer.android.com/develop/ui/compose/components/app-bars-dynamic)
+and [confirmation dialogs](https://developer.android.com/develop/ui/compose/components/dialog).
+
+- [x] Show an outlined bell beside a standalone reminder time. Keep the
+      existing deadline display when a due date is present.
+- [x] Save pending edits and close the detail panel or page on entering
+      selection. Only checked rows retain the selection highlight.
+- [x] Put Delete last in the selection menu, separated by a divider.
+      Confirm the count and warn about whole repeating series. Exclude
+      collapsed history from Select all and stop if a task changed during
+      confirmation.
+
+### Device checks
+
+- [ ] **Reminder** — Clear only the due date of a flagged test task with a
+      reminder. After sync and restart, check the bell and time in the user
+      list, Flagged and Today when applicable. Check that a screen reader
+      announces the reminder once and that adding a due date hides the bell.
+- [ ] **Selection** — Edit a title, then right-click or long-press a different
+      row. Check the saved title, closed panel and highlighted count. On a
+      phone, choose Select from task detail and check the same list reopens.
+- [ ] **Delete** — In a disposable list with two active test tasks (one
+      repeating) and one completed task, collapse Completed. Select all,
+      choose Delete and check the count of two and the whole-series warning.
+      Cancel first. Confirm the selection remains, then delete the two test
+      tasks. Sync and restart. Check only the completed task remains in the
+      list on both clients.
 
 ## §16 Device checks and store submission (raised 2026-10-12)
 

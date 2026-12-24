@@ -633,6 +633,22 @@ Safe default:
 - Never silently overwrite remote changes.
 - Preserve enough metadata to recover.
 
+### Deleting selected tasks
+
+The selection menu confirms the displayed tasks once, including any whole
+repeating series. The app passes those snapshots to `TaskBatchDeleter`.
+SQLite checks each stored revision in one write transaction. A changed or
+missing row, unresolved conflict, unfinished move or ambiguous calendar
+resource rolls back the selection. Unsynced creates are removed locally.
+Existing server tasks enter the usual `pendingDelete` queue. Observers
+receive one update after commit. The notification repository then cancels
+each deleted task's alerts and rebalances the reminder budget once.
+
+The transaction covers the local queue. Sync handles each affected account
+and each conditional server deletion independently, including offline retry
+and conflict handling. A delayed detail edit or Schedule Undo must never
+recreate a deleted task.
+
 ### Conflicts, ETags and upload acknowledgements
 
 - Creation uses `If-None-Match: *`. Updates and deletes require a strong

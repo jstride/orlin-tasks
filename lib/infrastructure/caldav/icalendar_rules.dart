@@ -238,6 +238,38 @@ String? confirmedBetterbirdCorrection({
   }
 }
 
+/// A DELETE removes the entire calendar resource. Only a displayed series
+/// can include other VTODOs, and those must all be overrides of its master.
+bool canDeleteTaskResource(
+  String data, {
+  required String uid,
+  required int? todoIndex,
+  required bool repeating,
+}) {
+  try {
+    final source = SourceCalendarParts.parse(data, todoIndex: todoIndex);
+    // Reject mixed calendar types and scheduling messages.
+    source.calendarHeader();
+    final fields = source.properties
+        .map(parseContentLine)
+        .whereType<ICalContentLine>()
+        .toList(growable: false);
+    final identity = fields.where((field) => field.name == 'UID').singleOrNull;
+    final hasRule = fields.any((field) => field.name == 'RRULE');
+    if (identity?.value != uid ||
+        (hasRule && !repeating) ||
+        fields.any((field) => field.name == 'RECURRENCE-ID')) {
+      return false;
+    }
+    if (source.todosBefore.isEmpty && source.todosAfter.isEmpty) return true;
+    // The move validator checks every UID and rejects duplicate instances,
+    // including a second master (two components without a recurrence ID).
+    return hasRule && _moveContent(data, uid) != null;
+  } on FormatException {
+    return false;
+  }
+}
+
 /// Before removing a move source, verify the full destination copy, including
 /// every exception, time zone, alarm and extension. Never treat two invalid
 /// objects as a match.

@@ -83,6 +83,43 @@ void main() {
       );
     });
 
+    test('bulk delete cancels only after commit and refills once', () async {
+      final gateway = _RecordingNotificationGateway();
+      final delegate = _BatchTaskRepository();
+      final repository = NotificationReconcilingTaskRepository(
+        delegate: delegate,
+        notificationService: TaskNotificationService(
+          gateway: gateway,
+          rules: const TaskNotificationRules(),
+          clock: _FixedClock(start),
+          maxScheduledReminders: 3,
+        ),
+      );
+      final tasks = hourlyTasks(5);
+      await repository.saveRemoteSnapshot(collections: const [], tasks: tasks);
+      gateway.scheduled.clear();
+      gateway.cancelled.clear();
+      delegate.loads = 0;
+
+      final rejected = await repository.deleteTasks([tasks[0], _task()]);
+      expect(rejected, isA<Failure<void>>());
+      expect(gateway.cancelled, isEmpty);
+      expect(gateway.scheduled, isEmpty);
+      expect(delegate.loads, 0);
+
+      final result = await repository.deleteTasks([tasks[0], tasks[1]]);
+      expect(result, isA<Success<void>>());
+      expect(delegate.loads, 1);
+      expect(gateway.cancelled, [
+        ...notificationIdsForTask('budget-0'),
+        ...notificationIdsForTask('budget-1'),
+      ]);
+      expect(gateway.scheduled.map((request) => request.taskLocalId), [
+        'budget-3',
+        'budget-4',
+      ]);
+    });
+
     test('an unrelated edit touches only the edited task', () async {
       final gateway = _RecordingNotificationGateway();
       final repository = NotificationReconcilingTaskRepository(
@@ -512,6 +549,30 @@ class _FixedClock implements Clock {
 
   @override
   DateTime now() => value;
+}
+
+class _BatchTaskRepository extends _MemoryTaskRepository
+    implements TaskBatchDeleter {
+  int loads = 0;
+
+  @override
+  Future<Result<List<Task>>> loadTasks() {
+    loads++;
+    return super.loadTasks();
+  }
+
+  @override
+  Future<Result<void>> deleteTasks(List<Task> tasks) async {
+    if (tasks.any((task) => !_tasks.containsKey(task.localId))) {
+      return const Failure(
+        AppError(code: AppErrorCode.syncConflict, message: 'Missing task.'),
+      );
+    }
+    for (final task in tasks) {
+      _tasks.remove(task.localId);
+    }
+    return const Success(null);
+  }
 }
 
 class _MemoryTaskRepository implements TaskRepository {

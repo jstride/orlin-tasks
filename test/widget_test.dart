@@ -11881,6 +11881,7 @@ void main() {
       bool add = false,
       String? importedRule,
       bool bulk = false,
+      bool completedChapter = false,
     }) async {
       tester.view.physicalSize = add
           ? const Size(420, 920)
@@ -11904,7 +11905,10 @@ void main() {
               collectionId: 'Inbox',
               uid: 'reading',
               title: 'Read a chapter',
-              status: TaskStatus.needsAction,
+              status: completedChapter
+                  ? TaskStatus.completed
+                  : TaskStatus.needsAction,
+              completedAt: completedChapter ? now : null,
               createdAt: now,
               updatedAt: now,
               syncStatus: TaskSyncStatus.synced,
@@ -12330,6 +12334,85 @@ void main() {
       expect(task.repeatStartDate, DateTime.utc(2026, 11, 16));
       expect(task.recurrenceRule, 'FREQ=DAILY');
     });
+
+    testWidgets(
+      'bulk Delete confirms visible tasks and protects collapsed history',
+      (tester) async {
+        final tasks = await openEditor(
+          tester,
+          bulk: true,
+          completedChapter: true,
+        );
+        final menu = find.byKey(const ValueKey('bulk-selection-more'));
+        await tester.longPress(find.text('Read daily'));
+        await tester.pumpAndSettle();
+        await tap(tester, menu);
+        await tap(tester, find.text('Select all'));
+        expect(find.text('2 selected'), findsOneWidget);
+        await tap(tester, menu);
+        final delete = find.text('Delete');
+        expect(
+          tester.getTopLeft(delete).dy,
+          greaterThan(tester.getTopLeft(find.text('Mark complete')).dy),
+        );
+        final trash = find.descendant(
+          of: find.byKey(const ValueKey('bulk-selection-menu')),
+          matching: find.byIcon(Symbols.delete),
+        );
+        expect(
+          tester.widget<Icon>(trash).color,
+          Theme.of(tester.element(trash)).colorScheme.error,
+        );
+        await tap(tester, delete);
+        expect(find.text('Delete 2 tasks?'), findsOneWidget);
+        expect(find.textContaining('whole series'), findsOneWidget);
+        expect(find.textContaining('your server'), findsOneWidget);
+        await tap(tester, find.text('Cancel'));
+        expect(find.text('2 selected'), findsOneWidget);
+        expect(
+          (await tasks.loadPendingSyncTasks() as Success<List<Task>>).value,
+          isEmpty,
+        );
+        await tap(tester, menu);
+        await tap(tester, delete);
+        await tap(tester, find.widgetWithText(FilledButton, 'Delete 2 tasks'));
+        expect(find.byKey(const ValueKey('bulk-selection-bar')), findsNothing);
+        expect((await stored(tasks)).localId, 'reading');
+        final queue =
+            (await tasks.loadPendingSyncTasks() as Success<List<Task>>).value;
+        expect(
+          queue.map((task) => task.localId),
+          unorderedEquals(['daily', 'regular']),
+        );
+        expect(
+          queue.every(
+            (task) => task.syncStatus == TaskSyncStatus.pendingDelete,
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'bulk Delete keeps the selection when an edit arrives during confirmation',
+      (tester) async {
+        final tasks = await openEditor(tester, bulk: true);
+        await tester.longPress(find.text('Read regular'));
+        await tester.pumpAndSettle();
+        await tap(tester, find.text('Read a chapter'));
+        await tap(tester, find.byKey(const ValueKey('bulk-selection-more')));
+        await tap(tester, find.text('Delete'));
+        final chapter = (await tasks.loadTasks() as Success<List<Task>>).value
+            .singleWhere((task) => task.localId == 'reading');
+        await tasks.updateTask(chapter.copyWith(title: 'Updated chapter'));
+        await tap(tester, find.widgetWithText(FilledButton, 'Delete 2 tasks'));
+        expect(find.textContaining('Nothing was deleted.'), findsOneWidget);
+        expect(find.text('2 selected'), findsOneWidget);
+        final saved = (await tasks.loadTasks() as Success<List<Task>>).value;
+        expect(saved, hasLength(3));
+        expect(saved.map((task) => task.title), contains('Updated chapter'));
+      },
+    );
 
     testWidgets('bulk Clear date skips an imported undated repeat', (
       tester,
@@ -12988,6 +13071,35 @@ void main() {
       final saved = await loadTask(home.tasks);
       expect(saved.dueAt, due);
       expect(saved.reminderAt, reminder);
+    });
+
+    testWidgets('Schedule Undo cannot restore a task deleted in a selection', (
+      tester,
+    ) async {
+      final home = await pumpReminderHome(
+        tester,
+        due: due,
+        reminder: due.subtract(const Duration(hours: 1)),
+      );
+      await tapInfoCard(tester, 'Due');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('schedule-day-20')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
+      await tester.pumpAndSettle();
+      final moved = await loadTask(home.tasks);
+      expect(find.text('Undo'), findsOneWidget);
+      expect(await home.tasks.deleteTasks([moved]), isA<Success<void>>());
+      await tester.tap(find.text('Undo'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Could not find this task. Check your list.'),
+        findsOneWidget,
+      );
+      expect(
+        (await home.tasks.loadTasks() as Success<List<Task>>).value,
+        isEmpty,
+      );
     });
 
     testWidgets('Undo protects a reminder removed after a due date edit', (
@@ -14972,6 +15084,7 @@ void main() {
       double height = 900,
       double textScale = 1,
       int taskCount = 0,
+      DateTime? reminderAt,
       SecureCredentialStore? credentials,
     }) async {
       tester.view.physicalSize = Size(width, height);
@@ -14991,7 +15104,8 @@ void main() {
       );
       await SqliteAccountRepository(database: database).saveAccount(account);
       if (taskCount > 0) {
-        // Due an hour ago, so every task is on Today (as due or overdue).
+        // With reminders, the first task has only a reminder. Other tasks
+        // keep their deadline so the row treatments can be compared.
         final dueAt = DateTime.now().subtract(const Duration(hours: 1));
         await SqliteTaskRepository(database: database).saveRemoteSnapshot(
           collections: [
@@ -15011,7 +15125,8 @@ void main() {
                 uid: 'review-task-$index@example.com',
                 title: 'Review task ${index + 1}',
                 status: TaskStatus.needsAction,
-                dueAt: dueAt,
+                dueAt: index == 0 && reminderAt != null ? null : dueAt,
+                reminderAt: reminderAt,
                 createdAt: now,
                 updatedAt: now,
                 syncStatus: TaskSyncStatus.synced,
@@ -15375,6 +15490,160 @@ void main() {
       },
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );
+    for (final view in ['Today', 'Gifts', 'Overdue']) {
+      testWidgets(
+        '$view bulk selection closes detail and clears its highlight',
+        (tester) async {
+          await pumpHome(tester, width: 1280, taskCount: 2);
+          if (view != 'Today') {
+            await tester.tap(find.text('Lists').first);
+            await tester.pumpAndSettle();
+            // The first visit opens the Overdue smart list.
+            if (view == 'Gifts') {
+              await tester.tap(find.byTooltip('Back'));
+              await tester.pumpAndSettle();
+              await tester.tap(find.text('Gifts').first);
+              await tester.pumpAndSettle();
+            }
+          }
+
+          final first = find.byKey(
+            const ValueKey('task-row-card-review-task-0'),
+          );
+          final second = find.byKey(
+            const ValueKey('task-row-card-review-task-1'),
+          );
+          final drawer = find.byKey(const ValueKey('today-detail-drawer'));
+          final selected = Theme.of(tester.element(first))
+              .colorScheme
+              .secondaryContainer;
+          await tester.tap(first);
+          await tester.pumpAndSettle();
+          expect(drawer, findsOneWidget);
+          expect(tester.widget<Material>(first).color, selected);
+
+          if (view == 'Today') {
+            // Right-click another row before submitting the inline title.
+            await tester.tap(
+              find.byKey(const ValueKey('task-detail-title-control')),
+            );
+            await tester.pumpAndSettle();
+            await tester.enterText(
+              find
+                  .descendant(of: drawer, matching: find.byType(TextFormField))
+                  .first,
+              'Revised title',
+            );
+            await tester.tap(
+              second,
+              kind: PointerDeviceKind.mouse,
+              buttons: kSecondaryMouseButton,
+            );
+          } else {
+            await tester.longPress(second);
+          }
+          await tester.pumpAndSettle();
+          expect(find.text('1 selected'), findsOneWidget);
+          expect(drawer, findsNothing);
+          expect(tester.widget<Material>(first).color, Colors.transparent);
+          expect(tester.widget<Material>(second).color, selected);
+
+          await tester.tap(find.byKey(const ValueKey('bulk-selection-close')));
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('bulk-selection-bar')),
+            findsNothing,
+          );
+          expect(drawer, findsNothing);
+          expect(tester.widget<Material>(first).color, Colors.transparent);
+          expect(tester.widget<Material>(second).color, Colors.transparent);
+          if (view == 'Today') {
+            expect(
+              find.descendant(of: first, matching: find.text('Revised title')),
+              findsOneWidget,
+            );
+          }
+        },
+      );
+    }
+
+    testWidgets(
+      'phone Today Select returns to the list with the task selected',
+      (tester) async {
+        await pumpHome(tester, width: 393, taskCount: 2);
+        await tester.tap(find.text('Review task 2'));
+        await tester.pumpAndSettle();
+        final menu = find.byKey(const ValueKey('task-more-actions-button'));
+        await tester.tap(menu);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Select'));
+        await tester.pumpAndSettle();
+        expect(menu, findsNothing);
+        expect(find.text('1 selected'), findsOneWidget);
+        final row = find.byKey(const ValueKey('task-row-card-review-task-1'));
+        expect(
+          tester.widget<Material>(row).color,
+          Theme.of(tester.element(row)).colorScheme.secondaryContainer,
+        );
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('bulk-selection-bar')), findsNothing);
+        expect(tester.widget<Material>(row).color, Colors.transparent);
+        expect(menu, findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a standalone reminder announces its time and taps open the task',
+      (tester) async {
+        tester.platformDispatcher.alwaysUse24HourFormatTestValue = true;
+        addTearDown(tester.platformDispatcher.clearAlwaysUse24HourTestValue);
+        final today = DateTime.now();
+        await pumpHome(
+          tester,
+          width: 393,
+          taskCount: 2,
+          reminderAt: DateTime(today.year, today.month, today.day, 12, 30),
+        );
+        final row = find.byKey(const ValueKey('task-row-card-review-task-0'));
+        final bell = find.descendant(
+          of: row,
+          matching: find.byIcon(Symbols.notifications),
+        );
+        final time = find.descendant(of: row, matching: find.text('12:30'));
+        // find.byTooltip cannot read a material_ui tooltip excluded from
+        // semantics. The time supplies the full announcement instead.
+        final tooltip = tester.widget<Tooltip>(
+          find.ancestor(of: bell, matching: find.byType(Tooltip)),
+        );
+        expect(tooltip.message, 'Reminder');
+        expect(tooltip.excludeFromSemantics, isTrue);
+        expect(time, findsOneWidget);
+        expect(
+          Focus.of(tester.element(bell)),
+          same(Focus.of(tester.element(time))),
+        );
+        expect(
+          find.bySemanticsLabel(RegExp('Reminder, 12:30')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('task-row-card-review-task-1')),
+            matching: find.byIcon(Symbols.notifications),
+          ),
+          findsNothing,
+          reason: 'A due date takes precedence over the reminder in the row.',
+        );
+
+        await tester.tap(bell);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('task-detail-checkbox-review-task-0')),
+          findsOneWidget,
+        );
+      },
+    );
 
     testWidgets('phone Today selection takes over the pinned row', (
       tester,
@@ -15667,6 +15936,38 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+
+    for (final list in ['Gifts', 'Overdue']) {
+      testWidgets(
+        'phone bulk Delete refreshes $list and keeps the other task',
+        (tester) async {
+          await pumpHome(tester, width: 393, taskCount: 2);
+          await tester.tap(find.text('Lists').first);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(list).first);
+          await tester.pumpAndSettle();
+          await tester.longPress(find.text('Review task 1'));
+          await tester.pumpAndSettle();
+          expect(find.text('1 selected'), findsOneWidget);
+          expect(find.byTooltip('Add task'), findsNothing);
+          await tester.tap(find.byKey(const ValueKey('bulk-selection-more')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Delete'));
+          await tester.pumpAndSettle();
+          expect(find.text('Delete task?'), findsOneWidget);
+          expect(find.textContaining('whole series'), findsNothing);
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete task'));
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('bulk-selection-bar')),
+            findsNothing,
+          );
+          expect(find.text('Review task 1'), findsNothing);
+          expect(find.text('Review task 2'), findsOneWidget);
+          expect(find.byTooltip('Add task'), findsOneWidget);
+        },
+      );
+    }
 
     testWidgets('a phone list page adds a task to that list', (tester) async {
       await pumpHome(tester, width: 393, taskCount: 1);

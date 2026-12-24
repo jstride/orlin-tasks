@@ -6,6 +6,15 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 (`../orlin-design-system/`) is tracked in
 `docs/reviews/design-system-alignment.md`.
 
+## Task rows and selection
+
+- [x] Show a bell beside a reminder time when the task has no deadline.
+- [x] Close task detail and clear its highlight when selection starts.
+- [x] Add Delete to the selection menu with a count and a warning for repeats.
+- [ ] [Check reminder and selection behaviour on device](TODO/TODO.md#17-task-rows-and-selection).
+- [ ] Offer a choice between deleting one occurrence and the entire series.
+      Delete currently removes the whole series after confirmation.
+
 ## CalDAV compliance
 
 - [ ] Work through the [CalDAV compliance checklist](TODO/CALDAV-COMPLIANCE.md).
@@ -28,7 +37,6 @@ console. Detail in `TODO/TODO.md` §16.
 - [ ] Re-check each store's current icon and graphic specs before uploading.
 - [ ] Review the Play feature graphic (the one asset with real design freedom).
 - [ ] Microsoft Store logos — only if that store becomes a channel.
-- [ ] Check/ask if you want to delete an occurrance or the whole series of tasks
 - [ ] First run on an iPhone with a larger text size: header no longer clips
       ("Todav"), Periodic refresh shows as a menu, the permission prompt reads
       "orlin tasks" (DESIGN.md §first run, v9.44).

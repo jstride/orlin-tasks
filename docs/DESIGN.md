@@ -352,7 +352,7 @@ The primary UI unit. Everything else supports it.
 
 ```
 [ checkbox ] [ title                    ] [ trailing (flag / list dot) ]
-             [ metadata — due · list     ]
+             [ due or reminder · list   ]
 ```
 
 - **at rest: flat / transparent** on the list surface — no fill, every row
@@ -383,6 +383,13 @@ The primary UI unit. Everything else supports it.
   passed if you want to signal "already fired". A list view that reds every dated row (including tasks due later today)
   contradicts Today's own rendering of the same task and devalues `error`: inside a
   user list, `Today · 20:00` stays `onSurfaceVariant` until it is genuinely late.
+- **A reminder without a deadline** uses an outlined `notifications` bell
+  immediately before the time on the metadata line, after any sync or repeat
+  indicator. Match the repeat glyph (16dp, weight 400, optical size 24,
+  `onSurfaceVariant`, 5dp gap). Use the existing time format. Announce
+  “Reminder, 12:30” once and show “Reminder” on hover. The bell has no
+  separate action or focus stop. With a deadline, keep the existing due
+  display. With neither value, omit both the bell and its gap.
 - **The leading checkbox and the trailing marks are centred on the row** (M3 list
   item: leading and trailing elements are vertically centred on one- and
   two-line items). Task titles never wrap in a row, so a row is at most two
@@ -426,7 +433,7 @@ The primary UI unit. Everything else supports it.
   target** (not a 48dp disc: it reads as too large against an 18dp box). The
   detail-title checkbox is the same component.
 - title `bodyLarge`/`bodyMedium` `onSurface`; metadata `bodySmall` `onSurfaceVariant`
-- **Accounts never appear in task views.** The metadata line is due · list
+- **Accounts never appear in task views.** The metadata line is due or reminder · list
   only — never the CalDAV account name, even with several accounts. The same
   holds for every surface outside Settings: Today, Lists, list cards, task
   detail and the task editor. Accounts are set up and managed in **Settings →
@@ -1064,15 +1071,15 @@ moment the filter widens to two or more lists (or All).
 
 ### bulk task selection
 
-Any task list (Today, a smart list, or a user list) supports selecting several
-rows to edit the fields that make sense in bulk — **due date/time, list, and
-priority** — without opening each task. Title, notes and other per-task
-content stay single-task-only (the detail screen).
+Today, smart lists and user lists support selecting several tasks to
+reschedule, move, set priority, change completion or delete. Edit titles and
+notes in the individual task.
 
-- **Entering selection.** Long-press a row (touch) or right-click it
-  (mouse) — or, for keyboard/discoverability, **Select** in the list's
-  `more_vert` overflow menu. Entering selection mode seeds the selection with
-  whichever row triggered it.
+- **Entering selection.** Long-press a row, right-click it or choose
+  **Select** from the task's overflow. Finish any inline edit and close
+  the single-task panel or page. Keep the current list and filter.
+  Only the initiating row is selected. Leaving selection keeps the panel
+  closed. A save completing later must respect the current selection.
 - **Row treatment while selecting.** Each row's **leading completion
   checkbox is temporarily replaced by a selection checkbox** in the same 48dp
   target — no layout shift, no risk of an accidental complete/incomplete
@@ -1086,10 +1093,21 @@ content stay single-task-only (the detail screen).
   (`titleLarge`); trailing holds up to three icon actions — `event` (due
   date/time), `drive_file_move` (move to list), `flag` (priority) — each
   opening the existing single-task picker for that field, applied to every
-  selected task on Save. A `more_vert` overflow holds **Select all** (in the
-  current view) and **Mark complete/incomplete**. Surface, elevation and icon-
+  selected task on Save. The `more_vert` overflow holds **Select all**,
+  **Mark complete/incomplete**, a divider and **Delete**. Surface, elevation and icon-
   button state layers match the rest of the app's top bar — only its content
   swaps.
+- **Select all** includes all rows in the current filtered view, including
+  rows below the fold. Collapsed completed tasks are excluded. Collapsing
+  the section clears its selections. The count and actions use the same rows.
+- **Delete** uses the task menu's outlined `delete` icon and `error` label.
+  Use one [destructive confirmation](#destructive-confirm-dialog) for the
+  selection. For one task, name it in the body. For several, show the count
+  in the question and confirm button (“Delete 3 tasks?” / “Delete 3 tasks”).
+  Explain deletion on device and server, that it cannot be undone and,
+  for repeats, that the entire series is included. Cancel, Esc and scrim
+  dismissal retain the selection. If the selection has changed during
+  confirmation, ask the person to review it before trying again.
 - **The contextual bar is the header, not a card on top of it.** It occupies the
   **same box** as the §page header it replaces — same top offset, same height, same
   leading and trailing margins, **same flat `surface`**. It gets **no container
@@ -1544,18 +1562,17 @@ grouped cards.
 
 #### destructive confirm dialog
 
-Standard M3 **alert dialog** (surface `surfaceContainerHigh`, shape XL/28, scrim
-behind), used whenever an action removes data (Remove account, Clear logs, and any
-future Delete). Anatomy:
+Use the standard M3 **alert dialog** (surface `surfaceContainerHigh`, shape
+XL/28, scrim behind) for Remove account, Clear logs and deleting one or more
+tasks. Allow the question and body to scroll when space is limited.
 
 - **Optional hero icon** — a centered role-tinted `delete` (`error`) above the
   title strengthens the destructive signal; use it for the heaviest actions.
 - **Title** (`headlineSmall`) poses the question plainly — “Remove this account?”
-- **Body** (`bodyMedium`, `onSurfaceVariant`) states the **local** consequence
-  **and reassures about the server**: e.g. “Tasks synced from it will be removed
-  from this device. Your tasks on the server aren't affected.” For a privacy/CalDAV
-  app this server-safe reassurance is **required** — the user must not fear they're
-  deleting data everywhere.
+- **Body** (`bodyMedium`, `onSurfaceVariant`) describes what happens on the
+  device and on the server. For account removal, reassure people that
+  server tasks remain. For task deletion, explain that the deletion syncs
+  to the server and cannot be undone.
 - **Actions.** With the **centered hero composition** (icon + title + body all
   centered), the buttons are **centered too**, 12dp apart — **Cancel** (text,
   `primary`) then the **filled `error`** confirm (`onError` label; solid, not the
@@ -2411,7 +2428,8 @@ consistent with the list `more_vert`. An overflow floating at top-left is the bu
 
 **Task overflow menu (`⋮`).** Renders through the shared `AppMenu`. A short flat
 action list, no section label: **Duplicate** (`content_copy`) · **Move to…**
-(`drive_file_move`, opens a list picker) · — divider — · **Delete** (`delete`,
+(`drive_file_move`, opens a list picker) · **Select** (`select_check_box`,
+when selection is available) · — divider — · **Delete** (`delete`,
 `error` red, rightmost-destructive). The **divider isolates the destructive
 action** so Delete isn't flush with routine ones. **Delete always opens a confirm
 dialog** ("Delete task? This can't be undone."), never inline. **No Share** in v1
@@ -2851,6 +2869,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.58 | 2026-12 | **Task rows and selection.** Mark standalone reminder times with a bell. Close task detail on selection, exclude collapsed history and confirm Delete with a count and series warning. |
 | 9.57 | 2026-12 | **Reminders.** Preserve a one-off reminder when clearing its deadline and protect newer reminder changes during Schedule and Undo. |
 | 9.56 | 2026-12 | **Custom repeat.** Preserve imported schedules the picker cannot express and confirm replacement or removal. |
 | 9.55 | 2026-12 | **Task detail title.** Extend hover and editing across the title slot with matching padding on both sides. |
