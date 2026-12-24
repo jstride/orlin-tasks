@@ -21,6 +21,12 @@ abstract interface class TaskRepository {
 
   Future<Result<TaskCollection>> saveTaskCollection(TaskCollection collection);
 
+  /// Apply a PROPPATCH outcome only while the submitted edit is still current.
+  Future<Result<void>> applyCollectionSyncStatus(
+    TaskCollection submitted,
+    TaskCollectionMetadataSyncStatus status,
+  );
+
   Future<Result<Task>> createTask(Task task);
 
   Future<Result<Task>> updateTask(Task task);

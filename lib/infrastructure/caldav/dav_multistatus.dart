@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:xml/xml.dart';
 
 const davNamespace = 'DAV:';
@@ -9,10 +10,66 @@ const calDavNamespace = 'urn:ietf:params:xml:ns:caldav';
 const appleCalendarNamespace = 'http://apple.com/ns/ical/';
 const calendarServerNamespace = 'http://calendarserver.org/ns/';
 
+/// RFC 4791 §5.3.2.1. Only the direct children of DAV:error identify
+/// preconditions. Never follow a collision href or display the server body.
+WriteRejection? davWriteRejection(http.Response response) {
+  final status = response.statusCode;
+  if (status == 413) return WriteRejection.size;
+  if (status == 423) return WriteRejection.locked;
+  if (!const {400, 403, 409, 415, 422}.contains(status)) return null;
+  if (response.bodyBytes.isNotEmpty) {
+    try {
+      final root = XmlDocument.parse(_decodeXml(response)).rootElement;
+      if (root.namespaceUri == davNamespace && root.localName == 'error') {
+        for (final condition in root.childElements) {
+          final reason = switch ((
+            condition.namespaceUri,
+            condition.localName,
+          )) {
+            (
+              davNamespace,
+              'need-privileges' || 'cannot-modify-protected-property',
+            ) =>
+              WriteRejection.permission,
+            (calDavNamespace, 'no-uid-conflict') => WriteRejection.identifier,
+            (calDavNamespace, 'max-resource-size') => WriteRejection.size,
+            (calDavNamespace, 'supported-calendar-component') =>
+              WriteRejection.unsupported,
+            (
+              calDavNamespace,
+              'valid-calendar-data' ||
+                  'valid-calendar-object-resource' ||
+                  'supported-calendar-data' ||
+                  'min-date-time' ||
+                  'max-date-time' ||
+                  'max-instances' ||
+                  'max-attendees-per-instance',
+            ) =>
+              WriteRejection.invalidData,
+            _ => null,
+          };
+          if (reason != null) return reason;
+        }
+      }
+    } on FormatException {
+      // Some servers supply HTML or a malformed error document.
+    }
+  }
+  return switch (status) {
+    403 => WriteRejection.permission,
+    415 || 422 => WriteRejection.invalidData,
+    _ => WriteRejection.other,
+  };
+}
+
 /// A write failed for lack of space, even when the outer HTTP status was 207.
 class DavInsufficientStorage extends FormatException {
   const DavInsufficientStorage()
     : super('WebDAV reported insufficient storage.');
+}
+
+class DavPropertyDenied extends FormatException {
+  const DavPropertyDenied() : super('WebDAV denied a property change.');
 }
 
 /// The property results returned by PROPFIND, calendar-query and PROPPATCH.
@@ -88,6 +145,9 @@ class DavMultiStatus {
   void verifyPatch(Uri url, {required bool includesColor}) {
     final resource = singleFor(url);
     // PROPPATCH is atomic. Failure of any property rolls back the entire edit.
+    if (resource._properties.values.any((result) => result.status == 403)) {
+      throw const DavPropertyDenied();
+    }
     if (resource._properties.values.any((result) => result.status >= 300)) {
       throw const FormatException('WebDAV property update failed.');
     }

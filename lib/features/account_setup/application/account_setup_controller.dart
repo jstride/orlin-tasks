@@ -6,6 +6,7 @@ import 'package:orlin_tasks/core/security/secure_credential_store.dart';
 import 'package:orlin_tasks/core/time/clock.dart';
 import 'package:orlin_tasks/features/account_setup/application/account_setup_state.dart';
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
+import 'package:orlin_tasks/features/account_setup/domain/caldav_credentials.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
@@ -104,7 +105,7 @@ class AccountSetupController extends Notifier<AccountSetupState> {
 
     final validationMessage = _validate(
       serverUrl: serverUrl,
-      username: username,
+      username: state.username,
       password: password,
     );
 
@@ -298,7 +299,7 @@ class AccountSetupController extends Notifier<AccountSetupState> {
       return 'Enter the CalDAV URL without credentials or a fragment.';
     }
 
-    if (username.isEmpty) {
+    if (username.trim().isEmpty) {
       return 'Enter your CalDAV username.';
     }
 
@@ -306,7 +307,7 @@ class AccountSetupController extends Notifier<AccountSetupState> {
       return 'Enter your CalDAV password.';
     }
 
-    return null;
+    return calDavCredentialError(username, password)?.message;
   }
 
   String _normalizeServerUrl(String value) {
@@ -438,6 +439,8 @@ class AccountSetupController extends Notifier<AccountSetupState> {
     return switch (error.code) {
       AppErrorCode.authenticationFailed =>
         "Couldn't sign in — check your password or app-specific password.",
+      AppErrorCode.accessDenied ||
+      AppErrorCode.writeRejected ||
       AppErrorCode.localCacheError ||
       AppErrorCode.taskMoveRejected ||
       AppErrorCode.deleteUnconfirmed ||

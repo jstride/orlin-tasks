@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
+import 'dart:math' show Random;
 
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/logging/app_logger.dart';
 import 'package:orlin_tasks/core/result/result.dart';
+import 'package:orlin_tasks/features/account_setup/domain/caldav_credentials.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
@@ -22,6 +25,8 @@ import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:xml/xml.dart';
 
+part 'caldav_authentication.dart';
+part 'caldav_calendar_homes.dart';
 part 'caldav_move_fallback.dart';
 part 'icalendar_alarms.dart';
 
@@ -130,10 +135,11 @@ const insufficientStorage = AppError(
       'The server has insufficient storage. Free up space on the server, then retry.',
 );
 
-class _CalDavUnavailable implements Exception {
-  const _CalDavUnavailable.storage() : error = insufficientStorage;
+class _CalDavFailure implements Exception {
+  const _CalDavFailure.storage() : error = insufficientStorage;
+  const _CalDavFailure.response(this.error);
 
-  _CalDavUnavailable(String message, {Object? cause})
+  _CalDavFailure(String message, {Object? cause})
     : error = AppError(
         code: AppErrorCode.serverUnavailable,
         message: message,
@@ -143,7 +149,7 @@ class _CalDavUnavailable implements Exception {
   final AppError error;
 }
 
-class _UnconfirmedWrite extends _CalDavUnavailable {
+class _UnconfirmedWrite extends _CalDavFailure {
   _UnconfirmedWrite() : super('The server did not confirm the task change.');
 }
 
@@ -170,13 +176,14 @@ Uri _checkedUrl(Uri serverUrl, Uri target) {
   return target;
 }
 
-class _CalDavRequest extends http.Request with http.Abortable {
-  _CalDavRequest(super.method, super.url);
+class _CalDavRequest extends http.Request {
+  _CalDavRequest(super.method, super.url, this._auth);
 
+  final _CalDavAuthentication _auth;
   final _abort = Completer<void>();
 
-  @override
-  Future<void> get abortTrigger => _abort.future;
+  Future<http.Response> sendAuthenticated(http.Client client) =>
+      _auth.send(client, this, _abort);
 
   void abort() => _abort.complete();
 }
@@ -184,18 +191,18 @@ class _CalDavRequest extends http.Request with http.Abortable {
 /// Scope authentication to one account operation. Cached URLs and newly
 /// discovered links must pass the same check before attaching credentials.
 class _CalDavSession {
-  const _CalDavSession(this.serverUrl, this.username, this.password);
+  _CalDavSession(this.serverUrl, String username, String password)
+    : _auth = _CalDavAuthentication(username, password) {
+    final error = calDavCredentialError(username, password);
+    if (error != null) throw _CalDavFailure.response(error);
+  }
 
   final Uri serverUrl;
-  final String username;
-  final String password;
+  final _CalDavAuthentication _auth;
 
   _CalDavRequest request(String method, Uri target) {
     final url = _checkedUrl(serverUrl, target);
-    return _CalDavRequest(method, url)
-      ..followRedirects = false
-      ..headers['authorization'] =
-          'Basic ${base64Encode(utf8.encode('$username:$password'))}';
+    return _CalDavRequest(method, url, _auth);
   }
 }
 
@@ -237,6 +244,11 @@ const _unconfirmedDelete = AppError(
 const _authenticationFailed = AppError(
   code: AppErrorCode.authenticationFailed,
   message: 'The CalDAV username or password was not accepted.',
+);
+
+const _accessDenied = AppError(
+  code: AppErrorCode.accessDenied,
+  message: 'Check your permission to access this calendar on the server.',
 );
 
 const missingRepeatStart = AppError(
@@ -616,15 +628,6 @@ class HttpCalDavDiscoveryService
         endpoint = _checkedUrl(serverUrl, endpoint.resolve(location));
       }
 
-      if (response.statusCode == 401 || response.statusCode == 403) {
-        return const Failure(
-          AppError(
-            code: AppErrorCode.authenticationFailed,
-            message: 'The CalDAV username or password was not accepted.',
-          ),
-        );
-      }
-
       if (response.statusCode == 404 || response.statusCode == 405) {
         return const Failure(
           AppError(
@@ -676,7 +679,7 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on _CalDavUnavailable catch (failure) {
+    } on _CalDavFailure catch (failure) {
       return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
@@ -724,13 +727,18 @@ class HttpCalDavDiscoveryService
       final homeSet = DavMultiStatus.parse(principalResponse)
           .singleFor(principal)
           .property(calDavNamespace, 'calendar-home-set');
-      final homeSetUrl = _propertyUrl(principal, homeSet) ?? serverUrl;
-
-      final collectionsResponse = await _propfind(
-        url: homeSetUrl,
-        session: session,
-        depth: '1',
-        body: '''
+      final homes = _CalendarHomes(
+        accountId: accountId,
+        principal: principal,
+        serverUrl: serverUrl,
+        homeSet: homeSet,
+      );
+      for (final folder in homes.folders) {
+        final response = await _propfind(
+          url: folder,
+          session: session,
+          depth: '1',
+          body: '''
 <?xml version="1.0" encoding="utf-8" ?>
 <d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:ical="http://apple.com/ns/ical/">
   <d:prop>
@@ -743,21 +751,16 @@ class HttpCalDavDiscoveryService
   </d:prop>
 </d:propfind>
 ''',
-      );
-
-      final collectionsFailure = _failureForResponse(
-        collectionsResponse,
-        unsupportedMessage: 'The CalDAV task lists could not be queried.',
-      );
-      if (collectionsFailure != null) {
-        return Failure(collectionsFailure);
+        );
+        final failure = _failureForResponse(
+          response,
+          unsupportedMessage: 'The CalDAV task lists could not be queried.',
+        );
+        if (failure != null) return Failure(failure);
+        homes.readFolder(folder, DavMultiStatus.parse(response));
       }
 
-      final collections = _taskCollections(
-        accountId: accountId,
-        homeSetUrl: homeSetUrl,
-        results: DavMultiStatus.parse(collectionsResponse),
-      );
+      final collections = homes.collections;
       if (collections.isEmpty) {
         return const Failure(
           AppError(
@@ -769,7 +772,7 @@ class HttpCalDavDiscoveryService
 
       return Success(
         CalDavTaskCollectionDiscoveryResult(
-          homeSetUrl: homeSetUrl,
+          homeSetUrl: homes.firstHome,
           collections: collections,
         ),
       );
@@ -783,7 +786,7 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on _CalDavUnavailable catch (failure) {
+    } on _CalDavFailure catch (failure) {
       return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
@@ -843,7 +846,7 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on _CalDavUnavailable catch (failure) {
+    } on _CalDavFailure catch (failure) {
       return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
@@ -889,7 +892,7 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on _CalDavUnavailable catch (failure) {
+    } on _CalDavFailure catch (failure) {
       return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
@@ -964,7 +967,7 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on _CalDavUnavailable catch (failure) {
+    } on _CalDavFailure catch (failure) {
       return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
@@ -1016,9 +1019,6 @@ class HttpCalDavDiscoveryService
         if (after.statusCode == 404 || after.statusCode == 410) {
           return const Success(null);
         }
-        if (after.statusCode == 401 || after.statusCode == 403) {
-          return const Failure(_authenticationFailed);
-        }
         final current = _strongEtag(after.headers['etag']);
         if (after.statusCode == 200 && current != null && current != etag) {
           return const Failure(_missingEtag);
@@ -1042,7 +1042,7 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on _CalDavUnavailable catch (failure) {
+    } on _CalDavFailure catch (failure) {
       return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
@@ -1089,6 +1089,8 @@ class HttpCalDavDiscoveryService
       );
     } on DavInsufficientStorage {
       return const Failure(insufficientStorage);
+    } on DavPropertyDenied {
+      return Failure(AppError.rejected(WriteRejection.permission));
     } on FormatException catch (error) {
       return Failure(
         AppError(
@@ -1099,7 +1101,7 @@ class HttpCalDavDiscoveryService
       );
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on _CalDavUnavailable catch (failure) {
+    } on _CalDavFailure catch (failure) {
       return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
@@ -1149,7 +1151,7 @@ class HttpCalDavDiscoveryService
       return const Success(false);
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on _CalDavUnavailable catch (failure) {
+    } on _CalDavFailure catch (failure) {
       return Failure(failure.error);
     } on Object catch (error) {
       return Failure(
@@ -1413,14 +1415,14 @@ class HttpCalDavDiscoveryService
 
   Future<http.Response> _send(_CalDavRequest request) async {
     final stopwatch = Stopwatch()..start();
-    _log.info(
-      'Remote CalDAV ${request.method} ${safeUriForLog(request.url)} started',
-    );
+    // Both the target and the error response can identify the account or
+    // contain a full task. Keep them out of the original log record.
+    final operation = 'Remote CalDAV ${request.method}';
+    _log.info('$operation started');
     try {
       // Bound the entire exchange even if the transport ignores cancellation.
-      final response = await _client
-          .send(request)
-          .then(http.Response.fromStream)
+      final response = await request
+          .sendAuthenticated(_client)
           .timeout(
             _requestTimeout,
             onTimeout: () {
@@ -1433,8 +1435,8 @@ class HttpCalDavDiscoveryService
           );
       stopwatch.stop();
       final message =
-          'Remote CalDAV ${request.method} ${safeUriForLog(request.url)} '
-          'status=${response.statusCode} duration=${stopwatch.elapsedMilliseconds}ms';
+          '$operation status=${response.statusCode} '
+          'duration=${stopwatch.elapsedMilliseconds}ms';
       if (response.statusCode == 207 &&
           const {'PUT', 'DELETE', 'MOVE'}.contains(request.method)) {
         // These requests address a single task. A partial result is never
@@ -1443,7 +1445,7 @@ class HttpCalDavDiscoveryService
         try {
           DavMultiStatus.parse(response, forWrite: true);
         } on DavInsufficientStorage {
-          throw const _CalDavUnavailable.storage();
+          throw const _CalDavFailure.storage();
         } on FormatException {
           // Treat an unreadable Multi-Status as unconfirmed too.
         }
@@ -1451,44 +1453,53 @@ class HttpCalDavDiscoveryService
       }
       if (response.statusCode >= 400) {
         _log.warning(message);
+        // Apply this to every leg of a request, including verification
+        // GETs and the conditional copy/delete fallback for a MOVE.
+        if (response.statusCode == 401) {
+          throw const _CalDavFailure.response(_authenticationFailed);
+        }
+        if (const {
+          'PUT',
+          'DELETE',
+          'MOVE',
+          'PROPPATCH',
+        }.contains(request.method)) {
+          final rejection = davWriteRejection(response);
+          if (rejection != null) {
+            throw _CalDavFailure.response(AppError.rejected(rejection));
+          }
+        } else if (response.statusCode == 403) {
+          throw const _CalDavFailure.response(_accessDenied);
+        }
         // RFC 4918 §11.5 requires a separate user action to retry this
         // request, including writes made during a copy/delete move.
         if (response.statusCode == 507) {
-          throw const _CalDavUnavailable.storage();
+          throw const _CalDavFailure.storage();
         }
         // A write may already have reached the server. Report the temporary
         // failure and leave any retry to the guarded sync operation.
         final status = response.statusCode;
         if (status == 408 || status == 429 || status >= 500) {
-          throw _CalDavUnavailable(switch (status) {
+          throw _CalDavFailure(switch (status) {
             408 => 'The CalDAV request timed out (HTTP 408).',
             429 => 'The CalDAV server is limiting requests (HTTP 429).',
             _ => 'The CalDAV server is unavailable (HTTP $status).',
           });
         }
-        final bodySnippet = _responseSnippet(response.body);
-        if (bodySnippet != null) {
-          _log.warning(
-            'Remote CalDAV ${request.method} ${safeUriForLog(request.url)} '
-            'response=$bodySnippet',
-          );
-        }
       } else {
         _log.info(message);
       }
       return response;
-    } on _CalDavUnavailable {
+    } on _CalDavFailure {
       rethrow;
-    } on Object catch (error, stackTrace) {
+    } on Object catch (error) {
       stopwatch.stop();
       _log.severe(
-        'Remote CalDAV ${request.method} ${safeUriForLog(request.url)} failed '
+        '$operation failed type=${error.runtimeType} '
         'duration=${stopwatch.elapsedMilliseconds}ms',
-        error,
-        stackTrace,
       );
       if (error is TimeoutException || error is http.ClientException) {
-        throw _CalDavUnavailable(
+        throw _CalDavFailure(
           error is TimeoutException
               ? 'The CalDAV request timed out.'
               : 'Could not reach the CalDAV server.',
@@ -1499,18 +1510,6 @@ class HttpCalDavDiscoveryService
     }
   }
 
-  String? _responseSnippet(String body) {
-    final normalized = body.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (normalized.isEmpty) {
-      return null;
-    }
-    return redactLogText(
-      normalized.length <= 240
-          ? normalized
-          : '${normalized.substring(0, 240)}...',
-    );
-  }
-
   Uri? _propertyUrl(Uri baseUrl, XmlElement? property) {
     if (property == null) return null;
     final href = property.getElement('href', namespaceUri: davNamespace);
@@ -1519,61 +1518,6 @@ class HttpCalDavDiscoveryService
       throw const FormatException('Missing or invalid DAV:href.');
     }
     return _checkedUrl(baseUrl, baseUrl.resolve(value));
-  }
-
-  List<TaskCollection> _taskCollections({
-    required String accountId,
-    required Uri homeSetUrl,
-    required DavMultiStatus results,
-  }) {
-    final collections = <TaskCollection>[];
-    final seen = <Uri>{};
-    for (final response in results.responses) {
-      final collectionUrl = _checkedUrl(
-        homeSetUrl,
-        homeSetUrl.resolve(response.href),
-      );
-      if (!seen.add(collectionUrl)) {
-        throw const FormatException('Duplicate CalDAV collection.');
-      }
-      if (collectionUrl == homeSetUrl) continue;
-
-      final type = response.requireProperty(davNamespace, 'resourcetype');
-      if (type.getElement('calendar', namespaceUri: calDavNamespace) == null) {
-        continue;
-      }
-      final supported = response.property(
-        calDavNamespace,
-        'supported-calendar-component-set',
-      );
-      if (supported != null &&
-          !supported
-              .findElements('comp', namespaceUri: calDavNamespace)
-              .any(
-                (component) =>
-                    component.getAttribute('name')?.toUpperCase() == 'VTODO',
-              )) {
-        continue;
-      }
-      final displayName =
-          response.text(davNamespace, 'displayname') ??
-          _lastNonEmptyPathSegment(collectionUrl) ??
-          'Tasks';
-      collections.add(
-        TaskCollection(
-          collectionId: calDavResourceId(accountId, collectionUrl),
-          accountId: accountId,
-          displayName: displayName,
-          collectionUrl: collectionUrl,
-          calendarColorHex: _normalizedCalendarColor(
-            response.text(appleCalendarNamespace, 'calendar-color'),
-          ),
-          syncToken: response.text(davNamespace, 'sync-token'),
-          ctag: response.text(calendarServerNamespace, 'getctag'),
-        ),
-      );
-    }
-    return collections;
   }
 
   Future<List<Task>> _tasksFromCalendarQuery({
@@ -1594,27 +1538,6 @@ class HttpCalDavDiscoveryService
       ),
     );
     return Isolate.run(() => _parseCalDavTasksFromCalendarQuery(request));
-  }
-
-  String? _lastNonEmptyPathSegment(Uri uri) {
-    for (final segment in uri.pathSegments.reversed) {
-      if (segment.isNotEmpty) {
-        return segment;
-      }
-    }
-    return null;
-  }
-
-  String? _normalizedCalendarColor(String? value) {
-    if (value == null) {
-      return null;
-    }
-    final match = RegExp(r'^#?([0-9a-fA-F]{6})([0-9a-fA-F]{2})?$')
-        .firstMatch(value.trim());
-    if (match == null) {
-      return null;
-    }
-    return '#${match.group(1)!.toUpperCase()}';
   }
 
   /// Some servers advertise a literal @ in a list href but route task
@@ -1732,17 +1655,8 @@ class HttpCalDavDiscoveryService
       if (!committed) {
         // A previous MOVE may have completed before its local rekey. Never
         // adopt a collision while the source still exists or is unreadable.
-        if (response.statusCode == 401 || response.statusCode == 403) {
-          return Failure(
-            _failureForWriteResponse(
-              response,
-              unsupportedMessage: failed.error.message,
-            )!,
-          );
-        }
         if (response.statusCode != 404 &&
             response.statusCode != 405 &&
-            response.statusCode != 409 &&
             response.statusCode != 412) {
           return failed;
         }
@@ -1789,7 +1703,7 @@ class HttpCalDavDiscoveryService
           return unverified;
         }
         return _verifiedMove(moved, verified, parts.todoIndex);
-      } on _CalDavUnavailable {
+      } on _CalDavFailure {
         if (!committed) rethrow;
         return unverified;
       } on Object {
@@ -1797,7 +1711,7 @@ class HttpCalDavDiscoveryService
       }
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
-    } on _CalDavUnavailable catch (failure) {
+    } on _CalDavFailure catch (failure) {
       return Failure(failure.error);
     } on Object {
       return failed;
@@ -2079,9 +1993,7 @@ class HttpCalDavDiscoveryService
     }
     final zone = resolveCalendarZone(zoneId);
     if (zone == null) {
-      _log.warning(
-        'Unsupported local timezone "$zoneId"; writing the due in UTC.',
-      );
+      _log.warning('Unsupported local timezone. Writing the due in UTC.');
     }
     return zone;
   }
@@ -2102,10 +2014,6 @@ class HttpCalDavDiscoveryService
     http.Response response, {
     required String unsupportedMessage,
   }) {
-    if (response.statusCode == 401 || response.statusCode == 403) {
-      return _authenticationFailed;
-    }
-
     if (response.statusCode != 207) {
       return AppError(
         code: AppErrorCode.unsupportedServer,
@@ -2121,11 +2029,7 @@ class HttpCalDavDiscoveryService
     http.Response response, {
     required String unsupportedMessage,
   }) {
-    if (response.statusCode == 401 || response.statusCode == 403) {
-      return _authenticationFailed;
-    }
-
-    if (response.statusCode == 409 || response.statusCode == 412) {
+    if (response.statusCode == 412) {
       return const AppError(
         code: AppErrorCode.syncConflict,
         message:

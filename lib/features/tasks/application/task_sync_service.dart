@@ -5,6 +5,7 @@ import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/core/security/secure_credential_store.dart';
 import 'package:orlin_tasks/features/account_setup/application/account_setup_controller.dart';
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
+import 'package:orlin_tasks/features/account_setup/domain/caldav_credentials.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
@@ -74,17 +75,12 @@ class TaskSyncService {
         ? 'Manual sync'
         : 'Automatic sync';
     final stopwatch = Stopwatch()..start();
-    _log.info(
-      '$mode started '
-      'account=${account.accountId} '
-      'server=${safeUriForLog(account.serverUrl)}',
-    );
+    _log.info('$mode started');
 
     final credentialsResult = await _loadCredentials(account.accountId);
     if (credentialsResult case Failure(:final error)) {
       _log.warning(
-        '$mode failed '
-        'while loading credentials: ${error.message}',
+        '$mode failed while loading credentials code=${error.code.name}',
       );
       return Failure(error);
     }
@@ -96,8 +92,7 @@ class TaskSyncService {
     );
     if (collectionsResult case Failure(:final error)) {
       _log.warning(
-        '$mode failed '
-        'while loading cached lists: ${error.message}',
+        '$mode failed while loading cached lists code=${error.code.name}',
       );
       return Failure(error);
     }
@@ -120,8 +115,7 @@ class TaskSyncService {
     );
     if (pushResult case Failure(:final error)) {
       _log.warning(
-        '$mode failed '
-        'while pushing changes: ${error.message}',
+        '$mode failed while pushing changes code=${error.code.name}',
       );
       return Failure(error);
     }
@@ -144,6 +138,7 @@ class TaskSyncService {
           refreshedTasks: 0,
           rejected: pushSummary.rejected,
           storageBlockedCount: pushSummary.storageBlockedCount,
+          rejectedListName: pushSummary.rejectedListName,
         ),
       );
     }
@@ -164,8 +159,7 @@ class TaskSyncService {
     );
     if (collectionRefresh case Failure(:final error)) {
       _log.warning(
-        '$mode failed '
-        'while refreshing lists: ${error.message}',
+        '$mode failed while refreshing lists code=${error.code.name}',
       );
       return Failure(error);
     }
@@ -180,7 +174,7 @@ class TaskSyncService {
       serverCollections: collections,
     );
     if (removedResult case Failure(:final error)) {
-      _log.warning('Task list verification failed: ${error.message}');
+      _log.warning('Task list verification failed code=${error.code.name}');
       return Failure(error);
     }
     final removedLists =
@@ -199,8 +193,7 @@ class TaskSyncService {
     );
     if (selectiveRefresh case Failure(:final error)) {
       _log.warning(
-        '$mode failed '
-        'while refreshing tasks: ${error.message}',
+        '$mode failed while refreshing tasks code=${error.code.name}',
       );
       return Failure(error);
     }
@@ -225,6 +218,7 @@ class TaskSyncService {
           refreshedTasks: 0,
           rejected: pushSummary.rejected,
           storageBlockedCount: pushSummary.storageBlockedCount,
+          rejectedListName: pushSummary.rejectedListName,
           removedLists: removedLists,
         ),
       );
@@ -256,8 +250,7 @@ class TaskSyncService {
     );
     if (snapshotSave case Failure(:final error)) {
       _log.warning(
-        '$mode failed '
-        'while saving snapshot: ${error.message}',
+        '$mode failed while saving snapshot code=${error.code.name}',
       );
       return Failure(error);
     }
@@ -281,10 +274,7 @@ class TaskSyncService {
       'storageBlocked=${pushSummary.storageBlockedCount} warnings=${warnings.length}',
     );
     for (final warning in warnings) {
-      _log.warning(
-        '$mode warning: '
-        '${warning.message}',
-      );
+      _log.warning('$mode warning action=${warning.action.name}');
     }
     return Success(
       TaskSyncSummary(
@@ -294,6 +284,7 @@ class TaskSyncService {
         warnings: warnings,
         rejected: pushSummary.rejected,
         storageBlockedCount: pushSummary.storageBlockedCount,
+        rejectedListName: pushSummary.rejectedListName,
         removedLists: removedLists,
       ),
     );
@@ -582,7 +573,8 @@ class TaskSyncService {
         username == null ||
                 username.trim().isEmpty ||
                 password == null ||
-                password.isEmpty
+                password.isEmpty ||
+                calDavCredentialError(username, password) != null
             ? const Failure(
                 AppError(
                   code: AppErrorCode.authenticationFailed,
@@ -641,6 +633,7 @@ class TaskSyncService {
     };
     var pushedCount = 0;
     var storageBlockedCount = 0;
+    String? rejectedListName;
     final warnings = <TaskSyncWarning>[];
     final conflicts = <Task>[];
     final rejected = <TaskSyncWarning>[];
@@ -648,14 +641,17 @@ class TaskSyncService {
     for (final collection in pendingCollections) {
       if (!userInitiated &&
           collection.metadataSyncStatus ==
+              TaskCollectionMetadataSyncStatus.writeRejected) {
+        rejectedListName ??= collection.displayName;
+        continue;
+      }
+      if (!userInitiated &&
+          collection.metadataSyncStatus ==
               TaskCollectionMetadataSyncStatus.storageBlocked) {
         storageBlockedCount++;
         continue;
       }
-      _log.info(
-        'Pushing local SQLite pending task list metadata to remote CalDAV '
-        'collection=${collection.collectionId}',
-      );
+      _log.info('Pushing pending task list metadata to remote CalDAV');
       final result = await calDavService.updateTaskCollection(
         serverUrl: serverUrl,
         collection: collection,
@@ -663,28 +659,32 @@ class TaskSyncService {
         password: password,
       );
       switch (result) {
-        case Success(value: final syncedCollection):
-          final saveResult = await taskRepository.saveTaskCollection(
-            syncedCollection.copyWith(
-              metadataSyncStatus: TaskCollectionMetadataSyncStatus.synced,
-            ),
+        case Success():
+          final saveResult = await taskRepository.applyCollectionSyncStatus(
+            collection,
+            TaskCollectionMetadataSyncStatus.synced,
           );
           if (saveResult case Failure(:final error)) {
             return Failure(error);
           }
           pushedCount += 1;
         case Failure(:final error):
-          if (error.code == AppErrorCode.insufficientStorage) {
-            final marked = await taskRepository.saveTaskCollection(
-              collection.copyWith(
-                metadataSyncStatus:
-                    TaskCollectionMetadataSyncStatus.storageBlocked,
-              ),
+          final full = error.code == AppErrorCode.insufficientStorage;
+          if (full || error.code == AppErrorCode.writeRejected) {
+            final marked = await taskRepository.applyCollectionSyncStatus(
+              collection,
+              full
+                  ? TaskCollectionMetadataSyncStatus.storageBlocked
+                  : TaskCollectionMetadataSyncStatus.writeRejected,
             );
             if (marked case Failure(error: final markError)) {
               return Failure(markError);
             }
-            storageBlockedCount++;
+            if (full) {
+              storageBlockedCount++;
+            } else {
+              rejectedListName ??= collection.displayName;
+            }
             continue;
           }
           return Failure(error);
@@ -696,25 +696,24 @@ class TaskSyncService {
         storageBlockedCount++;
         continue;
       }
-      if (pending.deletePaused && !userInitiated) {
-        rejected.add(_rejectedChange(pending, TaskSyncSummary.deleteWarning));
+      if (pending.writePaused && !userInitiated) {
+        rejected.add(
+          _rejectedChange(
+            pending,
+            pending.writeRejection?.message ?? TaskSyncSummary.deleteWarning,
+          ),
+        );
         continue;
       }
       // Clear the pause only on the submitted copy. A timeout or a restart
       // during an explicit retry must not release the saved operation.
       final task = _withSourceList(
-        pending.storageBlocked || pending.deletePaused
+        pending.writePaused
             ? pending.copyWith(storageBlocked: false, deletePaused: false)
             : pending,
         collections,
       );
-      _log.info(
-        'Pushing local SQLite pending task to remote CalDAV '
-        'action=${task.syncStatus.name} '
-        'uid=${task.uid} localId=${task.localId} '
-        'remote=${task.remoteUri == null ? '<none>' : safeUriForLog(task.remoteUri!)} '
-        'collection=${task.collectionId} etag=${task.etag ?? '<none>'}',
-      );
+      _log.info('Pushing task to remote CalDAV action=${task.syncStatus.name}');
       final result = switch (task.syncStatus) {
         TaskSyncStatus.pendingCreate => await _pushCreate(
           serverUrl: serverUrl,
@@ -742,6 +741,12 @@ class TaskSyncService {
       if (result case Failure(:final error)) {
         if (error.code == AppErrorCode.insufficientStorage) {
           storageBlockedCount++;
+          continue;
+        }
+        if (error.code == AppErrorCode.writeRejected) {
+          // _writeFailure saved the refusal against the exact submitted
+          // revision, including a PUT after a successful move.
+          rejected.add(_rejectedChange(task, error.message));
           continue;
         }
         if (error.code == AppErrorCode.syncConflict) {
@@ -779,9 +784,7 @@ class TaskSyncService {
           // the pass and stay queued for the next sync.
           _log.warning(
             'Pending change needs attention and was set aside '
-            'action=${task.syncStatus.name} uid=${task.uid} '
-            'localId=${task.localId} collection=${task.collectionId} '
-            'code=${error.code.name}',
+            'action=${task.syncStatus.name} code=${error.code.name}',
           );
           final deleting = task.syncStatus == TaskSyncStatus.pendingDelete;
           final marked = await taskRepository.applyUploadedTask(
@@ -805,6 +808,7 @@ class TaskSyncService {
       _PushPendingChangesResult(
         pushedCount: pushedCount,
         storageBlockedCount: storageBlockedCount,
+        rejectedListName: rejectedListName,
         conflicts: conflicts,
         warnings: warnings,
         rejected: rejected,
@@ -824,7 +828,16 @@ class TaskSyncService {
   // Record a refusal against the exact submitted row. A successful MOVE
   // can change its local ID and validator before the following PUT fails.
   Future<Result<void>> _writeFailure(Task task, AppError error) async {
-    if (error.code == AppErrorCode.insufficientStorage) {
+    if (error.rejection case final rejection?) {
+      final saved = await taskRepository.applyUploadedTask(
+        submitted: task,
+        uploaded: task.copyWith(
+          deletePaused: task.syncStatus == TaskSyncStatus.pendingDelete,
+          writeRejection: rejection,
+        ),
+      );
+      if (saved case Failure(error: final saveError)) return Failure(saveError);
+    } else if (error.code == AppErrorCode.insufficientStorage) {
       final saved = await taskRepository.applyUploadedTask(
         submitted: task,
         uploaded: task.copyWith(storageBlocked: true),
@@ -858,22 +871,12 @@ class TaskSyncService {
       password: password,
     );
     if (createResult case Failure(:final error)) {
-      _log.warning(
-        'Remote CalDAV create push failed uid=${task.uid} '
-        'localId=${task.localId} '
-        'collection=${task.collectionId} code=${error.code.name} '
-        'message=${error.message}',
-      );
+      _log.warning('Remote CalDAV create failed code=${error.code.name}');
       return _writeFailure(task, error);
     }
 
     final syncedTask = (createResult as Success<Task>).value;
-    _log.info(
-      'Remote CalDAV create push succeeded uid=${syncedTask.uid} '
-      'oldLocalId=${task.localId} newLocalId=${syncedTask.localId} '
-      'remote=${syncedTask.remoteUri == null ? '<none>' : safeUriForLog(syncedTask.remoteUri!)} '
-      'etag=${syncedTask.etag ?? '<none>'}',
-    );
+    _log.info('Remote CalDAV create succeeded');
     final saveResult = await taskRepository.applyUploadedTask(
       submitted: task,
       uploaded: syncedTask,
@@ -968,13 +971,7 @@ class TaskSyncService {
               error.code == AppErrorCode.taskCollectionNotFound)) {
         return unverifiedMove;
       }
-      _log.warning(
-        'Remote CalDAV update push failed uid=${task.uid} '
-        'localId=${task.localId} '
-        'remote=${task.remoteUri == null ? '<none>' : safeUriForLog(task.remoteUri!)} '
-        'etag=${task.etag ?? '<none>'} code=${error.code.name} '
-        'message=${error.message}',
-      );
+      _log.warning('Remote CalDAV update failed code=${error.code.name}');
       return _writeFailure(task, error);
     }
 
@@ -1001,20 +998,10 @@ class TaskSyncService {
       password: password,
     );
     if (deleteResult case Failure(:final error)) {
-      _log.warning(
-        'Remote CalDAV delete push failed uid=${task.uid} '
-        'localId=${task.localId} '
-        'remote=${task.remoteUri == null ? '<none>' : safeUriForLog(task.remoteUri!)} '
-        'etag=${task.etag ?? '<none>'} code=${error.code.name} '
-        'message=${error.message}',
-      );
+      _log.warning('Remote CalDAV delete failed code=${error.code.name}');
       return _writeFailure(task, error);
     }
-    _log.info(
-      'Remote CalDAV delete push succeeded uid=${task.uid} '
-      'localId=${task.localId} '
-      'remote=${task.remoteUri == null ? '<none>' : safeUriForLog(task.remoteUri!)}',
-    );
+    _log.info('Remote CalDAV delete succeeded');
     return taskRepository.removeTask(task.localId, expected: task);
   }
 }
@@ -1027,6 +1014,7 @@ class TaskSyncSummary {
     this.warnings = const [],
     this.rejected = const [],
     this.storageBlockedCount = 0,
+    this.rejectedListName,
     this.removedLists = const [],
   });
 
@@ -1048,12 +1036,18 @@ class TaskSyncSummary {
 
   /// Includes hidden deletes and list changes, even on later automatic syncs.
   final int storageBlockedCount;
+  final String? rejectedListName;
+  static String listWarning(String name) =>
+      'The server refused changes to “$name”. Check list settings and permissions before retrying.';
   static String get storageWarning => insufficientStorage.message;
   static const deleteWarning =
       'A task deletion is still pending. Retry sync to confirm it.';
 
   bool get hasWarnings =>
-      storageBlockedCount > 0 || warnings.isNotEmpty || rejected.isNotEmpty;
+      storageBlockedCount > 0 ||
+      rejectedListName != null ||
+      warnings.isNotEmpty ||
+      rejected.isNotEmpty;
 }
 
 /// A list the server no longer has, with what is still stored for it here.
@@ -1095,6 +1089,7 @@ class _PushPendingChangesResult {
   const _PushPendingChangesResult({
     required this.pushedCount,
     required this.storageBlockedCount,
+    required this.rejectedListName,
     required this.conflicts,
     required this.warnings,
     this.rejected = const [],
@@ -1102,6 +1097,7 @@ class _PushPendingChangesResult {
 
   final int pushedCount;
   final int storageBlockedCount;
+  final String? rejectedListName;
   final List<Task> conflicts;
   final List<TaskSyncWarning> warnings;
   final List<TaskSyncWarning> rejected;

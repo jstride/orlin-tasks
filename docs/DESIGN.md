@@ -1764,6 +1764,9 @@ logs** / **Clear logs** (outlined; Clear is destructive).
 - **Clear logs is separated from Copy logs.** It is the destructive action in a
   row of benign ones — give it a gap (or push it to the row's trailing end) so a
   mis-aimed click on *Copy* can't land on *Clear*.
+- **View logs** and **Copy logs** use the same redacted session entries.
+  Keep request methods, response codes and timings useful for support.
+  Omit account, list and task details, paths and raw server messages.
 
 A **Legal** group card
 lists **Privacy policy** (`open_in_new`) and **Open-source licences**
@@ -2641,6 +2644,12 @@ In practice most rows show **no** pending marker — the ambient indicator suffi
   standard `inverseSurface` pill, `inverseOnSurface` text, a single
   `inversePrimary` **Retry** action. Copy: "Sync failed. Check your server
   connection." One line, one action, auto-dismiss.
+- **Server refused a change.** Keep the error glyph and explain the reason
+  in the row tooltip and task detail with **Retry sync**. The sync menu
+  keeps **Retry** available for paused changes, including hidden deletes
+  and list edits. A permission problem calls for checking access. Reserve
+  sign-in advice for authentication failures and **Compare versions** for
+  an actual version conflict. Never display raw server errors.
 - **Server storage full** keeps the failed sync indicator and **Retry**
   action visible, including for a hidden delete or a list change. Explain
   that the user needs to free space on the server before retrying. Mark
@@ -2873,6 +2882,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.60 | 2026-12 | **Sync feedback and privacy.** Explain rejected changes on the affected task, keep Retry available and limit copied logs to redacted session diagnostics. |
 | 9.59 | 2026-12 | **Pending deletions.** Keep refused and unconfirmed deletions hidden and offer Retry in the sync menu. |
 | 9.58 | 2026-12 | **Task rows and selection.** Mark standalone reminder times with a bell. Close task detail on selection, exclude collapsed history and confirm Delete with a count and series warning. |
 | 9.57 | 2026-12 | **Reminders.** Preserve a one-off reminder when clearing its deadline and protect newer reminder changes during Schedule and Undo. |

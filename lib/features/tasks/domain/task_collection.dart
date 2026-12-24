@@ -61,7 +61,12 @@ class TaskCollection {
   }
 }
 
-enum TaskCollectionMetadataSyncStatus { synced, pendingUpdate, storageBlocked }
+enum TaskCollectionMetadataSyncStatus {
+  synced,
+  pendingUpdate,
+  storageBlocked,
+  writeRejected,
+}
 
 sealed class TaskCollectionColorSelection {
   const TaskCollectionColorSelection();

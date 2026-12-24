@@ -43,7 +43,7 @@ class AppLogStore {
   File? _logFile;
 
   /// Appends run one after another. Started together they interleave inside
-  /// the file and cut lines (including server error bodies) in half.
+  /// the file and cut lines in half.
   Future<void> _fileWrites = Future<void>.value();
 
   bool get isListening => _subscription != null;
@@ -133,9 +133,10 @@ class AppLogEntry {
     return AppLogEntry(
       time: record.time,
       level: record.level.name,
-      loggerName: record.loggerName,
-      message: redactLogText(record.message.toString()),
-      error: record.error == null ? null : redactLogText('${record.error}'),
+      loggerName: redactLogText(record.loggerName),
+      message: redactLogText(record.message),
+      // Exception messages may contain raw URLs, SQL or calendar fragments.
+      error: record.error?.runtimeType.toString(),
     );
   }
 
@@ -152,28 +153,16 @@ class AppLogEntry {
   }
 }
 
-String redactLogText(String text) {
-  var redacted = text;
-  final patterns = <RegExp>[
-    RegExp(
-      r'authorization\s*[:=]\s*basic\s+[a-z0-9+/=._-]+',
-      caseSensitive: false,
-    ),
-    RegExp(r'(password|token|secret)\s*[:=]\s*[^,\s}]+', caseSensitive: false),
-    RegExp(r'(description|notes?)\s*[:=]\s*[^}]+', caseSensitive: false),
-  ];
+// Log only operations, counts, codes and timing at source. As a backstop,
+// drop a suspect field in full. Splitting values on commas or equals signs
+// can leave parts of credentials, folded calendar properties or XML behind.
+final _sensitiveLogText = RegExp(
+  r'[\x00-\x1F\x7F<>/\\]|'
+  r'(?:authorization|cookie|password|token|secret|username|account|name|'
+  r'uid|localId|collection|etag|href|response|body|notes?|description|'
+  r'summary|title|attach|begin|end|dtstart|due|rrule)\b["\x27]?\s*[:=;]',
+  caseSensitive: false,
+);
 
-  for (final pattern in patterns) {
-    redacted = redacted.replaceAllMapped(pattern, (match) {
-      final value = match.group(0)!;
-      final separator = value.contains('=') ? '=' : ':';
-      return '${value.split(separator).first}$separator <redacted>';
-    });
-  }
-  return redacted;
-}
-
-String safeUriForLog(Uri uri) {
-  final path = uri.path.isEmpty ? '/' : uri.path;
-  return '${uri.host}$path';
-}
+String redactLogText(String text) =>
+    _sensitiveLogText.hasMatch(text) ? '<redacted>' : text;

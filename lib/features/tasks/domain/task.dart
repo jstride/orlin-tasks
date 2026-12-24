@@ -1,3 +1,5 @@
+import 'package:orlin_tasks/core/errors/app_error.dart';
+
 enum TaskStatus { needsAction, inProcess, completed, cancelled, pending, failed }
 
 enum TaskSyncStatus {
@@ -22,6 +24,7 @@ class Task {
     required this.syncStatus,
     this.storageBlocked = false,
     this.deletePaused = false,
+    this.writeRejection,
     this.remoteUri,
     this.remoteCollectionId,
     this.etag,
@@ -107,6 +110,12 @@ class Task {
   /// hidden and queued as pendingDelete, separate from HTTP 507 failures.
   final bool deletePaused;
 
+  /// Set only for a rejected revision. Never persist remote error text.
+  final WriteRejection? writeRejection;
+
+  bool get writePaused =>
+      storageBlocked || deletePaused || writeRejection != null;
+
   bool get isCompleted => status == TaskStatus.completed;
 
   /// A rejected create still has no server resource to update. An edit,
@@ -156,6 +165,7 @@ class Task {
     TaskSyncStatus? syncStatus,
     bool? storageBlocked,
     bool? deletePaused,
+    WriteRejection? writeRejection,
     int? manualOrder,
     bool clearManualOrder = false,
     String? sourceCalendarData,
@@ -205,6 +215,11 @@ class Task {
           ? null
           : lastSyncedAt ?? this.lastSyncedAt,
       syncStatus: syncStatus ?? this.syncStatus,
+      writeRejection:
+          writeRejection ??
+          (syncStatus == null && deletePaused == null && storageBlocked == null
+              ? this.writeRejection
+              : null),
       deletePaused:
           (syncStatus ?? this.syncStatus) == TaskSyncStatus.pendingDelete &&
           (deletePaused ?? this.deletePaused),

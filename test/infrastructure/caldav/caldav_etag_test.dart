@@ -614,6 +614,56 @@ END:VCALENDAR</c:calendar-data>
     }
   });
 
+  group('DAV write refusals', () {
+    const invalid = '<c:valid-calendar-data/>';
+    const collision =
+        '<c:no-uid-conflict><d:href>/private.ics</d:href></c:no-uid-conflict>';
+    for (final (status, condition, hint) in [
+      (403, '', 'permission'),
+      (403, '<d:need-privileges/>', 'permission'),
+      (403, invalid, 'calendar data'),
+      (409, invalid, 'calendar data'),
+      (403, collision, 'identifier'),
+      (409, collision, 'identifier'),
+      (403, '<c:max-resource-size/>', 'large'),
+      (413, '', 'large'),
+      (422, '', 'calendar data'),
+      (409, '', 'refused'),
+      (403, '<d:valid-calendar-data/>', 'permission'),
+      (403, '<d:wrapper>$invalid</d:wrapper>', 'permission'),
+      (403, '<broken', 'permission'),
+    ]) {
+      test('HTTP $status with $condition gives a safe $hint action', () async {
+        respond = (_) => http.Response(
+          '<d:error xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+          '$condition<d:responsedescription>private</d:responsedescription>'
+          '</d:error>',
+          status,
+        );
+        for (final result in [await create(), await update(edit)]) {
+          final error = (result as Failure<Task>).error;
+          expect(error.code, AppErrorCode.writeRejected);
+          expect(error.message, contains(hint));
+          expect(error.message, isNot(contains('private')));
+        }
+        expect(requests.map((r) => r.method), ['PUT', 'PUT']);
+      });
+    }
+
+    test('only a stale conditional edit gets version review', () async {
+      respond = (_) => http.Response('', 412);
+      final stale = await update(edit) as Failure<Task>;
+      expect(stale.error.code, AppErrorCode.syncConflict);
+      respond = (_) => http.Response('', 401);
+      final denied = await update(edit) as Failure<Task>;
+      expect(denied.error.code, AppErrorCode.authenticationFailed);
+      respond = (_) => http.Response('', 403);
+      final read = await load() as Failure<List<Task>>;
+      expect(read.error.code, AppErrorCode.accessDenied);
+      expect(read.error.message, contains('permission'));
+    });
+  });
+
   test(
     'DELETE accepts only a completed operation or an absent resource',
     () async {
@@ -647,7 +697,7 @@ END:VCALENDAR</c:calendar-data>
       (202, null, AppErrorCode.deleteUnconfirmed),
       (302, null, AppErrorCode.deleteUnconfirmed),
       (401, null, AppErrorCode.authenticationFailed),
-      (403, null, AppErrorCode.authenticationFailed),
+      (403, null, AppErrorCode.accessDenied),
       (503, null, AppErrorCode.serverUnavailable),
       (507, null, AppErrorCode.insufficientStorage),
       (null, null, AppErrorCode.serverUnavailable),

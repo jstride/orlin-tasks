@@ -151,6 +151,23 @@ send a fresh PROPFIND after up to five same-origin redirects. A provider that
 redirects to another host requires the user to enter the destination URL.
 An explicitly unauthenticated principal fails setup and reconnection.
 
+Setup, reconnection and sync reject control characters in either credential
+and colons in usernames before sending a request. Passwords retain spaces,
+Unicode and colons. Orlin keeps its existing [Basic](https://www.rfc-editor.org/rfc/rfc7617.html#section-2)
+request over HTTPS. A 401 with a supported [Digest challenge](https://www.rfc-editor.org/rfc/rfc7616.html#section-3.4)
+allows one further attempt at the same URL with the original method, body
+bytes and conditional headers. Both attempts share the request deadline.
+Prefer SHA-2 and support MD5 for legacy servers. Nonce counts are scoped to
+the session. Never use a challenge to choose another destination.
+
+Each refresh reads every href in the principal's
+[calendar home set](https://www.rfc-editor.org/rfc/rfc4791.html#section-6.2.1).
+The first home remains a cache hint. Depth-one PROPFINDs inspect the home
+itself and walk ordinary folders, stopping at calendars and skipping other
+specialised collections. The walk deduplicates trailing slash variants while
+preserving the server's original href. A failed branch, unsafe URL or more
+than 64 folder requests fails discovery before list removal checks.
+
 The WebDAV reader decodes the response bytes and checks namespaces, structure,
 resource statuses and property statuses. A missing optional property is allowed.
 An incomplete task REPORT fails the refresh before any new snapshot or tokens
@@ -671,9 +688,10 @@ recreate a deleted task.
   it. Conflicting creates require review except for the verified completion
   history case below. Conflicting deletions and moves still awaiting
   relocation require review.
-- A remaining 409 or 412 saves the server version with the unsent local row in
-  `tasks.conflict_data` inside the snapshot transaction. If the refresh or
-  transaction fails, the queued edit survives. **Compare versions** in task
+- An unresolved conditional write failure (HTTP 412) saves the server version
+  with the unsent local row in `tasks.conflict_data` inside the snapshot
+  transaction. The queued edit survives a failed refresh or transaction.
+  **Compare versions** in task
   details lets the user defer, accept the server copy or retry their changes
   against its ETag. A pending deletion requires an explicit choice too.
   A subsequent refresh can update the server version while retaining the
@@ -694,9 +712,20 @@ recreate a deleted task.
   server rejects as a conflict. The compact task-detail page also follows the
   live cached task by `localId`, so it never shows a stale copy.
 
-- A refused create or update (for example, a PUT to a missing list) stays
-  visible as `syncError`. A manual sync tries it again. Authentication
-  failures still stop the sync for the affected account.
+- A final 401 stops sync for the affected account. A 403 on a read reports
+  denied access. For rejected writes, Orlin recognises direct, namespaced
+  [preconditions](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.2.1)
+  in `DAV:error`. A generic 409 pauses the change. It cannot establish
+  that the server has a newer version. Orlin never follows a collision href.
+- SQLite keeps the original operation and a nullable local reason code in
+  `tasks.write_rejection`. Automatic sync reports the refusal and continues
+  with other changes. A manual retry retains the pause on disk until the
+  request succeeds or a new outcome is recorded. A rejected PUT after a
+  successful MOVE belongs to the new URL. List edits use the `writeRejected`
+  metadata status. Both successful and refused PROPPATCH responses update
+  only the status of a list whose identity, name, colour and submitted status
+  still match. Local validation errors and missing lists can still set
+  `syncError` for creates and updates.
 - A refused DELETE (for example, HTTP 405) or an unconfirmed deletion stays
   hidden as `pendingDelete`. SQLite stores the pause in `tasks.delete_paused`,
   defaulting to zero on upgrade. Older `syncError` rows have no record of the
@@ -748,8 +777,12 @@ recreate a deleted task.
   same conditional create. If the server returns no strong ETag, compare
   the fetched calendar with the upload before accepting the recovered copy.
   A mismatch keeps the local calendar available for review.
-- Background: the app log is appended one write at a time; concurrent appends used
-  to interleave and cut lines in half, hiding server error bodies.
+- Diagnostic logs record operations, counts, status codes, elapsed times and
+  exception types. Omit credentials, server locations, identifiers, ETags,
+  task content, reminder times and response bodies at source. The log store
+  redacts suspect messages before console output, serialised file appends
+  and in-memory export. **View logs** and **Copy logs** use the current
+  session. Older files remain on device until **Settings → About → Clear logs**.
 
 ## Suggested folder structure
 
@@ -820,7 +853,8 @@ Any package added must be checked against AGENTS.md dependency rules.
 Initial dependency decisions:
 
 - [`crypto` 3.0.8](https://pub.dev/packages/crypto/versions/3.0.8) supplies
-  SHA-256 for [stable task identifiers](../lib/features/tasks/domain/task_identity.dart).
+  SHA-256 for [stable task identifiers](../lib/features/tasks/domain/task_identity.dart)
+  and the hash functions used by HTTP Digest authentication.
   The Dart SDK provides secure randomness but no SHA-256 function. Declaring
   the already locked package directly adds no packages or version changes.
   The Dart team maintains this BSD-3-Clause pure Dart implementation. It

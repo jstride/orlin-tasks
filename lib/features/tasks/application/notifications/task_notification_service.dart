@@ -188,7 +188,7 @@ class TaskNotificationService {
     final permission = await gateway.requestPermissionIfNeeded();
     if (permission case Failure(:final error)) {
       _log.warning(
-        'Notification permission request failed message=${error.message}',
+        'Notification permission request failed code=${error.code.name}',
       );
       onFailure?.call(
         error.code == AppErrorCode.validationFailed
@@ -205,7 +205,7 @@ class TaskNotificationService {
   }) async {
     final prepared = await gateway.prepareForReminders();
     if (prepared case Failure(:final error)) {
-      _log.warning('Notification preparation failed message=${error.message}');
+      _log.warning('Notification preparation failed code=${error.code.name}');
       return Failure(error);
     }
     if (gateway case final PendingNotificationReader reader
@@ -308,7 +308,7 @@ class TaskNotificationService {
     final permission = await gateway.requestPermissionIfNeeded();
     if (permission case Failure(:final error)) {
       _log.warning(
-        'Notification permission request failed message=${error.message}',
+        'Notification permission request failed code=${error.code.name}',
       );
       onFailure?.call(
         error.code == AppErrorCode.validationFailed
@@ -320,7 +320,7 @@ class TaskNotificationService {
 
     final result = await gateway.showTestNotification();
     if (result case Failure(:final error)) {
-      _log.warning('Test notification failed message=${error.message}');
+      _log.warning('Test notification failed code=${error.code.name}');
       onFailure?.call('Could not send a test notification.');
       return Failure(error);
     }
@@ -340,8 +340,7 @@ class TaskNotificationService {
     final permission = await gateway.requestPermissionIfNeeded();
     if (permission case Failure(:final error)) {
       _log.warning(
-        'Notification permission request failed '
-        'summary=overdue message=${error.message}',
+        'Overdue notification permission failed code=${error.code.name}',
       );
       if (showUserFeedback) {
         onFailure?.call(
@@ -364,7 +363,7 @@ class TaskNotificationService {
     final result = await gateway.showOverdueSummaryNotification(notification);
     if (result case Failure(:final error)) {
       _log.warning(
-        'Overdue summary notification failed message=${error.message}',
+        'Overdue summary notification failed code=${error.code.name}',
       );
       if (showUserFeedback) {
         onFailure?.call('Could not show overdue task summary.');
@@ -382,7 +381,7 @@ class TaskNotificationService {
     );
     if (result case Failure(:final error)) {
       _log.warning(
-        'Overdue summary cancellation failed message=${error.message}',
+        'Overdue summary cancellation failed code=${error.code.name}',
       );
       return Failure(error);
     }
@@ -393,7 +392,7 @@ class TaskNotificationService {
     final result = await gateway.cancelAllPending();
     if (result case Failure(:final error)) {
       _log.warning(
-        'Pending notification cancellation failed message=${error.message}',
+        'Pending notification cancellation failed code=${error.code.name}',
       );
       if (showUserFeedback) {
         onFailure?.call('Could not clear scheduled reminders.');
@@ -439,8 +438,7 @@ class TaskNotificationService {
     final permission = await gateway.requestPermissionIfNeeded();
     if (permission case Failure(:final error)) {
       _log.warning(
-        'Notification permission request failed localId=${task.localId} '
-        'message=${error.message}',
+        'Notification permission request failed code=${error.code.name}',
       );
       if (showUserFeedback) {
         onFailure?.call(
@@ -458,21 +456,14 @@ class TaskNotificationService {
         verifyPending: verifyPendingSchedules,
       );
       if (schedule case Failure(:final error)) {
-        _log.warning(
-          'Notification scheduling failed localId=${task.localId} '
-          'notificationId=${request.id} message=${error.message}',
-        );
+        _log.warning('Notification scheduling failed code=${error.code.name}');
         if (showUserFeedback) {
           onFailure?.call('Could not schedule this reminder.');
         }
         return Failure(error);
       }
 
-      _log.info(
-        'Notification scheduled localId=${task.localId} '
-        'notificationId=${request.id} '
-        'at=${request.scheduledAt.toIso8601String()}',
-      );
+      _log.info('Notification scheduled');
     }
     return const Success(null);
   }
@@ -579,7 +570,7 @@ class TaskNotificationService {
         final permission = await gateway.requestPermissionIfNeeded();
         if (permission case Failure(:final error)) {
           _log.warning(
-            'Notification permission request failed message=${error.message}',
+            'Notification permission request failed code=${error.code.name}',
           );
           _scheduled = null;
           return Failure(error);
@@ -592,8 +583,7 @@ class TaskNotificationService {
         final cancelled = await gateway.cancel(request.id);
         if (cancelled case Failure(:final error)) {
           _log.warning(
-            'Notification cancellation failed localId=${task.localId} '
-            'notificationId=${request.id} message=${error.message}',
+            'Notification cancellation failed code=${error.code.name}',
           );
           _scheduled = null;
           return Failure(error);
@@ -607,8 +597,7 @@ class TaskNotificationService {
         );
         if (scheduled case Failure(:final error)) {
           _log.warning(
-            'Notification scheduling failed localId=${task.localId} '
-            'notificationId=${request.id} message=${error.message}',
+            'Notification scheduling failed code=${error.code.name}',
           );
           _scheduled = null;
           return Failure(error);
@@ -645,8 +634,7 @@ class TaskNotificationService {
       final result = await gateway.cancel(id);
       if (result case Failure(:final error)) {
         _log.warning(
-          'Notification cancellation failed localId=${task.localId} '
-          'notificationId=$id message=${error.message}',
+          'Notification cancellation failed code=${error.code.name}',
         );
         if (showUserFeedback) {
           onFailure?.call('Could not update this reminder.');

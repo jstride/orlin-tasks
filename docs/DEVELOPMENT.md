@@ -105,6 +105,27 @@ flutter analyze
 flutter test
 ```
 
+### Restart Windows offline
+
+Build and launch once while connected, then disconnect before making offline
+edits. Close Orlin and reopen the existing debug build from the repository
+root while still offline. For Windows x64, run this in PowerShell.
+
+```powershell
+.\build\windows\x64\runner\Debug\orlin_tasks.exe
+```
+
+Keep the executable with its DLLs and `data` directory. For ARM64, replace
+`x64` with `arm64`. Check the edits before reconnecting. Orlin attempts to
+sync configured accounts on startup.
+
+Avoid the clean script during this check. Cleaning removes the build and
+cached native assets, including SQLite. Even with `--no-pub`, a rebuild
+can need a download. If the executable is missing, keep Orlin closed,
+reconnect and run `flutter build windows --debug --no-pub` with the existing
+package configuration. Disconnect again before opening the executable.
+Never use `-ResetAppData` while changes are queued.
+
 ### Optional Local Credential Files
 
 Local credential files are allowed only for development and live smoke tests.

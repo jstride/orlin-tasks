@@ -27,7 +27,8 @@ checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
 R20 following the [completion checks](#repeat-compatibility). Batch 2D
 covers C11 and C12. Batch 2E covers R09–R11 and R16. Batch 3A covers
 C13 and C14. Batch 3B covers C15 and C16. Batch 3C covers C17 and C18.
-Batch 4A covers C20. Batch 4B covers R13. Next are R12 and C21.
+Batch 4A covers C20, 4B covers R13, 4C covers R12, 4D covers C21,
+4E covers R15 and 4F covers R19. Phase 5 starts with C23.
 Run the remaining R20 device checks with E03–E07 in [verification](#verification).
 
 For each remaining change, reproduce the case in a regression test,
@@ -212,11 +213,14 @@ at the review baseline unless a different file is named.
       edits, creates, deletes, moves, list metadata and restart.
       [Widget tests][widget] cover retry intent and hidden deletes.
       [WebDAV §11.5](https://www.rfc-editor.org/rfc/rfc4918.html#section-11.5).
-- [ ] **C21 · P1 — Support Digest authentication and validate Basic input.**
-      Test a Digest-only challenge and a rejected password over HTTPS. For
-      Basic, reject colons in usernames and control characters in either
-      credential. A colon in a password remains valid. Lines 586–593, 1265–1268.
+- [x] **C21 · P1 — Support Digest authentication and validate Basic input.**
+      Batch 4D [authentication tests](../test/infrastructure/caldav/caldav_authentication_test.dart)
+      cover a Digest-only challenge, a rejected password, conditional PUT
+      bytes, redirects and a late challenge after timeout. Reject username
+      colons and control characters in either credential before sending.
+      Preserve colons in passwords.
       [WebDAV §20.1](https://www.rfc-editor.org/rfc/rfc4918.html#section-20.1),
+      [RFC 7616 §3.4](https://www.rfc-editor.org/rfc/rfc7616.html#section-3.4),
       [RFC 7617 §2](https://www.rfc-editor.org/rfc/rfc7617.html#section-2).
 - [x] **C22 · P1 — Follow discovery redirects safely.** Test an explicit
       `/.well-known/caldav` URL returning 301, 303 or 307. Discover the
@@ -332,15 +336,15 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [Sync tests][sync] verify the recovered master, override, time zone,
       alarms, exclusions and extensions after a failed PUT, restart and
       retry. If a server strips data, both copies stay available for review.
-- [ ] **R12 — Classify server failures accurately.** The
-      [response handler](../lib/infrastructure/caldav/caldav_discovery_service.dart#L1856)
-      treats all 403s as bad credentials and all 409s as stale edits. Test a
-      denied write, invalid calendar data, a UID collision, a size limit and a
-      stale ETag. Keep rejected work recoverable and show the appropriate action.
+- [x] **R12 — Classify server failures accurately.** Batch 4C
+      [request tests][etag] distinguish failed authentication, denied access,
+      invalid data, UID collisions, size limits, locked resources, generic
+      refusals and stale ETags. [Sync tests][sync] cover restart, manual
+      retry, unrelated edits and late list acknowledgements. The
+      [task detail test][widget] checks the saved reason and retry action.
       [CalDAV §5.3.2.1](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.2.1).
-      **Partial** [Request tests][request] cover HTTP 408, 429, transient
+      [Transport tests][request] cover HTTP 408, 429, transient
       5xx responses, insufficient storage (C20) and stalled requests.
-      The write rejection cases above remain open.
 - [x] **R13 — Keep delete intent through retries.** [Sync tests][sync]
       cover HTTP 405, 507 and 202 across restart and manual retry, including
       server edits that require review. The original conditional DELETE
@@ -355,13 +359,13 @@ is valid. RFC links here explain the relevant data model or recommendation.
       **Verified** [Setup][setup] and [reconnect][widget] tests protect
       credentials on an unauthenticated 207. [Discovery tests][request] allow a
       missing optional principal.
-- [ ] **R15 — Discover all task collections.** The
-      [home lookup](../lib/infrastructure/caldav/caldav_discovery_service.dart#L1305)
-      takes the first href and skips the home itself. Test multiple homes, a
-      home that is a calendar and nested ordinary collections. Avoid cycles,
-      duplicate lists and spurious removal prompts.
+- [x] **R15 — Discover all task collections.** Batch 4E
+      [discovery tests](../test/infrastructure/caldav/caldav_home_discovery_test.dart)
+      cover multiple and overlapping homes, a calendar at the home URL,
+      nested ordinary folders, cycles, unsafe URLs and the 64-request limit.
+      Failure on a second home preserves the previous snapshot.
       [CalDAV §6.2.1](https://www.rfc-editor.org/rfc/rfc4791.html#section-6.2.1).
-      **Partial** [Sync tests](../test/features/tasks/application/task_sync_service_test.dart)
+      [Sync tests](../test/features/tasks/application/task_sync_service_test.dart)
       and [UI tests][widget] cover inconsistent IDs, missing lists, direct
       verification and suppression of cleanup during partial or background sync.
 - [x] **R16 — Preserve updated VTODO values.** [Sync tests][sync]
@@ -370,12 +374,12 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [Upgrade tests](../test/infrastructure/local_database/caldav_description_repair_test.dart)
       check existing rows, queued edits and both sides of a saved conflict.
       [RFC 10051 §§11.1–11.2](https://www.rfc-editor.org/rfc/rfc10051.html#section-11).
-- [ ] **R19 — Keep sensitive data out of logs.** Review
-      [HTTP error snippets](../lib/infrastructure/caldav/caldav_discovery_service.dart#L1242),
-      [sync logs](../lib/features/tasks/application/task_sync_service.dart#L571)
-      and [redaction](../lib/core/logging/app_logger.dart#L155). Inject synthetic
-      private values into paths, UIDs, ETags, XML and calendar bodies. Verify
-      logs retain method, status and timing without exposing those values.
+- [x] **R19 — Keep sensitive data out of logs.** Batch 4F
+      [sync tests][sync] inspect the original log records and copied text.
+      [Redaction tests](../test/core/logging/app_logger_test.dart) cover
+      credentials, paths, UIDs, ETags, XML, folded calendar data and errors.
+      Keep method, status and timing. Clear older on-device files with
+      **Settings → About → Clear logs**.
 - [ ] **R20 — Complete one occurrence of a repeating task.** Batch 2C
       [advances the series](../lib/features/tasks/application/task_completion.dart)
       and saves completed history in one local transaction. The
@@ -511,6 +515,20 @@ also covered a failed retry, an unrelated upload and both conflict choices
 after a server edit. A widget test checked that a hidden deletion still
 offers **Retry** after an otherwise successful refresh.
 
+**Batches 4C–4F · 24 December 2026** — `flutter analyze --no-pub` found no
+issues. `flutter test --no-pub` passed 1,076 tests and skipped the opt-in
+live CalDAV check. Local tests covered refused edits and moves, a rename
+while retrying a list update, Digest challenges, partial discovery and
+private data in diagnostics. The isolated server and device checks remain
+open.
+
+**Windows reconnect check · 24 December 2026** — F06–F09 passed. After
+reconnecting and restarting, Orlin and Betterbird agreed on both active
+lists. The deletion, rename, move and creation cleared the queue without
+duplicates. The server returned 404 for MOVE and the copy/delete fallback
+succeeded. The reconnect logs showed status and timing without visible
+task names, URLs or credentials. The competing-edit case remains open.
+
 - [x] Update [fake server](../test/support/fake_caldav_server.dart) and
       [discovery fixtures](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
       with realistic hrefs, property statuses, partial failures and redirects.
@@ -532,6 +550,12 @@ offers **Retry** after an otherwise successful refresh.
 - [ ] Verify discovery, create, edit, complete, reopen, move and delete in
       isolated Radicale, Baïkal and Nextcloud accounts. Record server versions
       and results separately from the existing read-only smoke test.
+- [ ] During the isolated server run, check a read-only list alongside a
+      writable list. Confirm an edit refused on one survives restart, the
+      other syncs and **Retry** succeeds once write access is restored.
+      Check Digest-only sign-in and multiple calendar homes where supported.
+      In **Settings → About → View logs**, check that requests show status
+      and duration without any account, path or task details.
 - [ ] At each phase boundary run `flutter analyze` and `flutter test`. Update
       the [architecture notes](../docs/ARCHITECTURE.md#caldav-serialization-rules)
       as behaviour changes and record which live checks remain outstanding.
@@ -869,8 +893,8 @@ the updated build. Use disposable tasks.
       with a competing edit at the source and compare both lists in review.
       Forward Email still returned MOVE 404 and source GET 200 with the
       revised path on 17 December. The [published routes](https://github.com/forwardemail/caldav-adapter/blob/c757329e0a480daceeffd89bb2ad4e2700f2902f/routes/calendar/calendar.js#L52-L107)
-      omit MOVE. Verify the fallback on the deployed server and check both
-      lists in Betterbird after another sync and restart. The [published DELETE handler](https://github.com/forwardemail/forwardemail.net/blob/972c0bb9076e018c0c42bb2e7cc460493ea51634/caldav-server.js#L4275-L4361)
+      omit MOVE. The fallback passed the 24 December reconnect check above.
+      The [published DELETE handler](https://github.com/forwardemail/forwardemail.net/blob/972c0bb9076e018c0c42bb2e7cc460493ea51634/caldav-server.js#L4275-L4361)
       appears to ignore If-Match. Keep concurrent deletion tests on a disposable account.
 
 ## Done

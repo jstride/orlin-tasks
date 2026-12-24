@@ -122,6 +122,12 @@ class NotificationReconcilingTaskRepository
   }
 
   @override
+  Future<Result<void>> applyCollectionSyncStatus(
+    TaskCollection submitted,
+    TaskCollectionMetadataSyncStatus status,
+  ) => delegate.applyCollectionSyncStatus(submitted, status);
+
+  @override
   Future<Result<Task>> createTask(Task task) async {
     final result = await delegate.createTask(task);
     if (result case Success(value: final savedTask)) {

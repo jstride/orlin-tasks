@@ -1752,14 +1752,31 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       );
 
       final failed = await harness.syncService.syncAccount(fixture.account);
-      expect(failed, isA<Failure<TaskSyncSummary>>());
-      expect(harness.server.requests.single.method, 'PROPPATCH');
+      final denied = problem == '403 and dependent 424';
+      if (denied) {
+        final summary = (failed as Success<TaskSyncSummary>).value;
+        expect(summary.hasWarnings, isTrue);
+        expect(summary.rejectedListName, 'Updated');
+        await harness.syncService.syncAccount(
+          fixture.account,
+          userInitiated: false,
+        );
+        expect(
+          harness.server.requests.where((r) => r.method == 'PROPPATCH'),
+          hasLength(1),
+        );
+      } else {
+        expect(failed, isA<Failure<TaskSyncSummary>>());
+        expect(harness.server.requests.single.method, 'PROPPATCH');
+      }
       final cached = await harness.cachedCollection(fixture.account);
       expect(cached.displayName, 'Updated');
       expect(cached.calendarColorHex, '#8DD7A5');
       expect(
         cached.metadataSyncStatus,
-        TaskCollectionMetadataSyncStatus.pendingUpdate,
+        denied
+            ? TaskCollectionMetadataSyncStatus.writeRejected
+            : TaskCollectionMetadataSyncStatus.pendingUpdate,
       );
 
       harness.server.clearFailures();
@@ -1771,6 +1788,43 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       expect(saved.metadataSyncStatus, TaskCollectionMetadataSyncStatus.synced);
     });
   }
+
+  test('retrying a refused rename cannot overwrite a newer name', () async {
+    final fixture = await demoAccount();
+    final repo = harness.taskRepository;
+    final first = fixture.collection.copyWith(
+      displayName: 'First edit',
+      metadataSyncStatus: TaskCollectionMetadataSyncStatus.pendingUpdate,
+    );
+    await repo.saveTaskCollection(first);
+    harness.server.fail(
+      method: 'PROPPATCH',
+      path: fixture.remoteCollection.path,
+      statusCode: 403,
+    );
+    await harness.syncService.pushAccountChanges(fixture.account);
+    harness.server.clearFailures();
+    late Future<Result<TaskCollection>> saving;
+    harness.server.beforeRequest = (request) {
+      if (request.method == 'PROPPATCH') {
+        saving = repo.saveTaskCollection(
+          first.copyWith(displayName: 'Latest edit'),
+        );
+      }
+    };
+    await harness.syncService.syncAccount(fixture.account);
+    harness.server.beforeRequest = null;
+    expect(await saving, isA<Success<TaskCollection>>());
+    expect(fixture.remoteCollection.displayName, 'First edit');
+    final saved = await harness.cachedCollection(fixture.account);
+    expect(saved.displayName, 'Latest edit');
+    expect(
+      saved.metadataSyncStatus,
+      TaskCollectionMetadataSyncStatus.pendingUpdate,
+    );
+    await harness.syncService.pushAccountChanges(fixture.account);
+    expect(fixture.remoteCollection.displayName, 'Latest edit');
+  });
 
   test('HTTP 507 on a list survives discovery and restart', () async {
     final fixture = await demoAccount();
@@ -2274,6 +2328,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     ('PUT', 507),
     ('DELETE', 507),
     ('DELETE', 405),
+    ('DELETE', 403),
     ('DELETE', 202),
   ]) {
     test(
@@ -2315,6 +2370,9 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
           final held = _singleTask(await tasks.loadPendingSyncTasks());
           expect(held.syncStatus, TaskSyncStatus.pendingDelete);
           expect(held.deletePaused, isTrue);
+          if (status == 403) {
+            expect(held.writeRejection, WriteRejection.permission);
+          }
           expect(held.remoteUri, original.remoteUri);
           expect(held.etag, original.etag);
           expect(held.sourceCalendarData, original.sourceCalendarData);
@@ -2403,6 +2461,86 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         }
       },
     );
+  }
+
+  for (final (status, condition, reason) in [
+    (403, '', WriteRejection.permission),
+    (403, '<c:valid-calendar-data/>', WriteRejection.invalidData),
+    (409, '<c:no-uid-conflict/>', WriteRejection.identifier),
+    (403, '<c:max-resource-size/>', WriteRejection.size),
+    (409, '', WriteRejection.other),
+  ]) {
+    test('rejected $reason edit survives restart and guarded retry', () async {
+      final fixture = await demoAccount();
+      final remote = fixture.remoteCollection;
+      remote.addTask(
+        objectName: 'one.ics',
+        calendarData: _vtodo(uid: 'one', summary: 'Original'),
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      final tasks = harness.taskRepository;
+      final original = _singleTask(await tasks.loadTasks());
+      final path = original.remoteUri!.path;
+      await tasks.updateTask(
+        original.copyWith(
+          title: 'Edited',
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        ),
+      );
+      harness.server.fail(
+        method: 'PUT',
+        path: path,
+        statusCode: status,
+        body:
+            '<d:error xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">$condition</d:error>',
+      );
+      final result = await harness.syncService.pushAccountChanges(
+        fixture.account,
+      );
+      final summary = (result as Success<TaskSyncSummary>).value;
+      expect(summary.rejected.single.message, reason.message);
+      expect(summary.warnings, isEmpty);
+      final (repo, sync) = harness.restartFromDisk();
+      harness.server.clearFailures();
+      // Another task can sync while the rejected one waits.
+      await repo.createTask(
+        _localTask(
+          localId: newTaskLocalId(),
+          accountId: fixture.account.accountId,
+          collectionId: fixture.collection.collectionId,
+          uid: 'other',
+          title: 'Unrelated',
+          now: DateTime.utc(2026, 12, 24),
+        ),
+      );
+      final automatic = await sync.syncAccount(
+        fixture.account,
+        userInitiated: false,
+      );
+      expect((automatic as Success<TaskSyncSummary>).value.pushedChanges, 1);
+      expect(automatic.value.rejected.single.message, reason.message);
+      final cached = _taskByUid(await repo.loadTasks(), 'one');
+      expect(cached.title, 'Edited');
+      expect(cached.etag, original.etag);
+      expect(cached.writeRejection, reason);
+      expect(cached.syncStatus, TaskSyncStatus.pendingUpdate);
+      expect(cached.conflictDraft, isNull);
+      final writes = harness.server.requests.where(
+        (r) => r.method == 'PUT' && r.path == path,
+      );
+      expect(writes, hasLength(1));
+      final retried = await sync.syncAccount(fixture.account);
+      expect((retried as Success<TaskSyncSummary>).value.hasWarnings, isFalse);
+      expect(writes.map((r) => r.headers['if-match']), [
+        original.etag,
+        original.etag,
+      ]);
+      expect(
+        remote.objects['one.ics']!.calendarData,
+        contains('SUMMARY:Edited'),
+      );
+      expect(_taskByUid(await repo.loadTasks(), 'one').writeRejection, isNull);
+    });
   }
 
   test('a delayed deletion clears only after the resource is gone', () async {
@@ -2512,6 +2650,63 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       },
     );
   }
+
+  test(
+    'a UID collision cannot redirect a draft or turn its retry into an update',
+    () async {
+      final fixture = await demoAccount();
+      final draft = _localTask(
+        localId: newTaskLocalId(),
+        accountId: fixture.account.accountId,
+        collectionId: fixture.collection.collectionId,
+        uid: newTaskUid(),
+        title: 'Unsent draft',
+        now: DateTime.utc(2026, 12, 24),
+      );
+      await harness.taskRepository.createTask(draft);
+      final path =
+          '${fixture.remoteCollection.path}${calDavCreateFileName(draft)}';
+      harness.server.fail(
+        method: 'PUT',
+        path: path,
+        statusCode: 403,
+        body:
+            '<d:error xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+            '<c:no-uid-conflict><d:href>/other.ics</d:href></c:no-uid-conflict></d:error>',
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      final (repo, sync) = harness.restartFromDisk();
+      final held = _singleTask(await repo.loadTasks());
+      expect(held.writeRejection, WriteRejection.identifier);
+      expect(held.syncStatus, TaskSyncStatus.pendingCreate);
+      expect(held.remoteUri, isNull);
+      expect(held.uid, draft.uid);
+      harness.server.clearFailures();
+      await sync.pushAccountChanges(fixture.account);
+      final writes = harness.server.requests.where((r) => r.method == 'PUT');
+      expect(writes, hasLength(1));
+      harness.server.fail(method: 'PUT', path: path, statusCode: 503);
+      expect(
+        await sync.syncAccount(fixture.account),
+        isA<Failure<TaskSyncSummary>>(),
+      );
+      harness.server.clearFailures();
+      await sync.pushAccountChanges(fixture.account);
+      expect(writes, hasLength(2));
+      expect(
+        _singleTask(await repo.loadTasks()).writeRejection,
+        WriteRejection.identifier,
+      );
+      await sync.syncAccount(fixture.account);
+      expect(writes.map((r) => r.path), [path, path, path]);
+      expect(writes.map((r) => r.headers['if-none-match']), ['*', '*', '*']);
+      expect(
+        harness.server.requests.any((r) => r.path == '/other.ics'),
+        isFalse,
+      );
+      expect(_singleTask(await repo.loadTasks()).writeRejection, isNull);
+    },
+  );
 
   test('HTTP 507 preserves the create target across failed retries', () async {
     final fixture = await demoAccount();
@@ -2989,13 +3184,83 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         AppErrorCode.serverUnavailable,
       );
       final logs = logStore.entries.map((entry) => entry.format()).join('\n');
-      expect(logs, contains('REPORT 127.0.0.1'));
-      expect(logs, contains(fixture.remoteCollection.path));
-      expect(logs, contains('status=408'));
-      expect(logs, contains('duration='));
+      expect(logs, contains(RegExp(r'REPORT status=408 duration=\d+ms')));
+      expect(logs, isNot(contains('127.0.0.1')));
+      expect(logs, isNot(contains(fixture.remoteCollection.path)));
       expect(logs, isNot(contains('secret')));
     },
   );
+
+  test('sync diagnostics omit task data even on a refused write', () async {
+    final records = <LogRecord>[];
+    final store = AppLogStore(printToConsole: false);
+    final subscription = Logger.root.onRecord.listen((record) {
+      records.add(record);
+      store.addRecord(record);
+    });
+    addTearDown(() async {
+      await subscription.cancel();
+      store.dispose();
+    });
+    final fixture = await harness.addAccount(
+      accountId: 'private-account',
+      username: 'private-user',
+      password: 'private-password',
+      collectionId: 'private-list',
+      collectionName: 'private-display',
+    );
+    final account = fixture.account;
+    final repo = harness.taskRepository;
+    final sync = harness.syncService;
+    final draft = _localTask(
+      localId: 'private-local',
+      accountId: account.accountId,
+      collectionId: fixture.collection.collectionId,
+      uid: 'private-uid',
+      title: 'private-title',
+      description: 'private-notes',
+      now: DateTime.utc(2026, 12, 24),
+    );
+    await repo.createTask(draft);
+    await sync.syncAccount(account);
+    final saved = _singleTask(await repo.loadTasks());
+    expect(saved.syncStatus, TaskSyncStatus.synced);
+    await repo.updateTask(
+      saved.copyWith(
+        title: 'private-edit',
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      ),
+    );
+    harness.server.fail(
+      method: 'PUT',
+      path: saved.remoteUri!.path,
+      statusCode: 405,
+      body:
+          '<d:error xmlns:d="DAV:"><d:responsedescription>'
+          'private-xml\r\nBEGIN:VCALENDAR\r\nSUMMARY:private-payload\r\n'
+          'END:VCALENDAR</d:responsedescription></d:error>',
+    );
+    final result = await sync.pushAccountChanges(account);
+    expect((result as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
+    harness.server.clearFailures();
+    await sync.syncAccount(account);
+    await repo.deleteTask(saved.localId);
+    await sync.pushAccountChanges(account);
+    for (final logs in [
+      records.map((record) => record.message).join('\n'),
+      (await store.exportText() as Success<String>).value,
+    ]) {
+      expect(logs, contains(RegExp(r'PUT status=405 duration=\d+ms')));
+      expect(logs, contains('DELETE status='));
+      expect(logs, contains('action=pendingUpdate'));
+      expect(logs, isNot(contains('private-')));
+      expect(logs, isNot(contains(saved.localId)));
+      expect(logs, isNot(contains(saved.etag!)));
+      expect(logs, isNot(contains('BEGIN:VCALENDAR')));
+      expect(logs, isNot(contains('d:responsedescription')));
+    }
+    expect(records.map((record) => record.error), everyElement(isNull));
+  });
 
   test(
     'malformed CalDAV XML fails safely without corrupting cached tasks',
@@ -3849,7 +4114,24 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         expect(draft.title, 'Offline edit');
         expect(draft.remoteUri, original.remoteUri);
         expect(draft.collectionId, destinationId);
-        expect(draft.syncStatus, TaskSyncStatus.syncError);
+        // The server returned 409 for a missing destination. Preserve the
+        // exact MOVE and pause it without manufacturing a version conflict.
+        expect(draft.syncStatus, TaskSyncStatus.pendingUpdate);
+        expect(draft.writeRejection, WriteRejection.other);
+        expect(draft.conflictDraft, isNull);
+        expect(draft.etag, original.etag);
+        expect(draft.remoteCollectionId, original.collectionId);
+        harness.server.account('demo').collections[destination.id] = destination;
+        final moves = harness.server.requests.where((r) => r.method == 'MOVE');
+        await push();
+        expect(moves, hasLength(1));
+        await harness.syncService.syncAccount(fixture.account);
+        expect(moves, hasLength(2));
+        expect(fixture.remoteCollection.objects, isEmpty);
+        expect(
+          destination.objects.values.single.calendarData,
+          contains('SUMMARY:Offline edit'),
+        );
       },
     );
 
@@ -4018,6 +4300,28 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         contains('SUMMARY:Offline edit'),
       );
       expect(fixture.remoteCollection.objects, isEmpty);
+    });
+
+    test('permission denied after MOVE retries only the new URL', () async {
+      await queueMove(title: 'Also changed');
+      harness.server.fail(method: 'PUT', path: target.path, statusCode: 403);
+      final first = (await push() as Success<TaskSyncSummary>).value;
+      expect(first.rejected.single.message, WriteRejection.permission.message);
+      final moved = destination.objects[filename]!;
+      harness.server.clearFailures();
+      harness.server.requests.clear();
+      final (repo, sync) = harness.restartFromDisk();
+      final held = _singleTask(await repo.loadTasks());
+      expect(held.remoteUri, target);
+      expect(held.writeRejection, WriteRejection.permission);
+      final retry = await sync.syncAccount(fixture.account);
+      expect((retry as Success<TaskSyncSummary>).value.pushedChanges, 1);
+      final write = harness.server.requests
+          .where((r) => const {'MOVE', 'PUT', 'DELETE'}.contains(r.method))
+          .single;
+      expect(write.method, 'PUT');
+      expect(write.path, target.path);
+      expect(write.headers['if-match'], moved.etag);
     });
 
     test('HTTP 507 after MOVE pauses the PUT at the new URL', () async {

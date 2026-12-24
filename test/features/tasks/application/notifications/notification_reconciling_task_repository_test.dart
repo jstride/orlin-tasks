@@ -641,6 +641,12 @@ class _MemoryTaskRepository implements TaskRepository {
   }
 
   @override
+  Future<Result<void>> applyCollectionSyncStatus(
+    TaskCollection submitted,
+    TaskCollectionMetadataSyncStatus status,
+  ) async => const Success(null);
+
+  @override
   Future<Result<TaskCollection>> saveTaskCollection(
     TaskCollection collection,
   ) async {

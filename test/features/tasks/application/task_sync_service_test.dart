@@ -1329,6 +1329,15 @@ class _FakeTaskRepository implements TaskRepository {
   }
 
   @override
+  Future<Result<void>> applyCollectionSyncStatus(
+    TaskCollection submitted,
+    TaskCollectionMetadataSyncStatus status,
+  ) async {
+    savedCollections.add(submitted.copyWith(metadataSyncStatus: status));
+    return const Success(null);
+  }
+
+  @override
   Future<Result<TaskCollection>> saveTaskCollection(
     TaskCollection collection,
   ) async {

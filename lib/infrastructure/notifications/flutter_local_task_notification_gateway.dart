@@ -53,10 +53,7 @@ class FlutterLocalTaskNotificationGateway
 
   Failure<void> _appleFailure(String stage, Object error) {
     // Exception messages can contain external data. Log only safe diagnostics.
-    final code = error is PlatformException ? ' code=${error.code}' : '';
-    _log.warning(
-      'Apple notification $stage failed type=${error.runtimeType}$code',
-    );
+    _log.warning('Apple notification $stage failed type=${error.runtimeType}');
     return Failure(
       AppError(
         code: AppErrorCode.unknown,
@@ -435,7 +432,7 @@ class FlutterLocalTaskNotificationGateway
     if (windowsPlugin == null) {
       _log.warning(
         'Windows notification delivery audit unavailable '
-        'notificationId=${request.id} reason=plugin-unavailable',
+        'reason=plugin-unavailable',
       );
       return;
     }
@@ -448,23 +445,18 @@ class FlutterLocalTaskNotificationGateway
       if (stillPending) {
         _log.warning(
           'Windows notification still pending after fire time '
-          'notificationId=${request.id} '
-          'at=${request.scheduledAt.toIso8601String()} '
           'pendingCount=${pending.length}',
         );
         return;
       }
       _log.info(
         'Windows notification no longer pending after fire time '
-        'notificationId=${request.id} '
-        'at=${request.scheduledAt.toIso8601String()} '
         'pendingCount=${pending.length}',
       );
     } on Object catch (error) {
       _log.warning(
         'Windows notification delivery audit failed '
-        'notificationId=${request.id}',
-        error,
+        'type=${error.runtimeType}',
       );
     }
   }
@@ -502,7 +494,7 @@ class FlutterLocalTaskNotificationGateway
       if (existingCount > 0) {
         _log.info(
           'Windows pending notification replaced '
-          'notificationId=$notificationId removed=$existingCount',
+          'removed=$existingCount',
         );
       }
       return const Success(null);
@@ -583,7 +575,7 @@ class FlutterLocalTaskNotificationGateway
         const Duration(seconds: 10)) {
       _log.info(
         'Windows pending notification verification skipped '
-        'notificationId=${request.id} reason=near-fire-time',
+        'reason=near-fire-time',
       );
       return const Success(null);
     }
@@ -609,7 +601,7 @@ class FlutterLocalTaskNotificationGateway
       if (!pendingIds.contains(request.id)) {
         _log.warning(
           'Windows pending notification missing '
-          'notificationId=${request.id} pendingCount=${pending.length}',
+          'pendingCount=${pending.length}',
         );
         return const Failure(
           AppError(
@@ -620,7 +612,7 @@ class FlutterLocalTaskNotificationGateway
       }
       _log.info(
         'Windows pending notification verified '
-        'notificationId=${request.id} pendingCount=${pending.length}',
+        'pendingCount=${pending.length}',
       );
       return const Success(null);
     } on MissingPluginException {

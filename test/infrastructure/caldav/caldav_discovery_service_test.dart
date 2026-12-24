@@ -73,7 +73,7 @@ void main() {
     expect(failure.error.code, AppErrorCode.authenticationFailed);
   });
 
-  test('logs HTTP failures with method path status and duration', () async {
+  test('logs HTTP status and duration without the request target', () async {
     hierarchicalLoggingEnabled = true;
     Logger.root.level = Level.ALL;
     final store = AppLogStore(printToConsole: false);
@@ -98,19 +98,39 @@ void main() {
     final error = (result as Failure<CalDavDiscoveryResult>).error;
     expect(error.code, AppErrorCode.serverUnavailable);
     expect(error.message, contains('408'));
-    expect(
-      store.entries.map((entry) => entry.format()).join('\n'),
-      contains('PROPFIND example.com/caldav/'),
-    );
-    expect(
-      store.entries.map((entry) => entry.format()).join('\n'),
-      contains('status=408'),
-    );
-    expect(
-      store.entries.map((entry) => entry.format()).join('\n'),
-      isNot(contains('secret')),
-    );
+    final logs = store.entries.map((entry) => entry.format()).join('\n');
+    expect(logs, contains(RegExp(r'PROPFIND status=408 duration=\d+ms')));
+    expect(logs, isNot(contains('example.com')));
+    expect(logs, isNot(contains('/caldav/')));
+    expect(logs, isNot(contains('secret')));
   });
+
+  test(
+    'transport errors omit private data from the original records',
+    () async {
+      final records = <LogRecord>[];
+      final subscription = Logger.root.onRecord.listen(records.add);
+      addTearDown(subscription.cancel);
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          throw http.ClientException('private-error', request.url);
+        }),
+      );
+      final result = await service.validateAccount(
+        serverUrl: Uri.parse('https://private-host.test/private-path/'),
+        username: 'private-login',
+        password: 'private-password',
+      );
+      expect(
+        (result as Failure<CalDavDiscoveryResult>).error.code,
+        AppErrorCode.serverUnavailable,
+      );
+      final logs = records.map((record) => record.message).join('\n');
+      expect(logs, contains(RegExp(r'PROPFIND failed .*duration=\d+ms')));
+      expect(logs, isNot(contains('private-')));
+      expect(records.map((record) => record.error), everyElement(isNull));
+    },
+  );
 
   test('discovers task collections from the calendar home set', () async {
     final requests = <http.Request>[];

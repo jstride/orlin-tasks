@@ -25,6 +25,7 @@ class SqliteTaskRepository
         TaskCollectionRemover,
         TaskMoveJournal {
   static const _missingRemoteGracePeriod = Duration(minutes: 2);
+  static final _writeRejections = WriteRejection.values.asNameMap();
   static const _upsertCollectionSql = '''
 INSERT INTO task_collections (
   collection_id, account_id, display_name, collection_url, calendar_color_hex,
@@ -50,8 +51,8 @@ INSERT INTO tasks (
   reminder_at, recurrence_rule, priority,
   completed_at, created_at, updated_at, last_synced_at, last_pushed_at_ms, manual_order,
   source_calendar_data, source_todo_index, sync_status, remote_collection_id, repeat_start_date, pending_repeat_start,
-  storage_blocked, delete_paused
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  storage_blocked, delete_paused, write_rejection
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(local_id) DO UPDATE SET
   account_id = excluded.account_id,
   collection_id = excluded.collection_id,
@@ -85,7 +86,8 @@ ON CONFLICT(local_id) DO UPDATE SET
   END,
   sync_status = excluded.sync_status,
   storage_blocked = excluded.storage_blocked,
-  delete_paused = excluded.delete_paused
+  delete_paused = excluded.delete_paused,
+  write_rejection = excluded.write_rejection
 WHERE tasks.conflict_data IS NULL OR excluded.sync_status = 'syncConflict'
 ''';
 
@@ -118,7 +120,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
        source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start,
-       storage_blocked, delete_paused
+       storage_blocked, delete_paused, write_rejection
 FROM tasks
 WHERE sync_status != ?
 ORDER BY completed_at IS NOT NULL, due_at IS NULL, due_at, updated_at DESC
@@ -148,7 +150,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
        source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start,
-       storage_blocked, delete_paused
+       storage_blocked, delete_paused, write_rejection
 FROM tasks
 WHERE sync_status IN (?, ?, ?)
 ORDER BY updated_at
@@ -181,12 +183,13 @@ SELECT collection_id, account_id, display_name, collection_url,
        calendar_color_hex, color_palette_key, color_custom_hue,
        sync_token, ctag, last_synced_at, metadata_sync_status
 FROM task_collections
-WHERE metadata_sync_status IN (?, ?)
+WHERE metadata_sync_status IN (?, ?, ?)
 ORDER BY display_name COLLATE NOCASE
 ''',
         [
           TaskCollectionMetadataSyncStatus.pendingUpdate.name,
           TaskCollectionMetadataSyncStatus.storageBlocked.name,
+          TaskCollectionMetadataSyncStatus.writeRejected.name,
         ],
       );
 
@@ -465,29 +468,6 @@ AND (last_pushed_at_ms IS NULL OR last_pushed_at_ms NOT BETWEEN ? AND ?)
     TaskCollection collection,
   ) async {
     try {
-      if (collection.metadataSyncStatus ==
-          TaskCollectionMetadataSyncStatus.storageBlocked) {
-        // A refusal should never recreate a removed list or replace a
-        // newer name or colour saved while PROPPATCH was in flight.
-        database.raw.execute(
-          '''
-UPDATE task_collections SET metadata_sync_status = ?
-WHERE collection_id = ? AND account_id = ? AND collection_url = ?
-  AND display_name = ? AND calendar_color_hex IS ?
-  AND metadata_sync_status IN ('pendingUpdate', 'storageBlocked')
-''',
-          [
-            collection.metadataSyncStatus.name,
-            collection.collectionId,
-            collection.accountId,
-            collection.collectionUrl.toString(),
-            collection.displayName,
-            collection.calendarColorHex,
-          ],
-        );
-        if (database.raw.updatedRows != 1) throw StateError('The list changed.');
-        return Success(collection);
-      }
       database.raw.execute(
         _upsertCollectionSql,
         _collectionSqlValues(collection),
@@ -498,6 +478,42 @@ WHERE collection_id = ? AND account_id = ? AND collection_url = ?
         AppError(
           code: AppErrorCode.localCacheError,
           message: 'Could not save the task list locally.',
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<Result<void>> applyCollectionSyncStatus(
+    TaskCollection submitted,
+    TaskCollectionMetadataSyncStatus status,
+  ) async {
+    try {
+      // A stale acknowledgement or refusal cannot recreate a removed list
+      // or replace a name or colour saved during the request.
+      database.raw.execute(
+        '''
+UPDATE task_collections SET metadata_sync_status = ?
+WHERE collection_id = ? AND account_id = ? AND collection_url = ?
+  AND display_name = ? AND calendar_color_hex IS ? AND metadata_sync_status = ?
+''',
+        [
+          status.name,
+          submitted.collectionId,
+          submitted.accountId,
+          submitted.collectionUrl.toString(),
+          submitted.displayName,
+          submitted.calendarColorHex,
+          submitted.metadataSyncStatus.name,
+        ],
+      );
+      return const Success(null);
+    } on Object catch (error) {
+      return Failure(
+        AppError(
+          code: AppErrorCode.localCacheError,
+          message: 'Could not save the list sync status.',
           cause: error,
         ),
       );
@@ -685,8 +701,7 @@ INSERT INTO task_move_copies (
                 current.etag != submitted.etag))) {
       throw StateError('The upload no longer matches the local task.');
     }
-    if (uploaded.storageBlocked ||
-        uploaded.deletePaused ||
+    if (uploaded.writePaused ||
         uploaded.syncStatus == TaskSyncStatus.syncError) {
       // A rejected upload hasn't changed the server. Only mark the exact
       // version that was refused, never a newer edit or a deleted draft.
@@ -697,6 +712,7 @@ INSERT INTO task_move_copies (
         syncStatus: uploaded.syncStatus,
         storageBlocked: uploaded.storageBlocked,
         deletePaused: uploaded.deletePaused,
+        writeRejection: uploaded.writeRejection,
         remoteCollectionId: submitted.remoteCollectionId,
       );
     }
@@ -1136,6 +1152,7 @@ LIMIT 1
         '''
 UPDATE tasks
 SET sync_status = ?, updated_at = ?, last_synced_at = NULL,
+    write_rejection = CASE WHEN sync_status = 'pendingDelete' THEN write_rejection END,
     storage_blocked = CASE WHEN sync_status = 'pendingDelete' THEN storage_blocked ELSE 0 END
 WHERE local_id = ?
 ''',
@@ -1270,7 +1287,7 @@ AND (collection_id = ? OR remote_collection_id = ?)
 UPDATE tasks SET local_id = ?, collection_id = ?, updated_at = ?,
   remote_uri = NULL, remote_collection_id = NULL, etag = NULL,
   last_synced_at = NULL, last_pushed_at_ms = NULL, sync_status = 'pendingCreate',
-  storage_blocked = 0
+  storage_blocked = 0, write_rejection = NULL
 WHERE local_id = ?
 ''',
             [draftId, target.collectionId, now, task.localId],
@@ -1344,7 +1361,7 @@ SELECT local_id, account_id, collection_id, remote_uri, uid, etag, title,
        reminder_at, recurrence_rule, priority,
        completed_at, created_at, updated_at, last_synced_at, manual_order,
        source_calendar_data, source_todo_index, sync_status, conflict_data, remote_collection_id, repeat_start_date, pending_repeat_start,
-       storage_blocked, delete_paused
+       storage_blocked, delete_paused, write_rejection
 FROM tasks
 WHERE collection_id IN ($placeholders)
    OR (sync_status != 'synced' AND remote_collection_id IN ($placeholders))
@@ -1499,6 +1516,7 @@ WHERE collection_id IN ($placeholders)
       _dateToTextOrNull(task.pendingRepeatStart),
       task.storageBlocked ? 1 : 0,
       task.deletePaused ? 1 : 0,
+      task.writeRejection?.name,
     ];
   }
 
@@ -1631,6 +1649,7 @@ LIMIT 1
         syncStatus: _taskSyncStatus(row['sync_status'] as String),
         storageBlocked: row['storage_blocked'] == 1,
         deletePaused: row['delete_paused'] == 1,
+        writeRejection: _writeRejections[row['write_rejection']],
       ),
       localTimeZoneId: database.localTimeZoneId,
     );

@@ -92,6 +92,7 @@ INSERT INTO tasks (
     previous.raw
       ..execute('ALTER TABLE tasks DROP COLUMN storage_blocked')
       ..execute('ALTER TABLE tasks DROP COLUMN delete_paused')
+      ..execute('ALTER TABLE tasks DROP COLUMN write_rejection')
       ..execute("UPDATE tasks SET sync_status = 'pendingDelete', etag = 'v1'");
     previous.close();
 
@@ -104,6 +105,7 @@ INSERT INTO tasks (
     expect(task.etag, 'v1');
     expect(task.storageBlocked, isFalse);
     expect(task.deletePaused, isFalse);
+    expect(task.writeRejection, isNull);
     expect(
       (await repository.loadTasks() as Success<List<Task>>).value,
       isEmpty,

@@ -29,6 +29,7 @@ import 'package:orlin_tasks/core/security/secure_credential_store.dart';
 import 'package:orlin_tasks/features/account_setup/application/account_setup_controller.dart';
 import 'package:orlin_tasks/features/account_setup/application/account_setup_state.dart';
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
+import 'package:orlin_tasks/features/account_setup/domain/caldav_credentials.dart';
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_models.dart';
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_service.dart';
 import 'package:orlin_tasks/features/tasks/application/repeat_start.dart';
@@ -1203,10 +1204,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         )) {
       return TaskSyncSummary.storageWarning;
     }
-    if (data.tasks.any(
-      (task) => task.deletePaused && enabled(task.accountId),
-    )) {
-      return TaskSyncSummary.deleteWarning;
+    for (final list in data.collections) {
+      if (list.metadataSyncStatus ==
+              TaskCollectionMetadataSyncStatus.writeRejected &&
+          enabled(list.accountId)) {
+        return TaskSyncSummary.listWarning(list.displayName);
+      }
+    }
+    for (final task in data.tasks) {
+      if (!enabled(task.accountId)) continue;
+      if (task.writeRejection case final rejection?) return rejection.message;
+      if (task.deletePaused) return TaskSyncSummary.deleteWarning;
     }
     return null;
   }
@@ -2569,7 +2577,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
       _log.info('Startup notification summary reconciliation completed');
     } on Object catch (error) {
-      _log.warning('Startup notification rehydration failed', error);
+      _log.warning(
+        'Startup notification rehydration failed type=${error.runtimeType}',
+      );
     }
   }
 
@@ -2721,7 +2731,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return result;
     }
 
-    _log.info('Renamed account account=${account.accountId}');
+    _log.info('Renamed account');
     ref.invalidate(configuredAccountsProvider);
     _invalidateHomeData();
     return const Success(null);
@@ -2749,6 +2759,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
     }
 
+    final problem = calDavCredentialError(username, password);
+    if (problem != null) return Failure(problem);
+
     final calDavService = ref.read(calDavDiscoveryServiceProvider);
     final validation = await calDavService.validateAccount(
       serverUrl: account.serverUrl,
@@ -2756,10 +2769,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       password: password,
     );
     if (validation case Failure(:final error)) {
-      _log.warning(
-        'Reconnect validation failed account=${account.accountId} '
-        'message=${error.message}',
-      );
+      _log.warning('Reconnect validation failed code=${error.code.name}');
       return Failure(error);
     }
 
@@ -2800,7 +2810,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return Failure(error);
     }
 
-    _log.info('Reconnect saved credentials account=${account.accountId}');
+    _log.info('Reconnect saved credentials');
     ref.invalidate(configuredAccountsProvider);
     _invalidateHomeData();
     await _syncNow(source: 'reconnect', accounts: [updatedAccount]);
@@ -2821,7 +2831,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return Failure(error);
     }
 
-    _log.info('Removed account account=${account.accountId}');
+    _log.info('Removed account');
     setState(() {
       _selectedListId = null;
       _selectedTaskId = null;
@@ -3043,10 +3053,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         ));
       } on Object catch (error) {
-        _log.severe(
-          'Sync failed with unexpected error account=${account.accountId}',
-          error,
-        );
+        _log.severe('Sync failed unexpectedly type=${error.runtimeType}');
         syncResults.add((
           account: account,
           result: Failure(
@@ -3091,10 +3098,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     try {
       result = await syncService.pushAccountChanges(account);
     } on Object catch (error) {
-      _log.severe(
-        'Push failed with unexpected error account=${account.accountId}',
-        error,
-      );
+      _log.severe('Push failed unexpectedly type=${error.runtimeType}');
       result = Failure(
         AppError(
           code: AppErrorCode.unknown,
@@ -3137,8 +3141,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           );
           _log.info(
-            'Account sync result account=${item.account.accountId} '
-            'name=${item.account.displayName} pushed=${summary.pushedChanges} '
+            'Account sync result pushed=${summary.pushedChanges} '
             'lists=${summary.refreshedLists} tasks=${summary.refreshedTasks} '
             'warnings=${summary.warnings.length}',
           );
@@ -3155,11 +3158,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               updatedAt: now,
             ),
           );
-          _log.warning(
-            'Account sync failed account=${item.account.accountId} '
-            'name=${item.account.displayName} code=${error.code.name} '
-            'message=${error.message}',
-          );
+          _log.warning('Account sync failed code=${error.code.name}');
       }
     }
 
@@ -3191,6 +3190,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (showSnackBar && !isPersistent) {
         _showTransientSyncFailureSnackBar(switch (firstErrorCode) {
           AppErrorCode.insufficientStorage ||
+          AppErrorCode.accessDenied ||
+          AppErrorCode.writeRejected ||
           AppErrorCode.localCacheError ||
           AppErrorCode.serverUnavailable => firstErrorMessage,
           AppErrorCode.taskCollectionNotFound =>
@@ -3210,7 +3211,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         queuedCount = queue.tasks.length + queue.collections.length;
         queueWarning ??= _queuedSyncWarning(queue);
       } on Object catch (error) {
-        _log.warning('Could not refresh queued sync count after sync', error);
+        _log.warning(
+          'Could not refresh queued sync count after sync '
+          'type=${error.runtimeType}',
+        );
       }
       if (!mounted) {
         return;
@@ -3229,7 +3233,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 isPersistent: false,
                 conflictsOnly:
                     queueWarning == null &&
-                    summaries.every((s) => s.rejected.isEmpty),
+                    summaries.every(
+                      (s) => s.rejected.isEmpty && s.rejectedListName == null,
+                    ),
                 lastSyncedAt: _lastSyncedAt,
               ),
             );
@@ -3406,6 +3412,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   String _syncWarningMessage(TaskSyncSummary summary) {
     if (summary.storageBlockedCount > 0) return TaskSyncSummary.storageWarning;
+    if (summary.rejectedListName case final name?) {
+      return TaskSyncSummary.listWarning(name);
+    }
     if (summary.warnings.isEmpty) {
       final first = summary.rejected.first;
       final more = summary.rejected.length - 1;
@@ -18158,12 +18167,14 @@ class _TaskRow extends StatelessWidget {
     } else if (_hasQueuedSyncChange(task.syncStatus) ||
         task.syncStatus == TaskSyncStatus.syncError) {
       final rejected =
-          task.storageBlocked || task.syncStatus == TaskSyncStatus.syncError;
-      final label = task.storageBlocked
-          ? TaskSyncSummary.storageWarning
-          : _isListMove(task)
-          ? (rejected ? 'Move could not sync' : 'Move waiting to sync')
-          : (rejected ? 'Changes could not sync' : 'Waiting to sync');
+          task.writePaused || task.syncStatus == TaskSyncStatus.syncError;
+      final label =
+          task.writeRejection?.message ??
+          (task.storageBlocked
+              ? TaskSyncSummary.storageWarning
+              : _isListMove(task)
+              ? (rejected ? 'Move could not sync' : 'Move waiting to sync')
+              : (rejected ? 'Changes could not sync' : 'Waiting to sync'));
       children.add(
         Tooltip(
           message: label,
@@ -18641,15 +18652,14 @@ class _TaskSyncRetryPanel extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Text(
-                task.storageBlocked
-                    ? TaskSyncSummary.storageWarning
-                    : _isListMove(task)
-                    ? 'This move could not sync. Check both lists before retrying.'
-                    : 'This task has changes that have not synced yet.',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: foreground,
-                  height: 1.45,
-                ),
+                task.writeRejection?.message ??
+                    (task.storageBlocked
+                        ? TaskSyncSummary.storageWarning
+                        : _isListMove(task)
+                        ? 'This move could not sync. Check both lists before retrying.'
+                        : 'This task has changes that have not synced yet.'),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: foreground, height: 1.45),
               ),
             ),
             const SizedBox(width: 12),
@@ -18874,7 +18884,7 @@ String _relativeSyncGlanceTime(DateTime? value) {
 }
 
 IconData _taskSyncStatusIcon(Task task) {
-  if (task.storageBlocked) return Symbols.error;
+  if (task.writePaused) return Symbols.error;
   return switch (task.syncStatus) {
     TaskSyncStatus.synced => Symbols.cloud_done,
     TaskSyncStatus.pendingCreate ||
@@ -20528,7 +20538,7 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                 onCompare: task.conflictDraft == null ? null : _compareVersions,
               ),
               const SizedBox(height: 18),
-            ] else if (task.storageBlocked ||
+            ] else if (task.writePaused ||
                 task.syncStatus == TaskSyncStatus.syncError) ...[
               _TaskSyncRetryPanel(
                 task: task,

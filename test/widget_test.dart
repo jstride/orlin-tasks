@@ -2206,7 +2206,7 @@ void main() {
     logStore.addRecord(
       LogRecord(
         Level.WARNING,
-        'REPORT caldav.example.com/tasks status=408 duration=1000ms',
+        'REPORT status=408 duration=1000ms',
         'caldav',
       ),
     );
@@ -2325,10 +2325,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('App logs'), findsOneWidget);
-    expect(
-      find.textContaining('REPORT caldav.example.com/tasks'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('REPORT status=408'), findsOneWidget);
     expect(find.textContaining('status=408'), findsOneWidget);
     expect(find.textContaining('duration=1000ms'), findsOneWidget);
 
@@ -3059,6 +3056,7 @@ void main() {
     WidgetTester tester, {
     required bool deleted,
     bool deletePaused = false,
+    WriteRejection? rejection,
   }) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1;
@@ -3066,6 +3064,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final home = await twoListCache();
     final now = DateTime.now();
+    final storageBlocked = !deletePaused && rejection == null;
     await SqliteTaskRepository(database: home.database).createTask(
       Task(
         localId: 'draft',
@@ -3080,11 +3079,12 @@ void main() {
         syncStatus: deleted
             ? TaskSyncStatus.pendingDelete
             : TaskSyncStatus.pendingUpdate,
-        storageBlocked: !deletePaused,
+        storageBlocked: storageBlocked,
         deletePaused: deletePaused,
+        writeRejection: rejection,
       ),
     );
-    final sync = _BlockedWriteSyncService(storageBlocked: !deletePaused);
+    final sync = _BlockedWriteSyncService(storageBlocked: storageBlocked);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -3144,6 +3144,26 @@ void main() {
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();
     expect(sync.requests, [false, true]);
+    expect(find.text('Synced.'), findsNothing);
+  });
+
+  testWidgets('a denied edit explains the refusal and offers Retry sync', (
+    tester,
+  ) async {
+    const reason = WriteRejection.permission;
+    final sync = await pumpBlockedTask(
+      tester,
+      deleted: false,
+      rejection: reason,
+    );
+    expect(find.byTooltip(reason.message), findsOneWidget);
+    await tester.tap(find.text('Blocked task'));
+    await tester.pumpAndSettle();
+    expect(find.text(reason.message), findsOneWidget);
+    await tester.tap(find.text('Retry sync'));
+    await tester.pumpAndSettle();
+    expect(sync.requests, [true]);
+    // An otherwise successful refresh cannot dismiss an unresolved refusal.
     expect(find.text('Synced.'), findsNothing);
   });
 
@@ -16430,6 +16450,12 @@ class _UnusedTaskRepository implements TaskRepository {
     required List<TaskCollection> collections,
     required List<Task> tasks,
   }) => _unused();
+
+  @override
+  Future<Result<void>> applyCollectionSyncStatus(
+    TaskCollection submitted,
+    TaskCollectionMetadataSyncStatus status,
+  ) => _unused();
 
   @override
   Future<Result<TaskCollection>> saveTaskCollection(
