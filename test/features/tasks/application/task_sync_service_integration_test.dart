@@ -217,6 +217,54 @@ void main() {
   );
 
   test(
+    'a stripped attachment survives review, restart and a conditional retry',
+    () async {
+      final fixture = await demoAccount();
+      const file = 'ATTACH;ENCODING=BASE64;VALUE=BINARY:AAEC';
+      fixture.remoteCollection.addTask(
+        objectName: 'example.ics',
+        calendarData: _vtodo(
+          uid: 'example',
+          summary: 'Example',
+          customProperties: [file],
+        ),
+      );
+      final repo = harness.taskRepository;
+      await harness.syncService.syncAccount(fixture.account);
+      final task = _singleTask(await repo.loadTasks());
+      await repo.updateTask(
+        task.copyWith(
+          title: 'Renamed',
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        ),
+      );
+      harness.server.normalizeUpload = (body) =>
+          body.replaceFirst('$file\r\n', '');
+      await harness.syncService.syncAccount(fixture.account);
+
+      final (reopened, sync) = harness.restartFromDisk();
+      await sync.syncAccount(fixture.account);
+      final review = _singleTask(await reopened.loadTasks());
+      expect(review.syncStatus, TaskSyncStatus.syncConflict);
+      expect(review.title, 'Renamed');
+      expect(review.sourceCalendarData, isNot(contains(file)));
+      expect(review.conflictDraft?.sourceCalendarData, contains(file));
+
+      harness.server.normalizeUpload = null;
+      await reopened.resolveTaskConflict(review, keepLocal: true);
+      await sync.syncAccount(fixture.account);
+      final saved = _singleTask(await reopened.loadTasks());
+      expect(saved.syncStatus, TaskSyncStatus.synced);
+      expect(saved.conflictDraft, isNull);
+      expect(saved.sourceCalendarData, contains(file));
+      expect(
+        fixture.remoteCollection.objects.values.single.calendarData,
+        contains(file),
+      );
+    },
+  );
+
+  test(
     'a server that strips recovered data leaves both copies for review',
     () async {
       final fixture = await demoAccount();

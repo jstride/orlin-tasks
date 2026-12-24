@@ -28,7 +28,8 @@ R20 following the [completion checks](#repeat-compatibility). Batch 2D
 covers C11 and C12. Batch 2E covers R09–R11 and R16. Batch 3A covers
 C13 and C14. Batch 3B covers C15 and C16. Batch 3C covers C17 and C18.
 Batch 4A covers C20, 4B covers R13, 4C covers R12, 4D covers C21,
-4E covers R15 and 4F covers R19. Phase 5 starts with C23.
+4E covers R15 and 4F covers R19. Batch 5A covers reading and preserving
+attachments. Batch 5B continues C23 with downloads and saving files.
 Run the remaining R20 device checks with E03–E07 in [verification](#verification).
 
 For each remaining change, reproduce the case in a regression test,
@@ -229,12 +230,19 @@ at the review baseline unless a different file is named.
       [RFC 6764 §§5–6](https://www.rfc-editor.org/rfc/rfc6764.html#section-5).
       **Verified** [Discovery tests][request] cover 301, 302, 303, 307 and 308,
       rejected origins, loops and the five-redirect limit.
-- [ ] **C23 · P2 — Support task attachments.** Orlin retains opaque `ATTACH`
-      lines. Test reading inline binary data and user-initiated downloads of
-      HTTP and HTTPS references. Preserve both on edit, never fetch on sync
-      and never forward account credentials to unrelated origins.
-      Lines 151–174, 1672–1738.
-      [CalDAV §8.5](https://www.rfc-editor.org/rfc/rfc4791.html#section-8.5).
+- [ ] **C23 · P2 — Support task attachments.**
+      [CalDAV §8.5](https://www.rfc-editor.org/rfc/rfc4791.html#section-8.5)
+      and [iCalendar §3.8.1.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.1.1).
+  - [x] **5A** Read [inline binary and linked files](../test/infrastructure/caldav/icalendar_attachments_test.dart)
+        from the selected VTODO. List files and preview small UTF-8 plain
+        text offline. Keep [repeated properties, alarms and exceptions][components]
+        through edits. Detect attachments missing from a [verification GET][etag]
+        and retain the [local copy for review after restart][sync].
+  - [ ] **5B** Let the user save inline files and explicitly download HTTP
+        and HTTPS references. Never fetch during sync, list display or
+        preview. Bound transfers, handle cancellation and unsafe filenames,
+        and test redirects and cross-origin credential isolation. Verify
+        the save flow on each supported platform.
 
 ## Data-loss and interoperability
 
@@ -559,6 +567,34 @@ task names, URLs or credentials. The competing-edit case remains open.
 - [ ] At each phase boundary run `flutter analyze` and `flutter test`. Update
       the [architecture notes](../docs/ARCHITECTURE.md#caldav-serialization-rules)
       as behaviour changes and record which live checks remain outstanding.
+
+### Task attachments
+
+**Batch 5A · 24 December 2026** — `flutter analyze --no-pub` found no
+issues. `flutter test --no-pub` passed 1,089 tests and skipped the opt-in
+live CalDAV test. Local checks included the G01 fixture, phone and desktop
+layouts, malformed files, repeated properties, and restoring a missing
+attachment after a restart.
+
+- [x] Import [G01](../test/fixtures/phase5a-attachments.ics) once into a
+      disposable CalDAV task list using Betterbird. Check the stored task
+      still has three `ATTACH` properties if the importing client rewrites it.
+      Sync Orlin, disconnect and open **G01 Attachment check → Attachments**.
+      Expect **3 files**. Preview **Notes.txt** to see “Orlin can read this
+      offline.” Check that **Sample.bin** shows 3 bytes. The link should
+      show only `files.example.invalid`. It deliberately has no live target.
+- [x] Rename G01 offline, restart the existing build, reconnect and sync
+      twice. Confirm a single renamed task with the same three attachments
+      in Orlin and check the stored calendar object.
+
+On 24 December 2026, Betterbird's editor showed only the link before and
+after the rename. Orlin displayed all three files and previewed the text.
+Read-only checks of both local caches found one **G01 Renamed** task each.
+Both inline payloads and the full link matched the fixture exactly in both
+caches. Orlin reported the task as synced with no conflict.
+
+For 5B, verify that sync, list display and preview make no requests to the
+attachment host. The G01 manual check did not include a network capture.
 
 ### Repeat compatibility
 

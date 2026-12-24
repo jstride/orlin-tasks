@@ -2,8 +2,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_attachment.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_attachments.dart';
 import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
+
+// Only parse the open task or a copy under review. Release inline data when
+// the user closes the pane.
+final taskAttachmentsProvider = Provider.autoDispose
+    .family<List<TaskAttachment>, Task>(
+      (ref, task) => readTaskAttachments(task),
+    );
+
+final restoresDraftCalendarProvider = Provider.autoDispose.family<bool, Task>((
+  ref,
+  server,
+) {
+  final draft = server.conflictDraft;
+  return draft != null && restoresDraftCalendar(server, draft);
+});
 
 final configuredAccountProvider = FutureProvider<Result<CalDavAccount?>>((
   ref,

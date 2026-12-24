@@ -78,6 +78,26 @@ void main() {
     );
   });
 
+  test('matches refolded files but detects changed or missing copies', () {
+    const a = 'ATTACH:https://files.example.test/first\r\n';
+    const b = 'ATTACH;VALUE=BINARY;ENCODING=BASE64:AAEC\r\n';
+    Task withFiles(Task task, String lines) => task.copyWith(
+      sourceCalendarData: data.replaceFirst('END:VTODO', '${lines}END:VTODO'),
+    );
+    final pending = withFiles(draft, '$a$b$a');
+    final refolded = b.replaceFirst('AAEC', 'AA\r\n EC');
+    expect(
+      serverHasTaskUpdate(withFiles(server, '$refolded$a$a'), pending),
+      isTrue,
+    );
+    final stripped = withFiles(server, '$b$a');
+    expect(serverHasTaskUpdate(stripped, pending), isFalse);
+    expect(restoresDraftCalendar(stripped, pending), isTrue);
+    final changed = withFiles(server, '$a$b${a.replaceFirst('first', 'new')}');
+    expect(serverHasTaskUpdate(changed, pending), isFalse);
+    expect(restoresDraftCalendar(changed, pending), isFalse);
+  });
+
   test('requires the same resource, operation and all editable fields', () {
     for (final (reason, edit) in [
       ('create', draft.copyWith(syncStatus: TaskSyncStatus.pendingCreate)),

@@ -872,9 +872,7 @@ INSERT INTO task_move_copies (
     );
     // A recovered create brings its own calendar. The server may have
     // stripped alarms or extensions even when the visible fields agree.
-    if (draft.sourceCalendarData != null &&
-        (draft.syncStatus == TaskSyncStatus.pendingCreate ||
-            serverDroppedCalendarDetails(current, draft))) {
+    if (restoresDraftCalendar(current, draft)) {
       return edit.copyWith(
         sourceCalendarData: draft.sourceCalendarData,
         sourceTodoIndex: draft.sourceTodoIndex,

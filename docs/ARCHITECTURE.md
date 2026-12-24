@@ -1176,6 +1176,24 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   time zones, and other VTODOs. Reminder edits target only the selected
   DISPLAY alarm. Other alarms keep their original data except for trigger
   changes required when their date anchor disappears.
+- **Read attachments from the selected task.** The auto-disposed
+  `taskAttachmentsProvider` uses the cached calendar and the same component
+  index and UID checks as conflict matching. Only direct `ATTACH` properties
+  belong to this task. The original lines remain in the calendar, including
+  duplicates and unsupported values. There is no second file store or schema
+  change. The [reader](../lib/infrastructure/caldav/icalendar_attachments.dart)
+  validates Base64 and decodes inline files on request. Only UTF-8
+  `text/plain` up to 32 KiB can be previewed. The viewer renders selectable
+  text without interpreting markup. External HTTP(S) links expose only
+  their host to the viewer. No HTTP client, credentials or OS file handler
+  participates in this read path.
+- **Check each attachment on write verification.** A verification GET or
+  matching conflict must retain each unfolded attachment line as many times
+  as it appeared. Reordering and refolding are harmless. A missing or
+  changed line keeps the draft available for review. A metadata rewrite
+  can also trigger review because the comparison is deliberately exact.
+  The comparison dialog uses the repository's rule for selecting the
+  source calendar on **Keep my changes**.
 - **Lines fold on whole characters, at 75 octets** (§3.1). Folding by UTF-16
   units can split an emoji and corrupt the title.
 - **`SEQUENCE` is not changed.** RFC 5545 §3.8.7.4 ties it to an organizer

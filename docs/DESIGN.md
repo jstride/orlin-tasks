@@ -2116,6 +2116,14 @@ list, a user list, search.
   row** (task detail never has one). Below it: **12dp between the metadata
   tiles**, **16dp before the notes**, and the notes card sits on the tiles' **18dp
   text inset** so the glyphs and the notes label share one edge.
+- **Attachments appear only when present.** After Priority, use the same
+  metadata tile with `attach_file`, the label **Attachments** and a file count.
+  Open the shared dialog or compact sheet with the task title, a scrolling
+  file list and a pinned **Close**. Show the file name or a numbered fallback.
+  For linked files show only the host. Keep text previews collapsed until
+  **Preview text** is activated. **Hide preview** collapses the text again.
+  In **Compare versions**, let users inspect each copy's files and state
+  which attachments **Keep my changes** will use.
 - **The content behind re-fits; it is never occluded.** The drawer's width is
   subtracted from the pane's available width, and everything behind it re-lays out
   against that **effective width** using the **same rules it already applies to a

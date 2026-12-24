@@ -534,6 +534,40 @@ END:VCALENDAR</c:calendar-data>
   );
 
   test(
+    'a verification GET dropping one attachment triggers review',
+    () async {
+      const binary = 'ATTACH;ENCODING=BASE64;VALUE=BINARY:SGVsbG8=\r\n';
+      const link = 'ATTACH:https://files.example.test/plan.txt\r\n';
+      const attachments = '$binary$link$binary';
+      final task = edit.copyWith(
+        sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+          'END:VTODO',
+          '${attachments}END:VTODO',
+        ),
+      );
+      for (final (tag, dropped) in [(null, binary), ('W/"weak"', link)]) {
+        requests.clear();
+        respond = (request) {
+          if (request.method == 'PUT') {
+            return http.Response('', 204, headers: {'etag': ?tag});
+          }
+          final stored = requests.first.body.replaceFirst(dropped, '');
+          return http.Response.bytes(
+            utf8.encode(stored),
+            200,
+            headers: {'etag': '"canonical"'},
+          );
+        };
+        final result = await update(task);
+        expect(requests.map((r) => r.method), ['PUT', 'GET']);
+        expect(requests.map((r) => r.url), everyElement(task.remoteUri));
+        expect(requests.first.body, contains(attachments));
+        expect((result as Failure<Task>).error.code, AppErrorCode.syncConflict);
+      }
+    },
+  );
+
+  test(
     'a concurrent edit or different UID after PUT triggers review',
     () async {
       for (final (original, changedLine) in [

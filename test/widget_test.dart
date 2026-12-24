@@ -3281,6 +3281,8 @@ void main() {
     final server = draft.copyWith(
       collectionId: 'Inbox',
       title: 'Move pending',
+      sourceCalendarData: 'BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:move\n'
+          'ATTACH:https://files.example.test/private\nEND:VTODO\nEND:VCALENDAR',
       status: TaskStatus.failed,
       clearRecurrenceRule: true,
       syncStatus: TaskSyncStatus.syncConflict,
@@ -3332,6 +3334,17 @@ void main() {
     ).formatShortDate(startDate);
     expect(find.text('Starts $start'), findsOneWidget);
     expect(find.text('Keep my changes'), findsOneWidget);
+    expect(find.text('No attachments'), findsOneWidget);
+    expect(
+      find.text('Keeping your changes uses the server’s attachments.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Attachments · 1 file'));
+    await tester.pumpAndSettle();
+    expect(find.text('Linked file · files.example.test'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Decide later'), findsOneWidget);
   });
 
   testWidgets('task rows and detail show conflict review state', (
@@ -15128,6 +15141,7 @@ void main() {
       double textScale = 1,
       int taskCount = 0,
       DateTime? reminderAt,
+      String? firstTaskCalendar,
       SecureCredentialStore? credentials,
     }) async {
       tester.view.physicalSize = Size(width, height);
@@ -15166,6 +15180,7 @@ void main() {
                 accountId: account.accountId,
                 collectionId: 'collection-review',
                 uid: 'review-task-$index@example.com',
+                sourceCalendarData: index == 0 ? firstTaskCalendar : null,
                 title: 'Review task ${index + 1}',
                 status: TaskStatus.needsAction,
                 dueAt: index == 0 && reminderAt != null ? null : dueAt,
@@ -15827,6 +15842,57 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+
+    for (final width in [393.0, 1280.0]) {
+      testWidgets('task attachments stay local and readable at $width', (
+        tester,
+      ) async {
+        await pumpHome(
+          tester,
+          width: width,
+          textScale: 1.3,
+          taskCount: 2,
+          firstTaskCalendar: 'BEGIN:VCALENDAR\nBEGIN:VTODO\n'
+              'UID:review-task-0@example.com\n'
+              'ATTACH;FILENAME=Notes.txt;FMTTYPE=text/plain;VALUE=BINARY;'
+              'ENCODING=BASE64:SGVsbG8=\n'
+              'ATTACH:https://files.example.test/private?secret=123\n'
+              'END:VTODO\nEND:VCALENDAR',
+        );
+        await tester.tap(find.text('Review task 1'));
+        await tester.pumpAndSettle();
+        expect(find.text('2 files'), findsOneWidget);
+        final tile = find.text('Attachments');
+        await tester.ensureVisible(tile);
+        await tester.pumpAndSettle();
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('picker-sheet')),
+          width == 393 ? findsOneWidget : findsNothing,
+        );
+        expect(find.text('Notes.txt'), findsOneWidget);
+        expect(find.text('Linked file · files.example.test'), findsOneWidget);
+        expect(find.textContaining('secret'), findsNothing);
+        expect(find.text('Hello'), findsNothing);
+        await tester.tap(find.text('Preview text'));
+        await tester.pumpAndSettle();
+        expect(find.text('Hello'), findsOneWidget);
+        await tester.tap(find.text('Hide preview'));
+        await tester.pumpAndSettle();
+        expect(find.text('Hello'), findsNothing);
+        await tester.tap(find.widgetWithText(TextButton, 'Close'));
+        await tester.pumpAndSettle();
+        expect(find.text('Notes.txt'), findsNothing);
+        expect(find.text('2 files'), findsOneWidget);
+        if (width == 1280) {
+          await tester.tap(find.text('Review task 2'));
+          await tester.pumpAndSettle();
+          expect(find.text('Attachments'), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     Future<void> openSchedule(WidgetTester tester) async {
       await tester.tap(find.text('Review task 1'));

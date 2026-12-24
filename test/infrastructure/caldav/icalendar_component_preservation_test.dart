@@ -224,6 +224,52 @@ END:VTODO''');
     expect('DESCRIPTION'.allMatches(body), hasLength(1));
   });
 
+  test(
+    'a rename preserves folded attachments in their original components',
+    () async {
+      const binary =
+          'ATTACH;VALUE=BINARY;ENCODING=BASE64;FMTTYPE=text/plain:'
+          'VGhlIHF1aWNrIGJyb3duIGZveA==';
+      const link =
+          'ATTACH;FILENAME="Plan: notes; draft.txt";FMTTYPE=text/plain:'
+          'https://files.example.test/plan%20notes.txt?a=1&b=2';
+      const audio = '''BEGIN:VALARM
+ACTION:AUDIO
+TRIGGER:-PT5M
+ATTACH;FMTTYPE=audio/basic:cid:chime
+END:VALARM''';
+      final override = _firstOverride.replaceFirst(
+        'BEGIN:VALARM',
+        'ATTACH:https://files.example.test/moved.txt\nBEGIN:VALARM',
+      );
+      final master = _master.replaceFirst(
+        _alarm,
+        '${foldContentLine(binary)}\n${foldContentLine(link)}\n$_alarm\n$audio',
+      );
+
+      void checkAttachments(Task task) {
+        expect(task.title, 'Edited');
+        expect(task.sourceTodoIndex, 1);
+        final source = SourceCalendarParts.parse(
+          task.sourceCalendarData,
+          todoIndex: task.sourceTodoIndex,
+        );
+        expect(source.properties.where((line) => line.startsWith('ATTACH')), [
+          binary,
+          link,
+        ]);
+        expect(source.todosBefore.join('\n'), override);
+        expect(source.children, [_alarm.split('\n'), audio.split('\n')]);
+      }
+
+      await _editTitle(
+        '$override\n$master',
+        checkSaved: checkAttachments,
+        checkReloaded: checkAttachments,
+      );
+    },
+  );
+
   test('a rename queued by an older parser keeps the valid ALTREP', () async {
     final (:body, task: _) = await _editTitle(
       withNotes(description),

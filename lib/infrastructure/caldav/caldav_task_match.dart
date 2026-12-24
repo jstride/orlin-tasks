@@ -13,6 +13,13 @@ import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
 bool serverHasTaskUpdate(Task server, Task draft) =>
     _matchesUpdate(server, draft, checkExtras: true);
 
+/// The comparison dialog must describe the same source (including its
+/// attachments) that "Keep my changes" will use for the next upload.
+bool restoresDraftCalendar(Task server, Task draft) =>
+    draft.sourceCalendarData != null &&
+    (draft.syncStatus == TaskSyncStatus.pendingCreate ||
+        serverDroppedCalendarDetails(server, draft));
+
 /// Only restore the original calendar on an explicit local choice when
 /// the remote copy lost details and didn't add any of its own. Moves and
 /// ordinary competing edits must still rebase on the newest server source.
@@ -107,6 +114,7 @@ bool _retainsExtras(
       final name = parseContentLine(line)?.name;
       if (name != null &&
           (name.startsWith('X-') ||
+              name == 'ATTACH' ||
               name == 'EXDATE' ||
               name == 'RDATE' ||
               (name == 'DURATION' && task.dueAt == null))) {
@@ -319,24 +327,11 @@ bool _matchesHistory(SourceCalendarParts source, Task server, Task draft) {
           server.createdAt.millisecondsSinceEpoch ~/ 1000;
 }
 
-SourceCalendarParts _source(Task task) {
-  final source = SourceCalendarParts.parse(
-    task.sourceCalendarData,
-    todoIndex: task.sourceTodoIndex,
-  );
-  if (task.sourceTodoIndex == null &&
-      (source.todosBefore.isNotEmpty || source.todosAfter.isNotEmpty)) {
-    throw const FormatException('Ambiguous VTODO identity.');
-  }
-  final fields = source.properties
-      .map(parseContentLine)
-      .whereType<ICalContentLine>();
-  final uid = fields.where((field) => field.name == 'UID').singleOrNull;
-  if (uid == null || uid.value != task.uid) {
-    throw const FormatException('Ambiguous VTODO identity.');
-  }
-  return source;
-}
+SourceCalendarParts _source(Task task) => SourceCalendarParts.identified(
+  task.sourceCalendarData,
+  todoIndex: task.sourceTodoIndex,
+  uid: task.uid,
+);
 
 String? _recurrenceId(SourceCalendarParts source) {
   final ids = source.properties

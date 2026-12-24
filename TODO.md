@@ -20,8 +20,10 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 - [ ] Work through the [CalDAV compliance checklist](TODO/CALDAV-COMPLIANCE.md).
       Phase 1 and Batches 2A–2E, 3A–3C and 4A–4F passed local checks.
       Phase 4 covers safe retries, server errors, authentication, calendar
-      homes and log privacy. Phase 5 covers attachments (C23), start dates
-      (R17) and client checks (R18).
+      homes and log privacy. Phase 5A adds a read-only attachment list,
+      offline text previews and checks for missing attachments on upload.
+      Next are user-initiated downloads and saving files (C23), start
+      dates (R17) and client checks (R18).
       The [combined device checks](TODO/CALDAV-COMPLIANCE.md#repeat-compatibility)
       still include the D02 date discrepancy in Reminders and E03–E07.
 

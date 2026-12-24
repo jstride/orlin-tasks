@@ -68,15 +68,23 @@ String _decodeICalendarParameter(String value) => value.replaceAllMapped(
 List<String> unfoldContentLines(String data) {
   final rawLines = _normalizeNewlines(data).split('\n');
   final lines = <String>[];
+  // An inline attachment can span thousands of physical lines. Append
+  // fragments once instead of copying the entire prefix on every fold.
+  StringBuffer? folded;
   for (final rawLine in rawLines) {
     if (rawLine.startsWith(' ') || rawLine.startsWith('\t')) {
       if (lines.isNotEmpty) {
-        lines[lines.length - 1] = '${lines.last}${rawLine.substring(1)}';
+        (folded ??= StringBuffer(lines.last)).write(rawLine.substring(1));
       }
       continue;
     }
+    if (folded != null) {
+      lines.last = folded.toString();
+      folded = null;
+    }
     lines.add(rawLine);
   }
+  if (folded != null) lines.last = folded.toString();
   return lines;
 }
 
@@ -86,19 +94,23 @@ List<String> unfoldContentLines(String data) {
 /// title becomes U+FFFD).
 String foldContentLine(String line) {
   const maxOctets = 75;
-  if (utf8.encode(line).length <= maxOctets) {
+  if (line.length <= maxOctets && utf8.encode(line).length <= maxOctets) {
     return line;
   }
   final buffer = StringBuffer();
   var octets = 0;
   for (final rune in line.runes) {
-    final character = String.fromCharCode(rune);
-    final width = utf8.encode(character).length;
+    final width = switch (rune) {
+      <= 0x7f => 1,
+      <= 0x7ff => 2,
+      <= 0xffff => 3,
+      _ => 4,
+    };
     if (octets + width > maxOctets) {
       buffer.write('\r\n ');
       octets = 1; // the leading space counts
     }
-    buffer.write(character);
+    buffer.writeCharCode(rune);
     octets += width;
   }
   return buffer.toString();
@@ -532,6 +544,28 @@ class SourceCalendarParts {
     required this.reminderChildIndex,
   });
 
+  /// A cached task must identify its component before we display attachments
+  /// or compare the user's pending changes with a server copy.
+  factory SourceCalendarParts.identified(
+    String? data, {
+    required int? todoIndex,
+    required String uid,
+  }) {
+    final source = SourceCalendarParts.parse(data, todoIndex: todoIndex);
+    if (todoIndex == null &&
+        (source.todosBefore.isNotEmpty || source.todosAfter.isNotEmpty)) {
+      throw const FormatException('Ambiguous VTODO identity.');
+    }
+    final identity = source.properties
+        .map(parseContentLine)
+        .where((field) => field?.name == 'UID')
+        .singleOrNull;
+    if (uid.trim().isEmpty || identity?.value != uid) {
+      throw const FormatException('Ambiguous VTODO identity.');
+    }
+    return source;
+  }
+
   /// Select the master (or first override) on a fresh read. When updating
   /// a cached copy, retain the exact component originally selected.
   factory SourceCalendarParts.parse(String? calendarData, {int? todoIndex}) {
@@ -733,8 +767,9 @@ class _CalendarComponent {
 
   Iterable<String> propertyLines(String name) sync* {
     for (final line in properties) {
-      final upper = line.toUpperCase();
-      if (upper.startsWith('$name:') || upper.startsWith('$name;')) {
+      if (line.length > name.length &&
+          (line[name.length] == ':' || line[name.length] == ';') &&
+          line.substring(0, name.length).toUpperCase() == name) {
         yield line;
       }
     }
@@ -744,13 +779,19 @@ class _CalendarComponent {
     final roots = <_CalendarComponent>[];
     final stack = <_CalendarComponent>[];
     for (final (index, line) in lines.indexed) {
-      final upper = line.toUpperCase();
-      if (upper.startsWith('BEGIN:')) {
-        final component = _CalendarComponent(upper.substring(6), index);
+      // Avoid uppercasing entire binary attachment values.
+      final prefix = (line.length > 6 ? line.substring(0, 6) : line)
+          .toUpperCase();
+      if (prefix == 'BEGIN:') {
+        final component = _CalendarComponent(
+          line.substring(6).toUpperCase(),
+          index,
+        );
         (stack.isEmpty ? roots : stack.last.children).add(component);
         stack.add(component);
-      } else if (upper.startsWith('END:')) {
-        if (stack.isEmpty || stack.last.name != upper.substring(4)) {
+      } else if (prefix.startsWith('END:')) {
+        final name = line.substring(4).toUpperCase();
+        if (stack.isEmpty || stack.last.name != name) {
           throw const FormatException('Mismatched iCalendar component.');
         }
         stack.removeLast()._end = index + 1;

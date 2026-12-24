@@ -17,6 +17,7 @@ import 'package:orlin_tasks/app/settings/today_view_preferences.dart';
 import 'package:orlin_tasks/app/startup/quick_add_due_chip.dart';
 import 'package:orlin_tasks/app/startup/quick_add_interpreter.dart';
 import 'package:orlin_tasks/app/startup/startup_providers.dart';
+import 'package:orlin_tasks/app/startup/task_attachment_list.dart';
 import 'package:orlin_tasks/app/startup/today_grouping.dart';
 import 'package:orlin_tasks/app/theme/app_theme.dart';
 import 'package:orlin_tasks/app/theme/task_collection_colors.dart';
@@ -38,6 +39,7 @@ import 'package:orlin_tasks/features/tasks/application/task_list_removal_service
 import 'package:orlin_tasks/features/tasks/application/task_sync_service.dart';
 import 'package:orlin_tasks/features/tasks/domain/quick_add_parser.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_attachment.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_identity.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_reminder.dart';
@@ -18404,6 +18406,42 @@ class _TodayHeaderSummary extends StatelessWidget {
   }
 }
 
+String _attachmentCount(int count) => count == 1 ? '1 file' : '$count files';
+
+Future<void> _showAttachments(
+  BuildContext context,
+  String taskTitle,
+  List<TaskAttachment> attachments,
+) => _showPickerSurface<void>(
+  context: context,
+  builder: (context) => _PickerSurface(
+    maxWidth: 500,
+    actions: Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Close'),
+      ),
+    ),
+    child: Padding(
+      padding: _pickerContentPadding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _PickerHeader(
+            icon: Symbols.attach_file,
+            title: 'Attachments',
+            subtitle: taskTitle,
+          ),
+          const SizedBox(height: 16),
+          TaskAttachmentList(attachments: attachments),
+        ],
+      ),
+    ),
+  ),
+);
+
 Future<void> _compareTaskVersions({
   required BuildContext context,
   required WidgetRef ref,
@@ -18417,6 +18455,13 @@ Future<void> _compareTaskVersions({
   final recovering = draft.syncStatus == TaskSyncStatus.pendingCreate &&
       draft.sourceCalendarData != null;
   final moving = !deleting && draft.collectionId != server.collectionId;
+  final serverFiles = ref.read(taskAttachmentsProvider(server));
+  final draftFiles = deleting
+      ? const <TaskAttachment>[]
+      : ref.read(taskAttachmentsProvider(draft));
+  final showFiles = serverFiles.isNotEmpty || draftFiles.isNotEmpty;
+  final restoreFiles =
+      showFiles && ref.read(restoresDraftCalendarProvider(server));
   final repository = await ref.read(taskRepositoryProvider.future);
   final listNames = <String, String>{};
   if (moving) {
@@ -18429,7 +18474,11 @@ Future<void> _compareTaskVersions({
   }
   if (!context.mounted) return;
 
-  Widget versionSummary(String label, Task version) {
+  Widget versionSummary(
+    String label,
+    Task version,
+    List<TaskAttachment> files,
+  ) {
     final status = switch (version.status) {
       TaskStatus.needsAction => 'Open',
       TaskStatus.completed => 'Completed',
@@ -18458,6 +18507,14 @@ Future<void> _compareTaskVersions({
           Text(_taskRecurrenceText(version, dateTimeFormatter)),
         if (version.repeatStartDate case final start?)
           Text('Starts ${dateTimeFormatter.formatRepeatDate(start)}'),
+        if (files.isNotEmpty)
+          TextButton.icon(
+            onPressed: () => _showAttachments(context, version.title, files),
+            icon: const Icon(Symbols.attach_file),
+            label: Text('Attachments · ${_attachmentCount(files.length)}'),
+          )
+        else if (showFiles)
+          const Text('No attachments'),
       ],
     );
   }
@@ -18470,14 +18527,14 @@ Future<void> _compareTaskVersions({
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          versionSummary('Server copy', server),
+          versionSummary('Server copy', server, serverFiles),
           const Divider(height: 32),
           if (deleting)
             const Text(
               'You asked to delete this task before it changed on the server.',
             )
           else
-            versionSummary('Your changes', draft),
+            versionSummary('Your changes', draft, draftFiles),
           const SizedBox(height: 16),
           Text(
             deleting
@@ -18490,6 +18547,12 @@ Future<void> _compareTaskVersions({
                       'will replace the server copy on the next sync.'
                 : 'Your changes will replace the server copy on the next sync.',
           ),
+          if (showFiles && !deleting)
+            Text(
+              restoreFiles
+                  ? 'Keeping your changes uses the files saved on this device.'
+                  : 'Keeping your changes uses the server’s attachments.',
+            ),
         ],
       ),
       actions: [
@@ -20342,13 +20405,14 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
 
   @override
   Widget build(BuildContext context) {
+    final attachments = ref.watch(taskAttachmentsProvider(task));
     return AnimatedBuilder(
       animation: widget.completionViewState,
-      builder: (context, _) => _buildDetail(context),
+      builder: (context, _) => _buildDetail(context, attachments),
     );
   }
 
-  Widget _buildDetail(BuildContext context) {
+  Widget _buildDetail(BuildContext context, List<TaskAttachment> attachments) {
     final colorScheme = Theme.of(context).colorScheme;
     final bulkSelectionScope = _BulkSelectionScope.maybeOf(context);
     final orlinColors = _orlinColorsFor(context);
@@ -20627,6 +20691,21 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                     widget.onEditPriority();
                   },
                 ),
+                if (attachments.isNotEmpty)
+                  _TaskDetailInfoCardData(
+                    icon: Symbols.attach_file,
+                    label: 'Attachments',
+                    value: _attachmentCount(attachments.length),
+                    onPressed: () async {
+                      final selected = task.localId;
+                      await _commitInlineEdits();
+                      if (!context.mounted || task.localId != selected) return;
+                      final files = ref.read(taskAttachmentsProvider(task));
+                      if (files.isNotEmpty) {
+                        await _showAttachments(context, task.title, files);
+                      }
+                    },
+                  ),
               ],
             ),
             // 12 between the tiles, 16 before the notes (the DS detail rhythm).
