@@ -12854,8 +12854,9 @@ void main() {
     >
     pumpReminderHome(
       WidgetTester tester, {
-      required DateTime due,
+      required DateTime? due,
       required DateTime? reminder,
+      String? calendar,
     }) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1;
@@ -12897,6 +12898,7 @@ void main() {
             status: TaskStatus.needsAction,
             dueAt: due,
             reminderAt: reminder,
+            sourceCalendarData: calendar,
             createdAt: now,
             updatedAt: now,
             syncStatus: TaskSyncStatus.synced,
@@ -13108,6 +13110,36 @@ void main() {
         expect(restored.reminderAt, reminder);
       },
     );
+
+    testWidgets('Schedule protects an imported duration changed during an edit', (
+      tester,
+    ) async {
+      const calendar = 'BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:task-1@example.com\n'
+          'DTSTART;VALUE=DATE:20400112\nDURATION:P1D\nEND:VTODO\nEND:VCALENDAR';
+      final home = await pumpReminderHome(
+        tester,
+        due: null,
+        reminder: null,
+        calendar: calendar,
+      );
+      await tapInfoCard(tester, 'Due (from duration)');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('schedule-day-20')));
+      await tester.pumpAndSettle();
+
+      final task = await loadTask(home.tasks);
+      final changed = calendar.replaceFirst('P1D', 'P2D');
+      await home.tasks.updateTask(task.copyWith(sourceCalendarData: changed));
+      await tester.tap(find.widgetWithText(FilledButton, 'Save').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('The schedule changed. Open the task to review it.'),
+        findsOneWidget,
+      );
+      final saved = await loadTask(home.tasks);
+      expect(saved.sourceCalendarData, changed);
+      expect(saved.dueAt, isNull);
+    });
 
     testWidgets('Clear date protects a newly synced reminder', (tester) async {
       final home = await pumpReminderHome(tester, due: due, reminder: null);
@@ -15844,6 +15876,46 @@ void main() {
     });
 
     for (final width in [393.0, 1280.0]) {
+      for (final hasDuration in [false, true]) {
+        testWidgets('imported start, duration $hasDuration at $width', (
+          tester,
+        ) async {
+          final now = DateTime.now();
+          final day = now.toIso8601String().substring(0, 10).replaceAll('-', '');
+          final duration = hasDuration ? 'DURATION:P1D\n' : '';
+          await pumpHome(
+            tester,
+            width: width,
+            textScale: 1.3,
+            taskCount: 1,
+            reminderAt: now.toUtc(),
+            firstTaskCalendar: 'BEGIN:VCALENDAR\nBEGIN:VTODO\n'
+                'UID:review-task-0@example.com\n'
+                'DTSTART;VALUE=DATE:$day\n'
+                '${duration}END:VTODO\nEND:VCALENDAR',
+          );
+          await tester.tap(find.text('Review task 1'));
+          await tester.pumpAndSettle();
+          expect(find.textContaining('Starts Today'), findsOneWidget);
+          if (hasDuration) {
+            expect(find.text('Due (from duration)'), findsOneWidget);
+            expect(find.text('Tomorrow'), findsOneWidget);
+            expect(find.textContaining('replaces the duration'), findsOneWidget);
+            await tester.tap(find.text('Due (from duration)'));
+            await tester.pumpAndSettle();
+            expect(find.text('Clear date'), findsNothing);
+            await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+            await tester.pumpAndSettle();
+            expect(find.text('Due (from duration)'), findsOneWidget);
+            expect(find.text('Tomorrow'), findsOneWidget);
+          } else {
+            expect(find.text('Due'), findsOneWidget);
+            expect(find.textContaining('replaces the duration'), findsNothing);
+          }
+          expect(tester.takeException(), isNull);
+        });
+      }
+
       testWidgets('task attachments stay local and readable at $width', (
         tester,
       ) async {

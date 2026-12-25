@@ -2021,15 +2021,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     Task task, {
     required AppDateTimeFormatter dateTimeFormatter,
   }) async {
+    final schedule = ref.read(importedTaskScheduleProvider(task));
+    final end = schedule?.derivedDue;
     final result = await _showPickerSurface<_ScheduleChoice>(
       context: context,
       builder: (context) => _SchedulePickerDialog(
         title: 'Schedule',
         taskTitle: task.title,
-        initialValue: task.dueAt,
-        initialIsDateOnly: task.dueIsDateOnly,
+        initialValue: task.dueAt ?? end,
+        initialIsDateOnly: end == null ? task.dueIsDateOnly : schedule!.dateOnly,
         allowDateOnly: true,
-        allowClear: true,
+        allowClear: end == null,
         dateTimeFormatter: dateTimeFormatter,
       ),
     );
@@ -2037,6 +2039,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
 
+    // Save without changing the minute shown in the picker must preserve
+    // the original duration, including seconds the picker cannot display.
+    if (end != null &&
+        result.dateOnly == schedule!.dateOnly &&
+        result.dueAt == end.copyWith(second: 0, millisecond: 0, microsecond: 0)) {
+      return;
+    }
     if (result.dueAt == null) {
       if (task.dueAt == null) return;
       if (task.recurrenceRule != null) {
@@ -2063,6 +2072,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             wasOnToday &&
             !_taskBelongsOnToday(savedTask, today, dateTimeFormatter);
         if (!leftToday && !reminderMoved) {
+          return;
+        }
+        if (end != null) {
+          // Undo can only restore editable fields. A completed PUT has
+          // already replaced the imported duration with a deadline.
+          _showPlainSnackBar(context, 'Due date set. Duration replaced.');
           return;
         }
         _showDueChangedSnackBar(
@@ -2296,6 +2311,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }) async {
     final repository = await ref.read(taskRepositoryProvider.future);
     final latestTask = await _latestTaskSnapshot(repository, task.localId);
+    if (!mounted) return;
     // A delayed edit or Schedule Undo must never recreate a deleted task.
     if (latestTask == null) {
       _showQuickTaskError('Could not find this task. Check your list.');
@@ -2307,6 +2323,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         (latestTask.recurrenceRule != expectedSchedule.recurrenceRule ||
             latestTask.dueAt != expectedSchedule.dueAt ||
             latestTask.dueIsDateOnly != expectedSchedule.dueIsDateOnly ||
+            ref.read(importedTaskScheduleProvider(latestTask)) !=
+                ref.read(importedTaskScheduleProvider(expectedSchedule)) ||
             (writesReminder &&
                 latestTask.reminderAt != expectedSchedule.reminderAt) ||
             latestTask.repeatStartDate != expectedSchedule.repeatStartDate)) {
@@ -18456,12 +18474,17 @@ Future<void> _compareTaskVersions({
       draft.sourceCalendarData != null;
   final moving = !deleting && draft.collectionId != server.collectionId;
   final serverFiles = ref.read(taskAttachmentsProvider(server));
+  final serverSchedule = ref.read(importedTaskScheduleProvider(server));
+  final draftSchedule = ref.read(importedTaskScheduleProvider(draft));
   final draftFiles = deleting
       ? const <TaskAttachment>[]
       : ref.read(taskAttachmentsProvider(draft));
   final showFiles = serverFiles.isNotEmpty || draftFiles.isNotEmpty;
-  final restoreFiles =
-      showFiles && ref.read(restoresDraftCalendarProvider(server));
+  final differentSchedule = serverSchedule != draftSchedule &&
+      server.dueAt == null && draft.dueAt == null &&
+      server.repeatStartDate == null && draft.repeatStartDate == null;
+  final restoreCalendar = (showFiles || differentSchedule) &&
+      ref.read(restoresDraftCalendarProvider(server));
   final repository = await ref.read(taskRepositoryProvider.future);
   final listNames = <String, String>{};
   if (moving) {
@@ -18478,6 +18501,7 @@ Future<void> _compareTaskVersions({
     String label,
     Task version,
     List<TaskAttachment> files,
+    ImportedTaskSchedule? schedule,
   ) {
     final status = switch (version.status) {
       TaskStatus.needsAction => 'Open',
@@ -18505,7 +18529,11 @@ Future<void> _compareTaskVersions({
           Text('Priority ${_priorityLabel(version.priority)}'),
         if (version.recurrenceRule != null)
           Text(_taskRecurrenceText(version, dateTimeFormatter)),
-        if (version.repeatStartDate case final start?)
+        if (schedule != null) ...[
+          Text('Starts ${_scheduleDate(schedule.start, schedule, dateTimeFormatter)}'),
+          if (schedule.derivedDue case final end?)
+            Text('Due ${_scheduleDate(end, schedule, dateTimeFormatter)} (from duration)'),
+        ] else if (version.repeatStartDate case final start?)
           Text('Starts ${dateTimeFormatter.formatRepeatDate(start)}'),
         if (files.isNotEmpty)
           TextButton.icon(
@@ -18527,14 +18555,14 @@ Future<void> _compareTaskVersions({
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          versionSummary('Server copy', server, serverFiles),
+          versionSummary('Server copy', server, serverFiles, serverSchedule),
           const Divider(height: 32),
           if (deleting)
             const Text(
               'You asked to delete this task before it changed on the server.',
             )
           else
-            versionSummary('Your changes', draft, draftFiles),
+            versionSummary('Your changes', draft, draftFiles, draftSchedule),
           const SizedBox(height: 16),
           Text(
             deleting
@@ -18549,9 +18577,15 @@ Future<void> _compareTaskVersions({
           ),
           if (showFiles && !deleting)
             Text(
-              restoreFiles
+              restoreCalendar
                   ? 'Keeping your changes uses the files saved on this device.'
                   : 'Keeping your changes uses the server’s attachments.',
+            ),
+          if (differentSchedule && !deleting)
+            Text(
+              restoreCalendar
+                  ? 'Keeping your changes uses the start and duration saved on this device.'
+                  : 'Keeping your changes uses the server’s start and duration.',
             ),
         ],
       ),
@@ -18593,6 +18627,16 @@ Future<void> _compareTaskVersions({
     ref.invalidate(syncStatusProvider);
   }
   if (keepLocal) onRetrySync();
+}
+
+String _scheduleDate(
+  DateTime date,
+  ImportedTaskSchedule schedule,
+  AppDateTimeFormatter formatter,
+) {
+  if (schedule.dateOnly) return formatter.formatRepeatDate(date);
+  final day = formatter.relativeDayName(date) ?? formatter.formatNumericDate(date);
+  return '$day, ${formatter.formatTime(date)}';
 }
 
 String _formatTaskDue(Task task, AppDateTimeFormatter formatter) {
@@ -20406,18 +20450,32 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
   @override
   Widget build(BuildContext context) {
     final attachments = ref.watch(taskAttachmentsProvider(task));
+    final schedule = ref.watch(importedTaskScheduleProvider(task));
     return AnimatedBuilder(
       animation: widget.completionViewState,
-      builder: (context, _) => _buildDetail(context, attachments),
+      builder: (context, _) => _buildDetail(context, attachments, schedule),
     );
   }
 
-  Widget _buildDetail(BuildContext context, List<TaskAttachment> attachments) {
+  Widget _buildDetail(
+    BuildContext context,
+    List<TaskAttachment> attachments,
+    ImportedTaskSchedule? schedule,
+  ) {
     final colorScheme = Theme.of(context).colorScheme;
     final bulkSelectionScope = _BulkSelectionScope.maybeOf(context);
     final orlinColors = _orlinColorsFor(context);
     final notes = task.description?.trim();
     final hasNotes = notes != null && notes.isNotEmpty;
+    final derivedDue = schedule?.derivedDue;
+    final String dueLabel;
+    if (derivedDue != null && schedule != null) {
+      dueLabel = _scheduleDate(derivedDue, schedule, dateTimeFormatter);
+    } else {
+      dueLabel = task.dueAt == null
+          ? 'None'
+          : _formatTaskDue(task, dateTimeFormatter);
+    }
     final priorityFlagColor = _priorityFlagAccentColor(
       priority: task.priority,
       colorScheme: colorScheme,
@@ -20626,11 +20684,10 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                 ),
                 _TaskDetailInfoCardData(
                   icon: Symbols.event,
-                  label: 'Due',
-                  value: task.dueAt == null
-                      ? 'None'
-                      : _formatTaskDue(task, dateTimeFormatter),
-                  isEmpty: task.dueAt == null,
+                  label: derivedDue == null ? 'Due' : 'Due (from duration)',
+                  value: dueLabel,
+                  valueMaxLines: derivedDue == null ? 1 : 3,
+                  isEmpty: task.dueAt == null && derivedDue == null,
                   valueColor:
                       !_isCompleted &&
                           task.dueAt != null &&
@@ -20708,6 +20765,17 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
                   ),
               ],
             ),
+            if (schedule != null)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 18, end: 18, top: 12),
+                child: Text(
+                  'Starts ${_scheduleDate(schedule.start, schedule, dateTimeFormatter)}'
+                  '${schedule.derivedDue == null ? '' : '\nSetting a due date replaces the duration.'}',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
             // 12 between the tiles, 16 before the notes (the DS detail rhythm).
             const SizedBox(height: 16),
             _isEditingNotes

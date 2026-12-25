@@ -1,12 +1,9 @@
-/// Finds the IANA zone (`Australia/Perth`) the device is set to.
+/// Estimates an IANA zone from the device's name and UTC offsets.
 ///
 /// Dart only exposes the device's offset and a name (`AEDT`, or on Windows the
-/// Windows zone name), never the IANA id that a `TZID` needs. Instead of a
-/// native plugin the id is inferred in pure Dart: the zones whose UTC offsets
-/// match the device's across the next few years, daylight saving included. Zones
-/// with the same rules give the same wall-clock times, so any match is correct
-/// for every date written; the device's name only picks the most fitting one
-/// (Perth rather than Hong Kong, both UTC+8) so other apps show the right city.
+/// Windows zone name). A name alone may be ambiguous, so check it against
+/// several years of samples, including seasonal changes. This cannot predict
+/// later changes to local time laws.
 library;
 
 import 'package:orlin_tasks/infrastructure/caldav/windows_time_zones.dart';
@@ -36,10 +33,8 @@ String? _detectedId;
 /// always zero.
 ///
 /// Several zones can match (`America/New_York` and `America/Detroit`). [zoneName]
-/// is the device's own name for its zone. The best match is, in order: the IANA
-/// zone for a Windows [zoneName]; a well-known zone ([_preferredZones]) whose
-/// abbreviation is [zoneName]; any zone with that abbreviation; any well-known
-/// zone; then the first alphabetically, so the answer is stable.
+/// is the device's name. Try an exact identifier, a fixed offset if the
+/// device supplies only that, then Windows names and regional abbreviations.
 String? inferTimeZoneId({
   required Duration Function(DateTime utcInstant) offsetAt,
   required DateTime now,
@@ -52,23 +47,32 @@ String? inferTimeZoneId({
     return null;
   }
 
-  final matches = <tz.Location>[];
-  for (final location in tz.timeZoneDatabase.locations.values) {
-    if (!_isRegionZone(location.name)) {
-      continue;
-    }
-    var same = true;
+  bool matchesDevice(tz.Location location) {
     for (var i = 0; i < samples.length; i++) {
       final zone = location.timeZone(samples[i].millisecondsSinceEpoch);
-      if (zone.offset != deviceOffsets[i]) {
-        same = false;
-        break;
-      }
+      if (zone.offset != deviceOffsets[i]) return false;
     }
-    if (same) {
-      matches.add(location);
-    }
+    return true;
   }
+
+  final zones = tz.timeZoneDatabase.locations;
+  final exact = zones[zoneName];
+  if (exact != null && exact.name.contains('/') && matchesDevice(exact)) {
+    return exact.name;
+  }
+  // A generic GMT+8 name does not identify a city. Use a fixed IANA
+  // zone only if its offset agrees with the device at every sample.
+  final numeric = _numericZone.firstMatch(zoneName ?? '');
+  if (numeric != null) {
+    final hours = int.parse(numeric[1]!);
+    final fixed = zones['Etc/GMT${hours > 0 ? '-' : '+'}${hours.abs()}'];
+    if (fixed != null && matchesDevice(fixed)) return fixed.name;
+  }
+
+  final matches = [
+    for (final location in zones.values)
+      if (_isRegionZone(location.name) && matchesDevice(location)) location,
+  ];
   if (matches.isEmpty) {
     return null;
   }
@@ -93,6 +97,8 @@ String? inferTimeZoneId({
   });
   return matches.first.name;
 }
+
+final _numericZone = RegExp(r'^(?:GMT|UTC)([+-]\d{1,2})(?::?00)?$');
 
 /// Three instants a month (1st, 12th, 24th) from a year before [now] to three
 /// years after, so the daylight saving dates of different regions tell apart.

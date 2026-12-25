@@ -93,6 +93,15 @@ bool _retainsExtras(
   SourceCalendarParts after,
   Task task,
 ) {
+  // A start without a deadline can be the only date in the resource. The
+  // editable fields already compare all-day repeat starts, which may have
+  // advanced since the cached source was read.
+  if (task.dueAt == null &&
+      task.repeatStartDate == null &&
+      before.dtstartLine != null &&
+      !_sameDate(before.dtstartLine, after.dtstartLine)) {
+    return false;
+  }
   // Reminders can advance the same series with just its named TZID.
   // _sameAdvance verifies both dates and their zone IDs. Allow an
   // omitted definition only for a generated zone on a concurrent advance.

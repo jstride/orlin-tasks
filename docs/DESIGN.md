@@ -2116,12 +2116,36 @@ list, a user list, search.
   row** (task detail never has one). Below it: **12dp between the metadata
   tiles**, **16dp before the notes**, and the notes card sits on the tiles' **18dp
   text inset** so the glyphs and the notes label share one edge.
+- **Imported starts and durations.** Show **Starts** below the metadata
+  tiles using the notes inset and the app's date and time preferences.
+  A start alone leaves **Due** empty. With a duration, label the calculated
+  end **Due (from duration)** and explain that changing the deadline
+  replaces the duration. Open Schedule on the calculated end, hide
+  **Clear date** for that end and preserve an unchanged value. In
+  **Compare versions** show both schedules and explain which one survives
+  when they differ.
 - **Attachments appear only when present.** After Priority, use the same
   metadata tile with `attach_file`, the label **Attachments** and a file count.
   Open the shared dialog or compact sheet with the task title, a scrolling
   file list and a pinned **Close**. Show the file name or a numbered fallback.
   For linked files show only the host. Keep text previews collapsed until
   **Preview text** is activated. **Hide preview** collapses the text again.
+  Use `titleMedium` for file names and `bodySmall` in `onSurfaceVariant`
+  for metadata. Warn about unencrypted HTTP before the action.
+  Group the text buttons on the trailing edge, aligned with **Close**.
+  Keep **Save** for embedded files and **Download** for links in the last
+  position. **Preview text**, **Hide preview** or **Cancel** precedes it.
+  Leave 8dp between actions and wrap them when space is limited.
+  Open the system save dialog only on request. Disable transfer buttons
+  while busy and offer **Cancel** during the download. Keep button labels
+  fixed. Show **Downloading…**, **Saving…** and **File saved.** as
+  `bodyMedium` supporting text beside the controls, centred vertically
+  when they share a line. Below 320dp of content width at default text
+  size, put feedback on its own line aligned with the file name. Increase
+  that threshold with the label text scale. Give errors a full line in
+  `error`. Keep feedback above any expanded preview. Include the filename
+  in each action's accessible label and in live announcements. Keep the
+  viewer open on cancellation and never launch a saved file automatically.
   In **Compare versions**, let users inspect each copy's files and state
   which attachments **Keep my changes** will use.
 - **The content behind re-fits; it is never occluded.** The drawer's width is
@@ -2890,6 +2914,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.61 | 2026-12 | **Attachment actions.** Align Save and Download with Close. Keep progress and results separate from the buttons and announce the filename. |
 | 9.60 | 2026-12 | **Sync feedback and privacy.** Explain rejected changes on the affected task, keep Retry available and limit copied logs to redacted session diagnostics. |
 | 9.59 | 2026-12 | **Pending deletions.** Keep refused and unconfirmed deletions hidden and offer Retry in the sync menu. |
 | 9.58 | 2026-12 | **Task rows and selection.** Mark standalone reminder times with a bell. Close task detail on selection, exclude collapsed history and confirm Delete with a count and series warning. |

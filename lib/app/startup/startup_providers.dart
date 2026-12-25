@@ -1,18 +1,34 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
+import 'package:orlin_tasks/features/tasks/application/attachment_transfer.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_attachment.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/infrastructure/attachments/http_attachment_downloader.dart';
+import 'package:orlin_tasks/infrastructure/attachments/system_attachment_saver.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_attachments.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_task_schedule.dart';
 import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
+
+final attachmentTransferProvider = Provider<AttachmentTransfer>(
+  (ref) => const AttachmentTransfer(
+    downloader: HttpAttachmentDownloader(),
+    saver: SystemAttachmentSaver(),
+  ),
+);
 
 // Only parse the open task or a copy under review. Release inline data when
 // the user closes the pane.
 final taskAttachmentsProvider = Provider.autoDispose
     .family<List<TaskAttachment>, Task>(
       (ref, task) => readTaskAttachments(task),
+    );
+
+final importedTaskScheduleProvider = Provider.autoDispose
+    .family<ImportedTaskSchedule?, Task>(
+      (ref, task) => readImportedTaskSchedule(task),
     );
 
 final restoresDraftCalendarProvider = Provider.autoDispose.family<bool, Task>((

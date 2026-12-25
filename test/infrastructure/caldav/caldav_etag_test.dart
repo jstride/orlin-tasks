@@ -533,6 +533,66 @@ END:VCALENDAR</c:calendar-data>
     },
   );
 
+  test('a fixed UTC+8 repeat survives PUT and GET with its early alarm', () async {
+    final client = MockClient((request) async {
+      requests.add(request);
+      if (request.method == 'PUT') return http.Response('', 204);
+      return http.Response.bytes(
+        requests.first.bodyBytes,
+        200,
+        headers: {'etag': '"new"'},
+      );
+    });
+    addTearDown(client.close);
+    service = HttpCalDavDiscoveryService(
+      client: client,
+      localTimeZoneId: 'Etc/GMT-8',
+    );
+    final due = DateTime.utc(2026, 12, 24, 4, 15);
+    final alarm = due.subtract(const Duration(minutes: 15));
+    final result = await update(
+      edit.copyWith(
+        recurrenceRule: 'FREQ=DAILY',
+        dueAt: due,
+        reminderAt: alarm,
+      ),
+    );
+    expect(requests.map((r) => r.method), ['PUT', 'GET']);
+    final body = requests.first.body;
+    expect(body, contains('BEGIN:VTIMEZONE'));
+    expect(body, contains('TZID:Etc/GMT-8'));
+    expect(body, contains('DTSTART;TZID=Etc/GMT-8:20261224T121459'));
+    expect(body, contains('DUE;TZID=Etc/GMT-8:20261224T121500'));
+    expect(body, contains('TRIGGER;RELATED=END:-PT15M'));
+    final saved = (result as Success<Task>).value;
+    expect(saved.dueAt, due);
+    expect(saved.reminderAt, alarm);
+  });
+
+  test('verification must retain the start even without a due date', () async {
+    const start = 'DTSTART:20261224T090000Z\r\n';
+    final task = edit.copyWith(
+      sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+        'END:VTODO',
+        '${start}END:VTODO',
+      ),
+    );
+    for (final replacement in ['', 'DTSTART:20261224T100000Z\r\n']) {
+      requests.clear();
+      respond = (request) {
+        if (request.method == 'PUT') return http.Response('', 204);
+        return http.Response.bytes(
+          utf8.encode(requests.first.body.replaceFirst(start, replacement)),
+          200,
+          headers: {'etag': '"canonical"'},
+        );
+      };
+      final result = await update(task);
+      expect(requests.map((r) => r.method), ['PUT', 'GET']);
+      expect((result as Failure<Task>).error.code, AppErrorCode.syncConflict);
+    }
+  });
+
   test(
     'a verification GET dropping one attachment triggers review',
     () async {

@@ -217,6 +217,101 @@ void main() {
   );
 
   test(
+    'interrupted verification of a normalised PUT preserves a concurrent edit across restart',
+    () async {
+      final fixture = await demoAccount();
+      final remote = fixture.remoteCollection;
+      const file = 'ATTACH;ENCODING=BASE64;VALUE=BINARY:AAEC';
+      const stamp = 'X-SERVER:accepted';
+      remote.addTask(
+        objectName: 'item.ics',
+        calendarData: _vtodo(
+          uid: 'item',
+          summary: 'Initial',
+          customProperties: [file],
+        ),
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      final repo = harness.taskRepository;
+      final initial = _singleTask(await repo.loadTasks());
+      final submitted = initial.copyWith(
+        title: 'Submitted',
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      );
+      await repo.updateTask(submitted);
+
+      // The server stores the upload with extra metadata and no PUT ETag.
+      // A second local edit lands before the verification GET times out.
+      final path = initial.remoteUri!.path;
+      harness.server.normalizeUpload = (body) =>
+          body.replaceFirst('END:VTODO', '$stamp\r\nEND:VTODO');
+      harness.server.fail(method: 'GET', path: path, statusCode: 504);
+      final interrupted = TaskSyncService(
+        taskRepository: repo,
+        credentialStore: harness.credentialStore,
+        calDavService: HttpCalDavDiscoveryService(
+          client: _BeforePutResponse(harness.client, () async {
+            await repo.updateTask(submitted.copyWith(description: 'Later'));
+          }),
+        ),
+      );
+      final failed = await interrupted.syncAccount(fixture.account);
+      expect(
+        (failed as Failure<TaskSyncSummary>).error.code,
+        AppErrorCode.serverUnavailable,
+      );
+      final accepted = remote.objects.values.single;
+      expect(accepted.etag, isNot(initial.etag));
+      expect(accepted.calendarData, contains(stamp));
+      expect(accepted.calendarData, isNot(contains('DESCRIPTION:Later')));
+
+      final (reopened, sync) = harness.restartFromDisk();
+      final queued = _singleTask(await reopened.loadPendingSyncTasks());
+      expect(queued.syncStatus, TaskSyncStatus.pendingUpdate);
+      expect(queued.description, 'Later');
+      expect(queued.etag, initial.etag);
+      harness.server.normalizeUpload = null;
+      harness.server.clearFailures();
+      final retry = await sync.syncAccount(fixture.account);
+      expect((retry as Success<TaskSyncSummary>).value.warnings, hasLength(1));
+      expect(remote.objects.values.single, same(accepted));
+      final review = _singleTask(await reopened.loadTasks());
+      expect(review.syncStatus, TaskSyncStatus.syncConflict);
+      expect(review.title, 'Submitted');
+      expect(review.etag, accepted.etag);
+      expect(review.sourceCalendarData, contains(stamp));
+      expect(review.conflictDraft?.description, 'Later');
+
+      await reopened.resolveTaskConflict(review, keepLocal: true);
+      for (final pushes in [1, 0]) {
+        final result = await sync.syncAccount(fixture.account);
+        final summary = (result as Success<TaskSyncSummary>).value;
+        expect(summary.hasWarnings, isFalse);
+        expect(summary.pushedChanges, pushes);
+        final stored = remote.objects.values.single;
+        final saved = _singleTask(await reopened.loadTasks());
+        expect(saved.syncStatus, TaskSyncStatus.synced);
+        expect(saved.conflictDraft, isNull);
+        expect(saved.etag, stored.etag);
+        expect(saved.description, 'Later');
+        for (final data in [saved.sourceCalendarData!, stored.calendarData]) {
+          expect(data, contains('SUMMARY:Submitted'));
+          expect(data, contains('DESCRIPTION:Later'));
+          expect(data, contains(stamp));
+          expect(data, contains(file));
+        }
+      }
+      final puts = harness.server.requests.where((r) => r.method == 'PUT');
+      expect(puts.map((r) => r.path), [path, path, path]);
+      expect(puts.map((r) => r.headers['if-match']), [
+        initial.etag,
+        initial.etag,
+        accepted.etag,
+      ]);
+    },
+  );
+
+  test(
     'a stripped attachment survives review, restart and a conditional retry',
     () async {
       final fixture = await demoAccount();

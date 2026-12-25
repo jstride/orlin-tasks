@@ -11,6 +11,14 @@ enum TaskSyncStatus {
   syncError,
 }
 
+/// Read-only dates without an explicit deadline. UTC calendar fields for an
+/// all-day date, otherwise a UTC instant. Never persist the inferred end.
+typedef ImportedTaskSchedule = ({
+  DateTime start,
+  bool dateOnly,
+  DateTime? derivedDue,
+});
+
 class Task {
   const Task({
     required this.localId,

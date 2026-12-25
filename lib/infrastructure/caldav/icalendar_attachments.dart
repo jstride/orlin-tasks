@@ -100,8 +100,12 @@ TaskAttachment _attachment(ICalContentLine field) {
     return unavailable;
   }
   final uri = Uri.tryParse(value);
-  if (uri == null || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+  if (uri == null || !LinkedTaskAttachment.accepts(uri)) {
     return unavailable;
   }
-  return LinkedTaskAttachment(name: name, mediaType: mediaType, host: uri.host);
+  return LinkedTaskAttachment(
+    name: name,
+    mediaType: mediaType,
+    downloadUri: uri,
+  );
 }

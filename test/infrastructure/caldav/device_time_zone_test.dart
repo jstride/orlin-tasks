@@ -33,6 +33,33 @@ void main() {
       );
     });
 
+    test('honours a matching IANA name even for equivalent regions', () {
+      expect(
+        infer('Australia/Perth', zoneName: 'Australia/Perth'),
+        'Australia/Perth',
+      );
+      expect(
+        infer('Australia/Perth', zoneName: 'Europe/Paris'),
+        isNot('Europe/Paris'),
+      );
+    });
+
+    test('generic whole-hour labels do not guess a city', () {
+      for (final name in ['GMT+8', 'GMT+0800', 'UTC+08:00']) {
+        expect(infer('Australia/Perth', zoneName: name), 'Etc/GMT-8');
+      }
+      expect(infer('America/Phoenix', zoneName: 'GMT-07:00'), 'Etc/GMT+7');
+      expect(infer('Australia/Perth', zoneName: 'GMT+9'), isNot('Etc/GMT-9'));
+    });
+
+    test('a numeric summer offset never freezes a seasonal clock', () {
+      final name = infer('Australia/Sydney', zoneName: 'GMT+11');
+      expect(name, isNotNull);
+      final offset = deviceIn(name!);
+      expect(offset(DateTime.utc(2027, 1, 1)), const Duration(hours: 11));
+      expect(offset(DateTime.utc(2027, 7, 1)), const Duration(hours: 10));
+    });
+
     test('uses the abbreviation reported on other platforms', () {
       expect(infer('Australia/Perth', zoneName: 'AWST'), 'Australia/Perth');
       expect(infer('Asia/Hong_Kong', zoneName: 'HKT'), 'Asia/Hong_Kong');

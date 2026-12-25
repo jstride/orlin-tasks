@@ -78,6 +78,22 @@ void main() {
     );
   });
 
+  test('a missing start can be recovered but a competing start needs review', () {
+    Task starts(Task task, String date) => task.copyWith(
+      sourceCalendarData: data.replaceFirst(
+        'END:VTODO',
+        'DTSTART;VALUE=DATE:$date\r\nEND:VTODO',
+      ),
+    );
+    final pending = starts(draft, '20261224');
+    expect(serverHasTaskUpdate(starts(server, '20261224'), pending), isTrue);
+    expect(serverHasTaskUpdate(server, pending), isFalse);
+    expect(restoresDraftCalendar(server, pending), isTrue);
+    final competing = starts(server, '20261225');
+    expect(serverHasTaskUpdate(competing, pending), isFalse);
+    expect(restoresDraftCalendar(competing, pending), isFalse);
+  });
+
   test('matches refolded files but detects changed or missing copies', () {
     const a = 'ATTACH:https://files.example.test/first\r\n';
     const b = 'ATTACH;VALUE=BINARY;ENCODING=BASE64:AAEC\r\n';

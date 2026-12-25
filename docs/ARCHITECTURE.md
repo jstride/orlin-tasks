@@ -181,6 +181,17 @@ reminder. A separate due notification can still apply under the user's settings.
 
 Relative CalDAV reminders use `DTSTART` by default, or `DUE` for `RELATED=END`.
 When `DUE` is absent, `DTSTART` plus `DURATION` supplies the end anchor.
+The [imported schedule reader](../lib/infrastructure/caldav/icalendar_task_schedule.dart)
+uses the same calendar arithmetic for task detail and version comparison.
+It reads only the selected VTODO and rejects ambiguous dates. The start
+and calculated end are display values. They do not create a database
+deadline, move a task into Today or trigger a separate due notification.
+An unchanged picker leaves the duration intact. Choosing a different
+deadline replaces the duration on upload. The editor checks for a changed
+schedule before saving. A completed replacement has no field-only Undo
+because the server may already have discarded the original duration.
+Verification checks that a start without a deadline survives an edit.
+
 For a `DATE`, Orlin measures the offset from midnight in the device zone,
 falling back to UTC if the zone cannot be resolved
 ([RFC 5545 §3.8.6.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.6.3)).
@@ -852,6 +863,28 @@ Any package added must be checked against AGENTS.md dependency rules.
 
 Initial dependency decisions:
 
+- [`file_picker` 13.6.3](https://pub.dev/packages/file_picker/versions/13.6.3)
+  provides an explicit [save dialog](https://pub.dev/documentation/file_picker/latest/file_picker/FilePicker/saveFile.html)
+  and writes the selected bytes on Android, iOS, macOS and Windows.
+  Flutter and pure Dart file I/O alone cannot present these document pickers.
+  [`file_selector`](https://pub.dev/packages/file_selector) lacks mobile save
+  destinations. The [MIT licence](https://pub.dev/packages/file_picker/license),
+  [usage](https://pub.dev/packages/file_picker/score),
+  [releases and security fixes](https://pub.dev/packages/file_picker/changelog)
+  and [save limitations](https://github.com/vicajilau/flutter_file_picker/issues/2196)
+  were reviewed for the locked versions. This widely used, actively
+  maintained package brings separate platform adapters, a shared interface
+  and `cross_file`. No cloud account or analytics service is required.
+  Only [SystemAttachmentSaver](../lib/infrastructure/attachments/system_attachment_saver.dart)
+  depends on the plugin. A native adapter can replace it behind
+  `AttachmentSaver` if maintenance stops. macOS requires sandbox read/write
+  access to user-selected files. Other platforms retain their existing
+  permission model.
+  The system provider handles overwrite prompts. A desktop overwrite may
+  leave a partial file if interrupted. iOS stages an export in temporary
+  storage until dismissal. The Android adapter can report provider errors
+  and failed rename details to the OS log. Orlin never forwards these
+  errors to its own logs or shows private paths in error messages.
 - [`crypto` 3.0.8](https://pub.dev/packages/crypto/versions/3.0.8) supplies
   SHA-256 for [stable task identifiers](../lib/features/tasks/domain/task_identity.dart)
   and the hash functions used by HTTP Digest authentication.
@@ -952,14 +985,18 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   one change. The next ordinary write carries the extended definition.
 - **Choose a device zone for new deadlines.** `device_time_zone.dart` matches
   device offsets over the next few years, including seasonal changes.
-  The system name or abbreviation helps choose among matches, for example
-  `W. Australia Standard Time` or `AWST` for Perth. Unknown and UTC device
-  zones produce UTC deadlines. Restart after a device zone change.
+  Prefer a matching IANA identifier. Windows names and abbreviations such
+  as `W. Australia Standard Time` and `AWST` distinguish Perth from other
+  UTC+8 regions. With only a whole-hour numeric name such as `GMT+8`,
+  choose a fixed IANA zone (`Etc/GMT-8` for UTC+8) if every sample agrees.
+  Seasonal clocks still use regional rules. Other ambiguous names retain
+  the regional fallback. Unmatched and UTC clocks produce UTC deadlines.
+  Restart after a device zone change.
 - **A new reminder is an offset from a timed due.** Written as
-  `TRIGGER;RELATED=END:-PT15M` (`PT0S` at the due time), which Thunderbird,
-  Betterbird and Apple Reminders show as "at due time" / "15 minutes before"
-  rather than a custom date, and which repeats with each occurrence of a
-  repeating task. The offset is hours, minutes and seconds only, never days, so
+  `TRIGGER;RELATED=END:-PT15M` (`PT0S` at the due time). This repeats
+  with each occurrence. Betterbird can label it “Custom” and Reminders
+  can display the alert time. Verify delivery and the stored deadline
+  separately. The offset uses hours, minutes and seconds, so
   it is the exact instant the user chose across a daylight-saving change.
   Orlin stores the reminder as an absolute time and calculates the offset
   when writing the task.
@@ -1187,6 +1224,19 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   text without interpreting markup. External HTTP(S) links expose only
   their host to the viewer. No HTTP client, credentials or OS file handler
   participates in this read path.
+- **Saving a copy is an explicit action.** The [transfer service](../lib/features/tasks/application/attachment_transfer.dart)
+  decodes inline bytes offline or invokes an isolated [HTTP downloader](../lib/infrastructure/attachments/http_attachment_downloader.dart).
+  Each download uses a fresh client with no CalDAV credentials, session or
+  referrer. Only HTTP(S) links without embedded credentials qualify.
+  HTTP is unencrypted and can be blocked by the OS. A single 30-second
+  deadline covers up to five same-origin redirects and the response body.
+  Require a complete, uncompressed 200 response. Enforce 10 MiB before
+  decoding or from the declared and streamed lengths to bound memory
+  while handing bytes to the native picker. Closing the viewer cancels
+  pending downloads. Only a foreground viewer may open the picker.
+  Suggest a portable filename with a conservative extension list and a
+  numbered fallback. Ignore URL paths and response filenames. Discard the
+  returned URI. Never open the output or change the task or sync queue.
 - **Check each attachment on write verification.** A verification GET or
   matching conflict must retain each unfolded attachment line as many times
   as it appeared. Reordering and refolding are harmless. A missing or

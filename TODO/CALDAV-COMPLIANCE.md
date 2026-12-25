@@ -30,6 +30,8 @@ C13 and C14. Batch 3B covers C15 and C16. Batch 3C covers C17 and C18.
 Batch 4A covers C20, 4B covers R13, 4C covers R12, 4D covers C21,
 4E covers R15 and 4F covers R19. Batch 5A covers reading and preserving
 attachments. Batch 5B continues C23 with downloads and saving files.
+Batch 5C covers R17 and Batch 5D covers zone selection and local alarm
+checks for R18. [Test these together](#phase-5-device-checks).
 Run the remaining R20 device checks with E03–E07 in [verification](#verification).
 
 For each remaining change, reproduce the case in a regression test,
@@ -238,11 +240,12 @@ at the review baseline unless a different file is named.
         text offline. Keep [repeated properties, alarms and exceptions][components]
         through edits. Detect attachments missing from a [verification GET][etag]
         and retain the [local copy for review after restart][sync].
-  - [ ] **5B** Let the user save inline files and explicitly download HTTP
-        and HTTPS references. Never fetch during sync, list display or
-        preview. Bound transfers, handle cancellation and unsafe filenames,
-        and test redirects and cross-origin credential isolation. Verify
-        the save flow on each supported platform.
+  - [x] **5B** [Save inline files](../lib/features/tasks/application/attachment_transfer.dart)
+        and explicitly [download HTTP and HTTPS references](../lib/infrastructure/attachments/http_attachment_downloader.dart).
+        No automatic requests. Tests cover transfer limits, cancellation,
+        unsafe filenames, redirects and credential isolation.
+  - [ ] Verify the [system save dialog](#phase-5-device-checks) on each
+        supported platform.
 
 ## Data-loss and interoperability
 
@@ -402,16 +405,18 @@ is valid. RFC links here explain the relevant data model or recommendation.
 
 ### P2 — Cross-client behaviour
 
-- [ ] **R17 — Distinguish a start from a deadline.** A task with only
-      `DTSTART` currently shows “Due: None”. Review how to surface the start
-      and a deadline derived from `DTSTART` plus `DURATION`. Test all-day and
-      timed examples without adding a synthetic `DUE` on upload.
+- [x] **R17 — Distinguish a start from a deadline.** Batch 5C shows
+      [imported starts and calculated deadlines](../lib/infrastructure/caldav/icalendar_task_schedule.dart)
+      in details and comparison. [All-day and timed tests](../test/infrastructure/caldav/icalendar_task_schedule_test.dart)
+      retain `DTSTART` and `DURATION` through a rename and verification GET.
+      G03–G05 cover the [manual round trip](#phase-5-device-checks).
 - [ ] **R18 — Check reminder labels and inferred zone names.** Compare
       Betterbird's “Custom” label with Apple Reminders for `RELATED=END`.
-      Verify actual firing times separately from labels. Check a device
-      reporting `GMT+8` where [zone inference](../lib/infrastructure/caldav/device_time_zone.dart)
-      could choose Hong Kong for Perth. Keep valid dates even if a client
-      prefers equal start and due values.
+      Verify actual firing times separately from labels. Batch 5D
+      [matches full identifiers and fixed offsets](../lib/infrastructure/caldav/device_time_zone.dart).
+      Local tests cover `GMT+8`, Windows and seasonal names, and a timed
+      repeat with an alert 15 minutes before its due time. The [device
+      comparison](#phase-5-device-checks) remains open.
 
 [request]: ../test/infrastructure/caldav/caldav_request_safety_test.dart
 [dav]: ../test/infrastructure/caldav/dav_multistatus_test.dart
@@ -549,9 +554,10 @@ task names, URLs or credentials. The competing-edit case remains open.
       [Cache tests][cache] expect the changed ETag to win on clean rows.
 - [x] Exercise rejected and delayed deletes across restarts in the
       [sync integration tests][sync]. Check the server copy and SQLite.
-- [ ] Extend [sync integration tests][sync] with interrupted uploads,
-      concurrent edits, offline restarts and server-normalised data.
-      Check the server copy and SQLite.
+- [x] Extend [sync integration tests][sync] with an interrupted write
+      verification, a concurrent edit, reopening SQLite and a normalised
+      server copy. Verify the retry uses the reviewed ETag, preserves the
+      attachment and leaves no work for the next sync.
 - [ ] Round-trip sanitised fixtures from Betterbird, Thunderbird, Apple
       Reminders and Nextcloud. Compare the original data, the PUT and the
       reloaded copy after a single edit.
@@ -593,8 +599,73 @@ Read-only checks of both local caches found one **G01 Renamed** task each.
 Both inline payloads and the full link matched the fixture exactly in both
 caches. Orlin reported the task as synced with no conflict.
 
-For 5B, verify that sync, list display and preview make no requests to the
-attachment host. The G01 manual check did not include a network capture.
+### Phase 5 device checks
+
+**Batches 5B–5D · 24 December 2026** — `flutter analyze --no-pub` found
+no issues. `flutter test --no-pub` passed 1,135 tests and skipped the
+opt-in live CalDAV test. The Windows x64 debug build succeeded. Tests
+used fake pickers, mock servers and a local HTTP listener. Native file
+dialogs, alert delivery and live client behaviour require device checks.
+
+**Windows · 25 December 2026** — The tester reported running G01–G06.
+Explorer showed Notes.txt (28 bytes) and Sample.bin (3 bytes). The
+attachment dialog moved the Save label during a transfer. The follow-up
+[layout tests](../test/app/startup/task_attachment_list_test.dart) cover
+button positions, feedback and wrapping. After the fix, Flutter analysis
+found no issues and 1,137 tests passed. Only the live CalDAV test was
+skipped. The desktop and compact previews used a simulated file picker.
+
+The extra rename left two titles starting with G05. A read-only check
+of Orlin's cache found one synced task per fixture UID and no conflicts
+for G03–G05. **G05 Start only** retained the G03 UID and its start alone.
+**G05 All-day duration** retained the G05 UID and `DURATION:P2D`. G04 kept
+`DURATION:PT1H30M`. All three retained their original `DTSTART` with no
+added `DUE`. The G06 list row showed a repeat at 10:30. Per-client alert
+times and zone labels remain unrecorded.
+
+Use a fresh debug build, a disposable task list and new filenames. Keep
+**G01 Renamed**. Start with G01 offline. Once reconnected, set up G06
+first so Reminders can sync while you check the other tasks.
+
+- [x] **G01, offline** — Save Notes.txt and check the 28-byte text matches
+      the preview. Cancel the save of Sample.bin, then save it again and
+      check the three bytes are `00 01 02`. Neither action edits the task.
+- [ ] **G06, online** — Create a daily task in Orlin due at least 30
+      minutes ahead with a reminder 15 minutes before. Let Betterbird and
+      Reminders sync before the alert. If a client has not synced in time,
+      repeat only this check. Record the due time, zone, reminder label
+      and actual alert time separately for each client. A device reporting
+      `GMT+8` should use UTC+8 without naming an unrelated city. Perth on
+      Windows should retain its regional name. After the alert, rename
+      only the title in Reminders and check the schedule again in Orlin
+      to cover E03 below.
+- [x] **Import [G02–G05](../test/fixtures/phase5-followup.ics)** once
+      through Betterbird and sync Orlin. Find all four tasks in **Lists**.
+      An importer can rewrite an attachment or convert a duration to a
+      deadline. If a check differs, compare an export before editing the
+      task in Orlin.
+- [x] **G01 and G02, online** — G01's invalid link should fail cleanly.
+      G02 should show only the host **www.rfc-editor.org**. **Download**
+      contacts that public host and should offer a save dialog for the
+      [CalDAV specification](https://www.rfc-editor.org/rfc/rfc4791.txt).
+      Check the file contains “Request for Comments: 4791”. A network
+      capture, if available, should show no contact from Orlin on list
+      display, preview or sync. Do not send unredacted captures.
+- [x] **G03–G05** — With System time in Perth, check the following in
+      task detail. On G04 open Schedule and save without changing the
+      time. Rename the three tasks, sync twice and restart. Check one of
+      each and the same dates. An export should retain each original
+      `DTSTART` and any `DURATION` without an added `DUE`.
+
+      | Task | Starts | Due |
+      | --- | --- | --- |
+      | G03 | 20 Jan 2040 | None |
+      | G04 | 20 Jan 2040, 09:00 | 20 Jan 2040, 10:30 from duration |
+      | G05 | 20 Jan 2040 | 22 Jan 2040 from duration |
+
+- [ ] **Platform coverage** — Repeat G01 and G02 on Android, iOS and
+      macOS when available. Check cancellation, saving to a chosen folder,
+      switching apps during a download and permission errors.
 
 ### Repeat compatibility
 
@@ -857,6 +928,9 @@ Use disposable tasks for the following checks on the updated build.
       before renaming only the title in Reminders. Sync and compare the
       deadline, repeat and reminder with the original settings. Record
       notification delivery separately from the time displayed in Details.
+- [x] On 24 December, Windows and Reminders both alerted at 12:00
+      for E04 due at 12:15. A separate cleared-deadline check showed
+      an independent 12:30 reminder after restart and no Betterbird due.
 - [ ] For C14, create E04 in Orlin with no repeat, due in 30 minutes
       and a reminder 15 minutes before. Sync and record the reminder time.
       Clear only the deadline in Orlin. Sync twice and restart. Check that
@@ -994,7 +1068,5 @@ The last entry supersedes the earlier UTC-only policy.
   Reminders).** Concluded to be a Betterbird bug: adding a task there and then
   making it all day (tomorrow) makes it disappear. Orlin never wrote to the task;
   its cached copy was `synced` with the server's own etag and Betterbird's
-  `LAST-MODIFIED`, containing `DTSTART;VALUE=DATE` and no `DUE`. Orlin shows it
-  (as "Due: None") because it models `DUE` only. Not an Orlin issue; nothing to
-  fix here. If it matters later, the related decision is whether Orlin should
-  show start dates (see R17).
+  `LAST-MODIFIED`, containing `DTSTART;VALUE=DATE` and no `DUE`. Orlin now
+  shows the start independently of the empty deadline (R17).

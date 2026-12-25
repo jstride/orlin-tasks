@@ -43,11 +43,27 @@ final class LinkedTaskAttachment extends TaskAttachment {
   const LinkedTaskAttachment({
     required super.name,
     required super.mediaType,
-    required this.host,
+    required this.downloadUri,
   });
 
-  /// The path and query can contain secrets. Only expose the host to the UI.
-  final String host;
+  /// Only the download service needs the whole link. Never display or log it.
+  final Uri downloadUri;
+
+  String get host => downloadUri.host;
+  bool get isSecure => downloadUri.scheme == 'https';
+
+  static bool accepts(Uri uri) {
+    try {
+      return (uri.scheme == 'https' || uri.scheme == 'http') &&
+          uri.host.isNotEmpty &&
+          !uri.host.contains('%') &&
+          uri.userInfo.isEmpty &&
+          uri.port > 0 &&
+          uri.port <= 65535;
+    } on FormatException {
+      return false;
+    }
+  }
 }
 
 /// Invalid or unsupported data still belongs to the task and must round-trip.
