@@ -78,6 +78,32 @@ void main() {
     );
   });
 
+  test('D02 restoring a missing exclusion cannot discard new exceptions', () {
+    Task series(Task task, String exceptions) => task.copyWith(
+      dueIsDateOnly: true,
+      dueAt: DateTime.utc(2026, 12, 18),
+      recurrenceRule: 'FREQ=DAILY;COUNT=4',
+      sourceCalendarData: data.replaceFirst(
+        'END:VTODO',
+        'DTSTART;VALUE=DATE:20261217\r\nDUE;VALUE=DATE:20261218\r\n'
+            'RRULE:FREQ=DAILY;COUNT=4\r\n${exceptions}END:VTODO',
+      ),
+    );
+    final local = series(draft, 'EXDATE;VALUE=DATE:20261219\r\n');
+    final stripped = series(server, '');
+    expect(serverHasTaskUpdate(stripped, local), isFalse);
+    expect(restoresDraftCalendar(stripped, local), isTrue);
+    for (final extra in [
+      'EXDATE;VALUE=DATE:20261220',
+      'RDATE;VALUE=DATE:20261225',
+      'EXRULE:FREQ=WEEKLY',
+    ]) {
+      final changed = series(server, '$extra\r\n');
+      expect(serverHasTaskUpdate(changed, local), isFalse);
+      expect(restoresDraftCalendar(changed, local), isFalse);
+    }
+  });
+
   test('a missing start can be recovered but a competing start needs review', () {
     Task starts(Task task, String date) => task.copyWith(
       sourceCalendarData: data.replaceFirst(
@@ -311,6 +337,78 @@ void main() {
       ),
     );
     expect(serverHasTaskUpdate(daily(server, 18), named), isTrue);
+  });
+
+  test('H02 only accepts a fixed replacement covering the entire advance', () {
+    final generated = buildVTimezoneLines(
+      resolveCalendarZone('Australia/Perth')!,
+      fromYear: 2025,
+    ).join('\r\n');
+    const replacement =
+        'BEGIN:VTIMEZONE\r\nTZID:Australia/Perth\r\nBEGIN:STANDARD\r\n'
+        'DTSTART:20090329T030000\r\nTZNAME:AWST\r\nTZOFFSETFROM:+0900\r\n'
+        'TZOFFSETTO:+0800\r\nEND:STANDARD\r\nEND:VTIMEZONE';
+    final due = DateTime.utc(2026, 12, 27, 1);
+    Task series(Task task, String zone, int day) => task.copyWith(
+      status: TaskStatus.needsAction,
+      clearCompletedAt: true,
+      recurrenceRule: 'FREQ=DAILY',
+      dueAt: due,
+      reminderAt: due.subtract(const Duration(minutes: 15)),
+      sourceCalendarData: data
+          .replaceFirst('BEGIN:VTODO', '$zone\r\nBEGIN:VTODO')
+          .replaceFirst(
+            'END:VTODO',
+            'DTSTART;TZID=Australia/Perth:202612${day}T085959\r\n'
+                'DUE;TZID=Australia/Perth:202612${day}T090000\r\n'
+                'RRULE:FREQ=DAILY\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n'
+                'TRIGGER;RELATED=END:-PT15M\r\nEND:VALARM\r\nEND:VTODO',
+          ),
+    );
+    final advancing = series(
+      draft,
+      generated,
+      26,
+    ).copyWith(pendingRepeatStart: due.subtract(const Duration(seconds: 1)));
+    final saved = series(server, replacement, 27);
+    expect(serverHasTaskUpdate(saved, advancing), isTrue);
+    expect(serverHasTaskUpdate(saved, series(draft, generated, 27)), isFalse);
+    expect(
+      serverHasTaskUpdate(
+        saved,
+        advancing.copyWith(
+          sourceCalendarData: advancing.sourceCalendarData!.replaceFirst(
+            'END:STANDARD',
+            'X-CUSTOM:keep\r\nEND:STANDARD',
+          ),
+        ),
+      ),
+      isFalse,
+    );
+    for (final zone in [
+      replacement.replaceFirst('TO:+0800', 'TO:+0700'),
+      replacement.replaceFirst('20090329T030000', '20300101T030000'),
+      // This change falls between the alarm and the start.
+      replacement.replaceFirst('20090329T030000', '20261227T095000'),
+      '$replacement\r\n$replacement',
+      replacement.replaceFirst(
+        'END:VTIMEZONE',
+        'BEGIN:DAYLIGHT\r\nDTSTART:20301006T020000\r\n'
+            'TZOFFSETFROM:+0800\r\nTZOFFSETTO:+0900\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE',
+      ),
+      for (final extra in [
+        'RRULE:FREQ=YEARLY',
+        'RDATE:20300101T030000',
+        'TZOFFSETTO:+0800',
+      ])
+        replacement.replaceFirst('END:STANDARD', '$extra\r\nEND:STANDARD'),
+    ]) {
+      expect(
+        serverHasTaskUpdate(series(server, zone, 27), advancing),
+        isFalse,
+        reason: zone,
+      );
+    }
   });
 
   test('a nominal day and 24 hours only coincide outside a clock change', () {

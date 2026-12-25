@@ -6,6 +6,7 @@ import 'package:orlin_tasks/infrastructure/caldav/icalendar_duration.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 
 /// Whether a server copy already contains the user's entire pending update.
 /// This is deliberately separate from the strict in-flight edit comparison.
@@ -27,7 +28,7 @@ bool serverDroppedCalendarDetails(Task server, Task draft) =>
     draft.pendingRepeatStart == null &&
     _matchesUpdate(server, draft, checkExtras: false) &&
     !retainsCalendarExtras(draft, server) &&
-    retainsCalendarExtras(server, draft);
+    retainsCalendarExtras(server, draft, allowAddedExceptions: true);
 
 bool _matchesUpdate(Task server, Task draft, {required bool checkExtras}) {
   final history = draft.syncStatus == TaskSyncStatus.pendingCreate;
@@ -79,10 +80,19 @@ bool _matchesUpdate(Task server, Task draft, {required bool checkExtras}) {
 /// A server may accept a recovery but omit calendar data on every write,
 /// including the conditional update after "Keep my changes". Check fields
 /// outside the editor before accepting a normalised copy or closing a review.
-bool retainsCalendarExtras(Task original, Task server) {
+bool retainsCalendarExtras(
+  Task original,
+  Task server, {
+  bool allowAddedExceptions = false,
+}) {
   if (original.sourceCalendarData == null) return true;
   try {
-    return _retainsExtras(_source(original), _source(server), original);
+    return _retainsExtras(
+      _source(original),
+      _source(server),
+      original,
+      allowAddedExceptions: allowAddedExceptions,
+    );
   } on FormatException {
     return false;
   }
@@ -91,8 +101,25 @@ bool retainsCalendarExtras(Task original, Task server) {
 bool _retainsExtras(
   SourceCalendarParts before,
   SourceCalendarParts after,
-  Task task,
-) {
+  Task task, {
+  bool allowAddedExceptions = false,
+}) {
+  // A projected date can be identical even if the master shifted or a
+  // future occurrence disappeared. An advance checks its new exclusions
+  // separately in _sameAdvance. Only the reverse check for restoring lost
+  // details permits additional exceptions in the original draft.
+  if (task.pendingRepeatStart == null &&
+      task.dueIsDateOnly &&
+      task.recurrenceRule != null &&
+      (hasOccurrenceReferences(before) || hasOccurrenceReferences(after))) {
+    for (final name in ['DTSTART', 'DUE']) {
+      if (!_sameDate(_single(before, name), _single(after, name))) return false;
+    }
+    if (!allowAddedExceptions &&
+        _references(before, const []) != _references(after, const [])) {
+      return false;
+    }
+  }
   // A start without a deadline can be the only date in the resource. The
   // editable fields already compare all-day repeat starts, which may have
   // advanced since the cached source was read.
@@ -102,13 +129,7 @@ bool _retainsExtras(
       !_sameDate(before.dtstartLine, after.dtstartLine)) {
     return false;
   }
-  // Reminders can advance the same series with just its named TZID.
-  // _sameAdvance verifies both dates and their zone IDs. Allow an
-  // omitted definition only for a generated zone on a concurrent advance.
-  final start = after.dtstartLine;
-  final advancedZone = task.pendingRepeatStart != null && start != null
-      ? parseDateLine(start)?.tzid
-      : null;
+
   Iterable<String> details(SourceCalendarParts source) sync* {
     for (final line in source.calendarProperties) {
       final name = parseContentLine(line)?.name;
@@ -125,6 +146,7 @@ bool _retainsExtras(
           (name.startsWith('X-') ||
               name == 'ATTACH' ||
               name == 'EXDATE' ||
+              name == 'EXRULE' ||
               name == 'RDATE' ||
               (name == 'DURATION' && task.dueAt == null))) {
         yield line;
@@ -134,9 +156,8 @@ bool _retainsExtras(
       if (index != source.reminderChildIndex) yield child.join('\n');
     }
     for (final zone in source.timezones) {
-      if (zone.tzid == advancedZone &&
-          !after.timezones.any((other) => other.tzid == zone.tzid) &&
-          isGeneratedCalendarZone(zone.tzid, zone.lines)) {
+      if (identical(source, before) &&
+          _canReplaceAdvanceZone(before, after, task, zone)) {
         continue;
       }
       yield zone.lines.join('\n');
@@ -157,6 +178,39 @@ bool _retainsExtras(
     available[part] = count - 1;
   }
   return true;
+}
+
+// Reminders can omit a generated definition or replace its baseline
+// with the last historical transition. _sameAdvance checks the schedule
+// and alarm. The zone must also agree for all remaining occurrences.
+bool _canReplaceAdvanceZone(
+  SourceCalendarParts before,
+  SourceCalendarParts after,
+  Task task,
+  ({String tzid, List<String> lines}) zone,
+) {
+  final advance = task.pendingRepeatStart;
+  final start = after.dtstartLine;
+  final id = zone.tzid;
+  if (advance == null || start == null || parseDateLine(start)?.tzid != id) {
+    return false;
+  }
+  if (!after.timezones.any((other) => other.tzid == id)) {
+    return isGeneratedCalendarZone(id, zone.lines);
+  }
+  final due = _single(after, 'DUE');
+  if (due == null ||
+      parseDateLine(due)?.tzid != id ||
+      hasOccurrenceReferences(before) ||
+      hasOccurrenceReferences(after)) {
+    return false;
+  }
+  final alarm = task.reminderAt;
+  final earliest = alarm != null && alarm.isBefore(advance) ? alarm : advance;
+  final offset = fixedCalendarOffsetSince(before, id, earliest);
+  return offset != null &&
+      offset == fixedCalendarOffsetSince(after, id, earliest) &&
+      isGeneratedCalendarZone(id, zone.lines);
 }
 
 /// Check the same schedule after a PUT without a strong ETag as after a
@@ -196,29 +250,34 @@ bool _sameAdvance(
   // A pending advance uses its original zone. A submitted object already
   // carries the exact time basis selected by the writer.
   final expected = CalendarSchedule.forTask(master, original, deviceZone: null);
-  String? single(String name) => actual.properties
-      .where((line) => parseContentLine(line)?.name == name)
-      .singleOrNull;
-  final due = single('DUE');
+  final due = _single(actual, 'DUE');
   if (!_sameDate(expected.due, due) ||
-      single('RRULE') == null ||
+      _single(actual, 'RRULE') == null ||
+      actual.properties.any(
+        (line) => parseContentLine(line)?.name == 'DURATION',
+      ) ||
       _references(original, exclusions) != _references(actual, const [])) {
     return false;
   }
-  final start = single('DTSTART');
+  final start = _single(actual, 'DTSTART');
   var alarm = actual.reminderTriggerLine;
   if (!_sameDate(expected.start, start)) {
     // A second client can use the same zero-length form we repair on
     // write. Accept only that exact, provably equivalent transformation.
-    if (!_sameDate(start, due)) return false;
-    final repaired = CalendarSchedule.forTask(server, actual, deviceZone: null);
-    if (repaired.repairedTrigger == null ||
-        !_sameDate(expected.start, repaired.start)) {
+    if (draft.dueIsDateOnly ||
+        start == null ||
+        !_sameDate(start, due) ||
+        !_equivalentTimedStart(expected, start)) {
       return false;
     }
-    alarm = repaired.repairedTrigger;
+    final repaired = CalendarSchedule.forTask(server, actual, deviceZone: null);
+    if (!_sameDate(expected.start, repaired.start)) return false;
+    // Only a START alarm needs conversion. An existing END alarm must
+    // still pass the offset checks below, even when no repair was needed.
+    alarm = repaired.repairedTrigger ?? alarm;
   }
-  if (draft.dueIsDateOnly || draft.reminderAt == null) return true;
+  if (draft.dueIsDateOnly) return true;
+  if (draft.reminderAt == null) return alarm == null;
   // An absolute trigger may fire at the expected time once, but will not
   // repeat. A timed advance must retain the offset from each deadline.
   final trigger = alarm == null ? null : parseContentLine(alarm);
@@ -252,6 +311,36 @@ bool _sameAdvance(
   return offset.days == 0;
 }
 
+// A one-second correction must not change the repeat day or move an
+// occurrence across an inclusive UNTIL. Compare wall clocks in the same zone.
+bool _equivalentTimedStart(CalendarSchedule expected, String start) {
+  final original = expected.start;
+  final rule = expected.rule;
+  if (original == null ||
+      rule == null ||
+      rule.toUpperCase().contains('UNTIL=')) {
+    return false;
+  }
+  final before = parseDateLine(original);
+  final after = parseDateLine(start);
+  if (before == null ||
+      after == null ||
+      before.kind != after.kind ||
+      before.tzid != after.tzid) {
+    return false;
+  }
+  final first = parseCalendarFields(before.value);
+  final second = parseCalendarFields(after.value);
+  return first != null &&
+      second != null &&
+      first.day == second.day &&
+      second.difference(first) == const Duration(seconds: 1);
+}
+
+String? _single(SourceCalendarParts source, String name) => source.properties
+    .where((line) => parseContentLine(line)?.name == name)
+    .singleOrNull;
+
 bool _sameDate(String? left, String? right) {
   if (left == null || right == null) return false;
   final a = parseDateLine(left);
@@ -279,14 +368,23 @@ String _references(SourceCalendarParts source, List<String> added) {
   return [...lines, ...source.todosBefore, ...source.todosAfter].join('\n');
 }
 
+/// Identifies the destination of a history create. Only [serverHasTaskUpdate]
+/// can decide whether it also contains every local edit.
+bool isHistoryDestination(Task server, Task draft) =>
+    draft.syncStatus == TaskSyncStatus.pendingCreate &&
+    draft.remoteUri == null &&
+    draft.sourceCalendarData == null &&
+    draft.accountId == server.accountId &&
+    draft.collectionId == server.collectionId &&
+    draft.uid == server.uid &&
+    isHistoryDraft(draft) &&
+    server.remoteUri?.pathSegments.lastOrNull ==
+        Uri.decodeComponent(calDavCreateFileName(draft));
+
 // A 412 on a history create can mean either a retry or two independent
 // completions. Never match an unrelated resource by title and deadline.
 bool _matchesHistory(SourceCalendarParts source, Task server, Task draft) {
-  if (!isHistoryDraft(draft) ||
-      draft.remoteUri != null ||
-      draft.sourceCalendarData != null ||
-      server.remoteUri!.pathSegments.lastOrNull !=
-          Uri.decodeComponent(calDavCreateFileName(draft)) ||
+  if (!isHistoryDestination(server, draft) ||
       !draft.isCompleted ||
       draft.recurrenceRule != null ||
       draft.reminderAt != null ||

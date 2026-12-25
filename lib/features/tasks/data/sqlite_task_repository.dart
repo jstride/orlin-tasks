@@ -891,11 +891,12 @@ INSERT INTO task_move_copies (
       final Task saved;
       try {
         final row = _taskRow(localId);
-        saved = replacement(row == null ? null : _taskFromRow(row));
-        if (saved.localId != localId && _taskRow(saved.localId) != null) {
-          throw StateError('The destination is already cached.');
-        }
+        final current = row == null ? null : _taskFromRow(row);
+        saved = replacement(current);
         if (saved.localId != localId) {
+          if (!_canRekey(current, saved, savingConflict: false)) {
+            throw StateError('The destination is already cached.');
+          }
           database.raw.execute('DELETE FROM tasks WHERE local_id = ?', [
             localId,
           ]);
@@ -929,6 +930,27 @@ INSERT INTO task_move_copies (
     [localId],
   ).singleOrNull;
 
+  // A paused history create and its destination can coexist in older caches.
+  // A fresh REPORT can replace a synced row even when its ETag has changed.
+  // Only the conflict path can preserve a draft that differs from the server.
+  bool _canRekey(Task? current, Task server, {required bool savingConflict}) {
+    final row = _taskRow(server.localId);
+    if (row == null) return true;
+    if (current == null ||
+        !isHistoryDestination(server, current) ||
+        (!savingConflict && !serverHasTaskUpdate(server, current))) {
+      return false;
+    }
+    final cached = _taskFromRow(row);
+    return cached.syncStatus == TaskSyncStatus.synced &&
+        cached.conflictDraft == null &&
+        cached.accountId == server.accountId &&
+        cached.collectionId == server.collectionId &&
+        cached.uid == server.uid &&
+        cached.remoteUri == server.remoteUri &&
+        server.etag != null;
+  }
+
   /// Called inside the snapshot transaction. Re-read the local row so an edit
   /// made during the REPORT is also retained. Never delete a draft unless both
   /// versions can be committed together.
@@ -955,7 +977,7 @@ INSERT INTO task_move_copies (
       throw StateError('The pending task no longer matches this conflict.');
     }
     if (submitted.localId != server.localId) {
-      if (_taskRow(server.localId) != null) {
+      if (!_canRekey(current, server, savingConflict: true)) {
         throw StateError('The conflicting server task is already cached.');
       }
       database.raw.execute('DELETE FROM tasks WHERE local_id = ?', [

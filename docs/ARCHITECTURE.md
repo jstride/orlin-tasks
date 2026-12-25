@@ -970,6 +970,13 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   clock changes, so a day before 09:00 can differ from 24 hours before it.
   A concurrent advance may omit a generated definition only when the
   original matches the named zone's generated component in full.
+  Reminders can also replace this baseline with the last historical clock
+  change. For a timed advance without exceptions, Orlin accepts that
+  replacement only if both definitions have a single STANDARD transition
+  before the earlier of the new start and alarm, with the same fixed
+  offset thereafter. The start and deadline must use the same zone ID.
+  The schedule and relative alarm still have to match. A fresh server
+  read confirms the saved draft before Orlin clears a review.
 - **Keep seasonal transitions beyond the bundled table.** The
   [zone writer](../lib/infrastructure/caldav/icalendar_timezone.dart) emits
   explicit transitions followed by annual observances for stable seasons
@@ -1097,18 +1104,34 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   repeat has no deadline on the copy, so the timestamps must also match
   across clients to the second. Distinct UIDs stay separate even if titles
   and deadlines match.
+  If a history upload pauses, a fresh REPORT can confirm the same
+  completion from another device. The snapshot transaction checks the
+  current draft again before clearing its warning and adopting the server
+  timestamp. Older caches may already contain both rows. A retry can
+  replace the synced row at the generated destination only after checking
+  its identity. Independent edits stay available for review. A pending
+  change on the destination itself prevents replacement.
 - **Verify the next occurrence.** After a conditional update fails or a PUT
   returns no strong ETag, check the expected start, deadline, time zone,
   exclusions and overrides for an advanced series. A timed reminder must
   still repeat at the same offset. If the server schedule differs, retain
   both versions for review.
+  If another client sets the start equal to the deadline, accept the
+  equivalent one-second correction only on the same calendar day in the
+  same time zone. A rule with an inclusive `UNTIL` needs review because
+  changing the start can exclude the last occurrence. An existing
+  deadline-relative alarm or a task without an alarm can also match.
 - **Preserve exceptions.** [Occurrence projection](../lib/infrastructure/caldav/icalendar_occurrences.dart)
   finds the first open start of supported all-day series with `EXDATE`
   or completed overrides. An exclusion and a completed `RECURRENCE-ID`
   for one start consume it once. Existing overrides stay in the original
   resource. The writer keeps the master dates and full rule, adding only
   the newly completed starts as exclusions. A title change alone adds
-  none. Stop after 4,096 steps. Unsupported selectors, ambiguous overrides
+  none. When verifying the edit, compare both master dates and the
+  exception set even if the first open deadline matches. Moving the
+  original start can change the meaning of a completed override. See
+  [RFC 5545 §3.8.5.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.1).
+  Stop after 4,096 steps. Unsupported selectors, ambiguous overrides
   or unsafe schedule changes cannot silently end a series. The checkbox
   reports a failure if it cannot calculate the next occurrence safely.
 - **Keep the original time basis.** Unrelated edits preserve floating,

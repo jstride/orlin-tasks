@@ -26,8 +26,11 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       [Phase 5 device checks](TODO/CALDAV-COMPLIANCE.md#phase-5-device-checks)
       still need per-client alert times and file picker coverage on Android,
       iOS and macOS.
-      The [combined device checks](TODO/CALDAV-COMPLIANCE.md#repeat-compatibility)
-      still include the D02 date discrepancy in Reminders and E03–E07.
+      [Batch 6A](TODO/CALDAV-COMPLIANCE.md#batch-6a-recurring-tasks)
+      verified H02 simultaneous completions. Reminders still showed an
+      earlier H01 deadline than Orlin and Betterbird. The earlier
+      [reminder checks](TODO/CALDAV-COMPLIANCE.md#repeat-compatibility)
+      remain open where delivery times or client results are missing.
 
 ## Open: device checks and store submission
 

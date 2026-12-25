@@ -21,6 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -32,7 +33,7 @@ Batch 4A covers C20, 4B covers R13, 4C covers R12, 4D covers C21,
 attachments. Batch 5B continues C23 with downloads and saving files.
 Batch 5C covers R17 and Batch 5D covers zone selection and local alarm
 checks for R18. [Test these together](#phase-5-device-checks).
-Run the remaining R20 device checks with E03–E07 in [verification](#verification).
+Batch 6A revisits D02 and D05 with [two focused checks](#batch-6a-recurring-tasks).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -400,8 +401,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [offline checks](../test/features/tasks/application/task_completion_test.dart)
       and [sync retries](../test/features/tasks/application/task_sync_service_integration_test.dart).
       The [device checks](#repeat-compatibility) confirmed the count limit
-      and weekly, monthly and yearly advances. Local tests cover D02 and
-      D05. The device checks below remain open for the updated build.
+      and weekly, monthly and yearly advances. [Batch 6A](#batch-6a-recurring-tasks)
+      covers D02 and D05 locally. Cross-client verification remains open.
 
 ### P2 — Cross-client behaviour
 
@@ -666,6 +667,67 @@ first so Reminders can sync while you check the other tasks.
 - [ ] **Platform coverage** — Repeat G01 and G02 on Android, iOS and
       macOS when available. Check cancellation, saving to a chosen folder,
       switching apps during a download and permission errors.
+
+### Batch 6A recurring tasks
+
+**25 December 2026** — [D02](../test/infrastructure/caldav/caldav_etag_test.dart)
+checks that a rename preserves the original dates, exclusions and completed
+override. A shifted series or missing future occurrence needs review even
+when the next deadline looks correct. [D05](../test/features/tasks/application/task_sync_service_integration_test.dart)
+checks simultaneous completions, interrupted uploads, previously cached
+history and restart. A completed copy with a different UID stays separate.
+The [matching tests](../test/infrastructure/caldav/caldav_task_match_test.dart)
+also protect new server exceptions when restoring missing data.
+
+Flutter analysis found no issues. All 26 focused checks passed. The full
+suite passed 1,155 tests and skipped the opt-in live CalDAV test. Run the
+focused checks from the repository root.
+
+```powershell
+flutter test --no-pub test/infrastructure/caldav/caldav_etag_test.dart test/infrastructure/caldav/caldav_task_match_test.dart test/features/tasks/application/task_sync_service_integration_test.dart --name '[DH]0[25]'
+```
+
+Use a disposable list and two fresh tasks. Wait for all three clients to
+show each new task before completing anything. Record actual dates rather
+than relative labels if the test crosses midnight.
+
+- [ ] **H01 · Betterbird completion.** Create an all-day daily repeat in
+      Orlin due today, ending after three occurrences. In Betterbird,
+      select **Incomplete Tasks** and tick only the row **due today**.
+      Check the completed occurrence in Betterbird. Sync Orlin twice,
+      then rename the active task to **H01 Renamed** in Orlin. Wait for
+      the rename to reach Reminders. After a restart, Orlin and Betterbird
+      should show tomorrow as the first open deadline. Record the date
+      Reminders shows, even if it still shows today. Leave the series intact.
+      **25 December 2026, Perth.** Orlin and Betterbird showed 26 December
+      as the next deadline. Betterbird's Completed Tasks view showed no H01.
+      After the rename, Orlin's synced cache still held `FREQ=DAILY;COUNT=3`,
+      the exclusion for the 24 December start and a completed occurrence
+      due 25 December under the same task UID. Betterbird showed the renamed
+      occurrences due 26 and 27 December. Reminders still showed **H01Renamed**
+      due 25 December at 14:03. On retest the synced Orlin task remained
+      due 26 December. The discrepancy in Reminders remains open.
+- [x] **H02 · Concurrent completion.** Create a daily task in Orlin due
+      tomorrow at 09:00 with a reminder 15 minutes before. After the initial
+      sync, disconnect the Orlin device. Complete the same occurrence once
+      in Orlin and once in Reminders. Let Betterbird receive the Reminders
+      change before reconnecting Orlin. Sync Orlin twice and restart.
+      In Orlin expect one active repeat due the day after tomorrow at 09:00
+      with an 08:45 reminder. Record the time Reminders displays and the
+      completed count after each sync. Different clients can create
+      separate completed copies, but further syncs must not add more or
+      advance the series again.
+      **25 December 2026, Perth.** Reminders displayed 08:45 before
+      completion. The two completions were ten seconds apart. Orlin
+      retained two completed copies due 26 December and one active task
+      due 27 December at 09:00 with an 08:45 alarm. It requested review
+      because the returned Perth definition started at the last clock
+      change in 2009 and Orlin's baseline started in 1970. Both specify
+      UTC+08:00 for the remaining series. The regression test reproduces
+      this case and rechecks a saved review with an unchanged list token.
+      On retest the saved review cleared. A read-only cache check confirmed
+      all three rows synced, with the two completed copies retained and one
+      active repeat still due 27 December at 09:00 with the 08:45 reminder.
 
 ### Repeat compatibility
 

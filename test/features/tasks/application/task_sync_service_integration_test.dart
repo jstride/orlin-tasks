@@ -413,6 +413,52 @@ void main() {
   );
 
   test(
+    'D02 a competing rename cannot silently move the series anchor',
+    () async {
+      final fixture = await demoAccount();
+      final remote = fixture.remoteCollection;
+      const dates = 'DTSTART;VALUE=DATE:20261216\r\nDUE;VALUE=DATE:20261217';
+      const original =
+          'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\n'
+          'UID:series\r\nSUMMARY:Original\r\n$dates\r\n'
+          'RRULE:FREQ=DAILY;COUNT=3\r\nEXDATE;VALUE=DATE:20261216\r\n'
+          'END:VTODO\r\nBEGIN:VTODO\r\nUID:series\r\n'
+          'RECURRENCE-ID;VALUE=DATE:20261216\r\nSTATUS:COMPLETED\r\n'
+          'COMPLETED:20261217T110000Z\r\nEND:VTODO\r\nEND:VCALENDAR\r\n';
+      remote.addTask(objectName: 'series.ics', calendarData: original);
+      await harness.syncService.syncAccount(fixture.account);
+      final repo = harness.taskRepository;
+      final task = _singleTask(await repo.loadTasks());
+      expect(task.dueAt, DateTime.utc(2026, 12, 18));
+      await repo.updateTask(
+        task.copyWith(
+          title: 'Renamed',
+          syncStatus: TaskSyncStatus.pendingUpdate,
+          clearLastSyncedAt: true,
+        ),
+      );
+      final changed = remote.putObject(
+        objectName: 'series.ics',
+        calendarData: original
+            .replaceFirst('Original', 'Renamed')
+            .replaceFirst(
+              dates,
+              'DTSTART;VALUE=DATE:20261217\r\nDUE;VALUE=DATE:20261218',
+            ),
+      );
+      final result = await harness.syncService.syncAccount(fixture.account);
+      expect((result as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
+      final (reopened, sync) = harness.restartFromDisk();
+      await sync.syncAccount(fixture.account);
+      final latest = _singleTask(await reopened.loadTasks());
+      expect(latest.dueAt, task.dueAt);
+      expect(latest.conflictDraft?.sourceCalendarData, task.sourceCalendarData);
+      expect(latest.conflictDraft?.title, latest.title);
+      expect(remote.objects.values.single, same(changed));
+    },
+  );
+
+  test(
     'C02 completes the next open day and keeps Betterbird history',
     () async {
       final fixture = await demoAccount();
@@ -678,6 +724,115 @@ void main() {
     );
   }
 
+  test(
+    'H02 Reminders replaces the Perth baseline on concurrent completion',
+    () async {
+      final fixture = await demoAccount();
+      final remote = fixture.remoteCollection;
+      final repository = harness.taskRepository;
+      const uid = 'h02';
+      final due = DateTime.utc(2026, 12, 26, 1);
+      const early = Duration(minutes: 15);
+      await repository.createTask(
+        _localTask(
+          localId: 'offline',
+          accountId: fixture.account.accountId,
+          collectionId: fixture.collection.collectionId,
+          uid: uid,
+          title: 'H02',
+          now: DateTime.utc(2026, 12, 25),
+          dueAt: due,
+          reminderAt: due.subtract(early),
+          recurrenceRule: 'FREQ=DAILY',
+        ),
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      final original = _singleTask(await repository.loadTasks());
+      expect(original.sourceCalendarData, contains('DTSTART:19700101T000000'));
+      await setTaskCompletion(
+        repository,
+        original,
+        completed: true,
+        now: DateTime.utc(2026, 12, 25, 6, 4, 35),
+      );
+      final pending = harness.database.raw.select(
+        'SELECT * FROM tasks WHERE uid = ?',
+        [uid],
+      ).single;
+      final snapshot = jsonEncode(Map<String, Object?>.from(pending));
+      final path = remote.objects.keys.single;
+      const perth =
+          'BEGIN:VTIMEZONE\nTZID:Australia/Perth\nBEGIN:STANDARD\n'
+          'DTSTART:20090329T030000\nTZNAME:AWST\nTZOFFSETFROM:+0900\n'
+          'TZOFFSETTO:+0800\nEND:STANDARD\nEND:VTIMEZONE\n';
+      String fromReminders(int day, {required bool done}) => _vtodo(
+        uid: done ? 'ios-done' : uid,
+        summary: 'H02',
+        status: done ? 'COMPLETED' : 'NEEDS-ACTION',
+        completedAt: done ? '20261225T060445Z' : null,
+        customProperties: [
+          'DTSTART;TZID=Australia/Perth:202612${day}T090000',
+          'DUE;TZID=Australia/Perth:202612${day}T090000',
+          if (!done) 'RRULE:FREQ=DAILY',
+          'BEGIN:VALARM',
+          'ACTION:DISPLAY',
+          'DESCRIPTION:Reminder',
+          'TRIGGER:-PT15M',
+          'X-WR-ALARMUID:keep',
+          'END:VALARM',
+        ],
+      ).replaceFirst('BEGIN:VTODO', '${perth}BEGIN:VTODO');
+      remote.putObject(
+        objectName: 'ios-done.ics',
+        calendarData: fromReminders(26, done: true),
+      );
+      final advanced = remote.putObject(
+        objectName: path,
+        calendarData: fromReminders(27, done: false),
+      );
+      Future<void> check(SqliteTaskRepository repo) async {
+        final rows = (await repo.loadTasks() as Success<List<Task>>).value;
+        final active = rows.singleWhere((t) => !t.isCompleted);
+        expect(active.syncStatus, TaskSyncStatus.synced);
+        expect(active.conflictDraft, isNull);
+        expect(active.pendingRepeatStart, isNull);
+        expect(active.dueAt, due.add(const Duration(days: 1)));
+        expect(active.reminderAt, active.dueAt!.subtract(early));
+        expect(active.sourceCalendarData, contains('DTSTART:20090329T030000'));
+        expect(active.sourceCalendarData, contains('X-WR-ALARMUID:keep'));
+        expect(rows.where((t) => t.isCompleted).map((t) => t.dueAt), [
+          due,
+          due,
+        ]);
+        expect(remote.objects[path], same(advanced));
+        expect(remote.objects, hasLength(3));
+      }
+
+      final result = await harness.syncService.syncAccount(fixture.account);
+      await check(repository);
+      expect((result as Success<TaskSyncSummary>).value.hasWarnings, isFalse);
+
+      // Simulate the matching review left by an earlier build. Recheck it
+      // against a fresh server read even though the collection token is unchanged.
+      harness.database.raw.execute(
+        "UPDATE tasks SET sync_status = 'syncConflict', conflict_data = ? WHERE uid = ?",
+        [snapshot, uid],
+      );
+      final (reopened, sync) = harness.restartFromDisk();
+      final requests = harness.server.requests..clear();
+      for (var i = 0; i < 2; i++) {
+        final next = await sync.syncAccount(fixture.account);
+        expect((next as Success<TaskSyncSummary>).value.hasWarnings, isFalse);
+        await check(reopened);
+      }
+      expect(requests.where((r) => r.method == 'REPORT'), isNotEmpty);
+      expect(
+        requests.where((r) => r.method == 'PUT' || r.method == 'DELETE'),
+        isEmpty,
+      );
+    },
+  );
+
   group('C03 daily completion', () {
     late _AccountFixture fixture;
     late SqliteTaskRepository repository;
@@ -928,6 +1083,179 @@ void main() {
         }
       },
     );
+
+    for (final (seconds, edited) in [(0, false), (25, false), (25, true)]) {
+      test(
+        'D05 retry checks cached history ($seconds seconds apart, edited: $edited)',
+        () async {
+          await completeOffline(17);
+          final pending =
+              (await repository.loadPendingSyncTasks() as Success<List<Task>>)
+                  .value;
+          final history = pending.singleWhere((t) => t.isCompleted);
+          await sync();
+          // Older caches could contain both a paused local create and the
+          // copy downloaded in a subsequent REPORT, under different local IDs.
+          final timestamp = history.createdAt.add(Duration(seconds: seconds));
+          await repository.createTask(
+            history.copyWith(
+              title: edited ? 'Local edit' : history.title,
+              createdAt: timestamp,
+              completedAt: timestamp,
+              updatedAt: timestamp,
+              storageBlocked: true,
+            ),
+          );
+          expect(
+            (await repository.loadTasks() as Success<List<Task>>).value,
+            hasLength(3),
+          );
+          final objects = fixture.remoteCollection.objects;
+          if (seconds != 0) {
+            // Another client refreshed the resource since it was cached.
+            final name = calDavCreateFileName(history);
+            fixture.remoteCollection.putObject(
+              objectName: name,
+              calendarData: objects[name]!.calendarData,
+            );
+          }
+          final etags = objects.map(
+            (name, object) => MapEntry(name, object.etag),
+          );
+          final (reopened, service) = harness.restartFromDisk();
+          harness.server.requests.clear();
+          final retry = await service.syncAccount(fixture.account);
+          expect(retry, isA<Success<TaskSyncSummary>>());
+          expect((retry as Success<TaskSyncSummary>).value.hasWarnings, edited);
+          await service.syncAccount(fixture.account);
+          final rows =
+              (await reopened.loadTasks() as Success<List<Task>>).value;
+          expect(rows, hasLength(2));
+          final done = rows.singleWhere((t) => t.isCompleted);
+          expect(done.completedAt, history.completedAt);
+          expect(done.title, history.title);
+          expect(
+            done.syncStatus,
+            edited ? TaskSyncStatus.syncConflict : TaskSyncStatus.synced,
+          );
+          expect(done.conflictDraft?.title, edited ? 'Local edit' : null);
+          expect(
+            objects.map((name, object) => MapEntry(name, object.etag)),
+            etags,
+          );
+          final writes = harness.server.requests.where(
+            (r) => ['PUT', 'DELETE'].contains(r.method),
+          );
+          expect(writes.single.headers['if-none-match'], '*');
+        },
+      );
+    }
+
+    test(
+      'D05 a cached history row with its own edit cannot be replaced',
+      () async {
+        await completeOffline(17);
+        final pending =
+            (await repository.loadPendingSyncTasks() as Success<List<Task>>)
+                .value;
+        final history = pending.singleWhere((t) => t.isCompleted);
+        await sync();
+        final uploaded = _taskByUid(await repository.loadTasks(), history.uid);
+        await repository.createTask(history.copyWith(storageBlocked: true));
+        await repository.updateTask(
+          uploaded.copyWith(
+            title: 'Keep this pending edit',
+            syncStatus: TaskSyncStatus.pendingUpdate,
+          ),
+        );
+        final result = await repository.applyUploadedTask(
+          submitted: history,
+          uploaded: uploaded,
+        );
+        expect(result, isA<Failure<Task>>());
+        final (reopened, _) = harness.restartFromDisk();
+        final rows =
+            (await reopened.loadPendingSyncTasks() as Success<List<Task>>)
+                .value;
+        expect(rows, hasLength(2));
+        expect(
+          rows.singleWhere((t) => t.localId == history.localId).storageBlocked,
+          isTrue,
+        );
+        expect(
+          rows.singleWhere((t) => t.localId == uploaded.localId).title,
+          'Keep this pending edit',
+        );
+      },
+    );
+
+    for (final status in [507, 403]) {
+      test(
+        'D05 a fresh matching history copy resolves HTTP $status without a second upload',
+        () async {
+          await completeOffline(17);
+          final remote = fixture.remoteCollection;
+          final pending =
+              (await repository.loadPendingSyncTasks() as Success<List<Task>>)
+                  .value;
+          final history = pending.singleWhere((t) => t.isCompleted);
+          final name = calDavCreateFileName(history);
+          final path = '${remote.path}$name';
+          harness.server.beforeRequest = (request) {
+            if (request.method != 'PUT' || request.path != path) return;
+            harness.server.fail(method: 'PUT', path: path, statusCode: status);
+            // A second Orlin device uploaded this occurrence while our PUT failed.
+            remote.putObject(
+              objectName: name,
+              calendarData: request.body.replaceAll(
+                '20261217T090000Z',
+                '20261217T090025Z',
+              ),
+            );
+          };
+          final result = await harness.syncService.syncAccount(fixture.account);
+          expect(result, isA<Success<TaskSyncSummary>>());
+          expect(
+            (result as Success<TaskSyncSummary>).value.hasWarnings,
+            isFalse,
+          );
+          harness.server.beforeRequest = null;
+          harness.server.clearFailures();
+          final first = remote.objects[name]!;
+          final initial =
+              (await repository.loadTasks() as Success<List<Task>>).value;
+          final (reopened, syncService) = harness.restartFromDisk();
+          harness.server.requests.clear();
+          for (var i = 0; i < 2; i++) {
+            final retry = await syncService.syncAccount(fixture.account);
+            expect(retry, isA<Success<TaskSyncSummary>>());
+            expect(
+              (retry as Success<TaskSyncSummary>).value.hasWarnings,
+              isFalse,
+            );
+            final rows =
+                (await reopened.loadTasks() as Success<List<Task>>).value;
+            expect(rows, hasLength(2));
+            expect(
+              rows.singleWhere((t) => !t.isCompleted).dueAt,
+              DateTime.utc(2026, 12, 18),
+            );
+            final done = rows.singleWhere((t) => t.isCompleted);
+            expect(done.completedAt, DateTime.utc(2026, 12, 17, 9, 0, 25));
+            expect(done.conflictDraft, isNull);
+            expect(done.syncStatus, TaskSyncStatus.synced);
+            expect(remote.objects[name], same(first));
+          }
+          expect(initial, hasLength(2));
+          expect(
+            harness.server.requests.where(
+              (r) => ['PUT', 'DELETE'].contains(r.method),
+            ),
+            isEmpty,
+          );
+        },
+      );
+    }
 
     test(
       'keeping a conflicting master allows retry without new history',

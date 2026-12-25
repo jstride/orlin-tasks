@@ -6,6 +6,7 @@ import 'package:orlin_tasks/core/security/secure_credential_store.dart';
 import 'package:orlin_tasks/features/account_setup/application/account_setup_controller.dart';
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
 import 'package:orlin_tasks/features/account_setup/domain/caldav_credentials.dart';
+import 'package:orlin_tasks/features/tasks/domain/completed_occurrence_uid.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
@@ -261,6 +262,9 @@ class TaskSyncService {
     final warnings = pushSummary.warnings
         .where((warning) => !matched.contains(warning.localId))
         .toList(growable: false);
+    final blockedCount =
+        pushSummary.storageBlockedCount -
+        pushSummary.blockedTaskIds.where(matched.contains).length;
     stopwatch.stop();
     _log.info(
       '$mode completed in '
@@ -271,7 +275,7 @@ class TaskSyncService {
       'cachedLists=${selectiveResult.reusedCollectionCount} '
       'cachedTasks=${selectiveResult.reusedTaskCount} '
       'matchedUpdates=${matched.length} '
-      'storageBlocked=${pushSummary.storageBlockedCount} warnings=${warnings.length}',
+      'storageBlocked=$blockedCount warnings=${warnings.length}',
     );
     for (final warning in warnings) {
       _log.warning('$mode warning action=${warning.action.name}');
@@ -282,8 +286,10 @@ class TaskSyncService {
         refreshedLists: selectiveResult.refreshedCollectionCount,
         refreshedTasks: selectiveResult.refreshedTaskCount,
         warnings: warnings,
-        rejected: pushSummary.rejected,
-        storageBlockedCount: pushSummary.storageBlockedCount,
+        rejected: pushSummary.rejected
+            .where((warning) => !matched.contains(warning.localId))
+            .toList(growable: false),
+        storageBlockedCount: blockedCount,
         rejectedListName: pushSummary.rejectedListName,
         removedLists: removedLists,
       ),
@@ -503,9 +509,28 @@ class TaskSyncService {
       return Failure(error);
     }
     final refreshedTasks = (refreshedTasksResult as Success<List<Task>>).value;
+    // Another device may have stored the same completion while this device's
+    // create was paused. Use only fresh REPORT data and have the snapshot
+    // transaction recheck the draft before adopting the server's timestamp.
+    final pausedHistory = {
+      for (final task in cachedTasks)
+        if (task.writePaused &&
+            task.syncStatus == TaskSyncStatus.pendingCreate &&
+            isHistoryDraft(task))
+          (task.collectionId, task.uid): task,
+    };
+    Task checkHistory(Task remote) {
+      final draft = pausedHistory[(remote.collectionId, remote.uid)];
+      if (draft == null || !serverHasTaskUpdate(remote, draft)) return remote;
+      return remote.copyWith(
+        syncStatus: TaskSyncStatus.syncConflict,
+        conflictDraft: draft,
+      );
+    }
+
     return Success(
       _SelectiveRefreshResult(
-        snapshotTasks: [...reusedTasks, ...refreshedTasks],
+        snapshotTasks: [...reusedTasks, ...refreshedTasks.map(checkHistory)],
         refreshedCollectionCount: changedCollections.length,
         refreshedTaskCount: refreshedTasks.length,
         reusedCollectionCount: unchangedCollectionIds.length,
@@ -632,7 +657,8 @@ class TaskSyncService {
       for (final collection in collections) collection.collectionId: collection,
     };
     var pushedCount = 0;
-    var storageBlockedCount = 0;
+    var blockedLists = 0;
+    final blockedTaskIds = <String>{};
     String? rejectedListName;
     final warnings = <TaskSyncWarning>[];
     final conflicts = <Task>[];
@@ -648,7 +674,7 @@ class TaskSyncService {
       if (!userInitiated &&
           collection.metadataSyncStatus ==
               TaskCollectionMetadataSyncStatus.storageBlocked) {
-        storageBlockedCount++;
+        blockedLists++;
         continue;
       }
       _log.info('Pushing pending task list metadata to remote CalDAV');
@@ -681,7 +707,7 @@ class TaskSyncService {
               return Failure(markError);
             }
             if (full) {
-              storageBlockedCount++;
+              blockedLists++;
             } else {
               rejectedListName ??= collection.displayName;
             }
@@ -693,7 +719,7 @@ class TaskSyncService {
 
     for (final pending in pendingTasks) {
       if (pending.storageBlocked && !userInitiated) {
-        storageBlockedCount++;
+        blockedTaskIds.add(pending.localId);
         continue;
       }
       if (pending.writePaused && !userInitiated) {
@@ -740,7 +766,7 @@ class TaskSyncService {
 
       if (result case Failure(:final error)) {
         if (error.code == AppErrorCode.insufficientStorage) {
-          storageBlockedCount++;
+          blockedTaskIds.add(task.localId);
           continue;
         }
         if (error.code == AppErrorCode.writeRejected) {
@@ -807,7 +833,8 @@ class TaskSyncService {
     return Success(
       _PushPendingChangesResult(
         pushedCount: pushedCount,
-        storageBlockedCount: storageBlockedCount,
+        blockedLists: blockedLists,
+        blockedTaskIds: blockedTaskIds,
         rejectedListName: rejectedListName,
         conflicts: conflicts,
         warnings: warnings,
@@ -1088,7 +1115,8 @@ class TaskSyncWarning {
 class _PushPendingChangesResult {
   const _PushPendingChangesResult({
     required this.pushedCount,
-    required this.storageBlockedCount,
+    required this.blockedLists,
+    required this.blockedTaskIds,
     required this.rejectedListName,
     required this.conflicts,
     required this.warnings,
@@ -1096,7 +1124,9 @@ class _PushPendingChangesResult {
   });
 
   final int pushedCount;
-  final int storageBlockedCount;
+  final int blockedLists;
+  final Set<String> blockedTaskIds;
+  int get storageBlockedCount => blockedLists + blockedTaskIds.length;
   final String? rejectedListName;
   final List<Task> conflicts;
   final List<TaskSyncWarning> warnings;

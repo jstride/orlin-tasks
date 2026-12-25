@@ -278,6 +278,62 @@ void main() {
     });
   });
 
+  group('D02 rename with a completed Betterbird occurrence', () {
+    const dates = 'DTSTART;VALUE=DATE:20261216\r\nDUE;VALUE=DATE:20261217';
+    const exclusion = 'EXDATE;VALUE=DATE:20261216';
+    const completed =
+        'BEGIN:VTODO\r\nUID:task\r\nRECURRENCE-ID;VALUE=DATE:20261216\r\n'
+        'STATUS:COMPLETED\r\nCOMPLETED:20261217T110000Z\r\nEND:VTODO';
+    final renamed = edit.copyWith(
+      sourceTodoIndex: 0,
+      sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+        'END:VTODO',
+        '$dates\r\nRRULE:FREQ=DAILY;COUNT=3\r\n$exclusion\r\n'
+            'END:VTODO\r\n$completed',
+      ),
+      dueAt: DateTime.utc(2026, 12, 18),
+      dueIsDateOnly: true,
+      recurrenceRule: 'FREQ=DAILY;COUNT=3',
+    );
+
+    for (final (label, from, to) in [
+      ('unchanged', dates, dates),
+      (
+        'shifted master',
+        dates,
+        'DTSTART;VALUE=DATE:20261217\r\nDUE;VALUE=DATE:20261218',
+      ),
+      ('lost final day', exclusion, '$exclusion\r\nEXDATE;VALUE=DATE:20261218'),
+    ]) {
+      test(
+        'GET verifies the full schedule with the same first open day ($label)',
+        () async {
+          respond = (request) {
+            if (request.method == 'PUT') return http.Response('', 204);
+            final body = requests.first.body;
+            expect(body, contains(from));
+            expect(body, contains(completed));
+            return http.Response.bytes(
+              utf8.encode(body.replaceFirst(from, to)),
+              200,
+              headers: {'etag': '"stored"'},
+            );
+          };
+          final saved = await update(renamed);
+          expect(requests.map((r) => r.method), ['PUT', 'GET']);
+          if (from == to) {
+            expect((saved as Success<Task>).value.dueAt, renamed.dueAt);
+          } else {
+            expect(
+              (saved as Failure<Task>).error.code,
+              AppErrorCode.syncConflict,
+            );
+          }
+        },
+      );
+    }
+  });
+
   group('D05 timed series returned by a second client', () {
     const trigger = 'TRIGGER;RELATED=START;X-TEST="a:b":-PT15M';
     const schedule =
@@ -298,6 +354,104 @@ void main() {
       dueAt: DateTime.utc(2026, 12, 20, 9),
       reminderAt: DateTime.utc(2026, 12, 20, 8, 45),
     );
+
+    for (final alarm in [true, false]) {
+      test(
+        'GET accepts an equivalent zero-length advance (END alarm: $alarm)',
+        () async {
+          respond = (request) {
+            if (request.method == 'PUT') return http.Response('', 204);
+            final body = requests.first.body;
+            expect(body, contains('DTSTART:20261220T085959Z'));
+            expect(body.contains('RELATED=END:-PT15M'), alarm);
+            return http.Response.bytes(
+              utf8.encode(body.replaceFirst('T085959Z', 'T090000Z')),
+              200,
+              headers: {'etag': '"stored"'},
+            );
+          };
+          final task = advance().copyWith(clearReminderAt: !alarm);
+          final saved = await update(task);
+          expect(saved, isA<Success<Task>>());
+          final value = (saved as Success<Task>).value;
+          expect(value.dueAt, task.dueAt);
+          expect(value.reminderAt, task.reminderAt);
+          expect(value.pendingRepeatStart, isNull);
+        },
+      );
+    }
+
+    test(
+      'GET rejects a midnight rewrite that changes the monthly repeat day',
+      () async {
+        final monthEnd = advance().copyWith(
+          pendingRepeatStart: DateTime.utc(2027, 1, 31, 23, 59, 59),
+          dueAt: DateTime.utc(2027, 2, 1),
+          recurrenceRule: 'FREQ=MONTHLY',
+          clearReminderAt: true,
+        );
+        respond = (request) {
+          if (request.method == 'PUT') return http.Response('', 204);
+          final body = requests.first.body;
+          expect(body, contains('DTSTART:20270131T235959Z'));
+          return http.Response.bytes(
+            utf8.encode(
+              body.replaceFirst('20270131T235959Z', '20270201T000000Z'),
+            ),
+            200,
+            headers: {'etag': '"stored"'},
+          );
+        };
+        final saved = await update(monthEnd);
+        expect(requests.map((r) => r.method), ['PUT', 'GET']);
+        expect((saved as Failure<Task>).error.code, AppErrorCode.syncConflict);
+      },
+    );
+
+    test('GET rejects a zero-length rewrite with a malformed alarm', () async {
+      respond = (request) {
+        if (request.method == 'PUT') return http.Response('', 204);
+        final body = requests.first.body.replaceFirst('T085959Z', 'T090000Z');
+        return http.Response.bytes(
+          utf8.encode(
+            body.replaceFirst(
+              'END:VTODO',
+              'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Alert\r\n'
+                  'TRIGGER;RELATED=END:bogus\r\nEND:VALARM\r\nEND:VTODO',
+            ),
+          ),
+          200,
+          headers: {'etag': '"stored"'},
+        );
+      };
+      final saved = await update(advance().copyWith(clearReminderAt: true));
+      expect((saved as Failure<Task>).error.code, AppErrorCode.syncConflict);
+    });
+
+    test('GET cannot move a final start across an inclusive UNTIL', () async {
+      final last = advance().copyWith(
+        recurrenceRule: 'FREQ=DAILY;UNTIL=20261220T085959Z',
+        clearReminderAt: true,
+      );
+      respond = (request) {
+        if (request.method == 'PUT') return http.Response('', 204);
+        final body = requests.first.body;
+        expect(body, contains('UNTIL=20261220T085959Z'));
+        return http.Response.bytes(
+          utf8.encode(
+            body.replaceFirst(
+              'DTSTART:20261220T085959Z',
+              'DTSTART:20261220T090000Z',
+            ),
+          ),
+          200,
+          headers: {'etag': '"stored"'},
+        );
+      };
+      final saved = await update(last);
+      expect(requests.map((r) => r.method), ['PUT', 'GET']);
+      expect((saved as Failure<Task>).error.code, AppErrorCode.syncConflict);
+    });
 
     test(
       'explicit START keeps trigger parameters and the exact offset',

@@ -24,6 +24,41 @@ bool isGeneratedCalendarZone(String id, List<String> lines) {
   return expected.join('\n') == lines.join('\n');
 }
 
+/// A single STANDARD onset can describe the last historical clock change
+/// instead of a synthetic baseline. Only compare the resulting fixed offset
+/// once that change is past. Never infer equivalence from one sample of a
+/// seasonal zone or an unrecognised rule.
+Duration? fixedCalendarOffsetSince(
+  SourceCalendarParts source,
+  String id,
+  DateTime since,
+) {
+  final definition = source.timezones.where((z) => z.tzid == id).singleOrNull;
+  if (definition == null) return null;
+  final zone = _CalendarComponent.parse(definition.lines).single;
+  final standard = zone.children.singleOrNull;
+  if (zone.properties.length != 1 ||
+      standard == null ||
+      standard.name != 'STANDARD' ||
+      standard.children.isNotEmpty ||
+      standard.properties.any(
+        (line) => !const {
+          'DTSTART',
+          'TZOFFSETFROM',
+          'TZOFFSETTO',
+          'TZNAME',
+        }.contains(parseContentLine(line)?.name),
+      )) {
+    return null;
+  }
+  final location = source.resolveZone(id);
+  if (location == null) return null;
+  final onset = location.transitionAt.singleOrNull;
+  final at = since.millisecondsSinceEpoch;
+  if (onset == null || onset >= at) return null;
+  return location.timeZone(at).offset;
+}
+
 /// Extend only Orlin's exact former transition table. Single observations
 /// cannot establish provenance, even if their TZID is a familiar name.
 List<String> _extendLegacyTable(String id, List<String> lines) {
