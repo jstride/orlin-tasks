@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/core/security/secure_credential_store.dart';
 import 'package:orlin_tasks/core/time/clock.dart';
@@ -399,6 +400,136 @@ END:VCALENDAR</c:calendar-data>''');
       );
     },
   );
+
+  test('startup rebooks pending all-day deadlines for 09:00 local', () async {
+    final day = Task(
+      accountId: 'personal',
+      localId: 'day',
+      collectionId: 'tasks',
+      uid: 'day',
+      title: 'Task',
+      status: TaskStatus.needsAction,
+      syncStatus: TaskSyncStatus.synced,
+      createdAt: _now,
+      updatedAt: _now,
+      dueAt: DateTime.utc(2026, 12, 17),
+      dueIsDateOnly: true,
+    );
+    int due(String id) =>
+        stableNotificationId(notificationKey(id, TaskNotificationKind.due));
+    final gateway = _Reminders({
+      due('day'): 'task:day',
+      due('past'): 'task:past',
+      due('other'): 'task:different',
+    });
+    final service = TaskNotificationService(
+      gateway: gateway,
+      rules: const TaskNotificationRules(),
+      clock: _Clock(),
+      repairedReminderIds: {'day', 'past', 'delivered', 'other'},
+    );
+    await service.prepareForReminders(
+      cachedTasks: [
+        day,
+        day.copyWith(localId: 'past', dueAt: DateTime.utc(2026, 12, 13)),
+        day.copyWith(localId: 'delivered'),
+        day.copyWith(localId: 'other'),
+      ],
+    );
+    expect(gateway.changes, [
+      'schedule ${due('day')}',
+      'cancel ${due('past')}',
+    ]);
+    expect(
+      gateway.scheduled.single.scheduledAt,
+      DateTime(2026, 12, 17, 9).toUtc(),
+    );
+    expect(gateway.permissions, 0);
+  });
+
+  test(
+    'travel keeps a pending due slot when its reminder already fired',
+    () async {
+      final moved = Task(
+        accountId: 'personal',
+        localId: 'moved',
+        collectionId: 'tasks',
+        uid: 'item',
+        title: 'Task',
+        status: TaskStatus.needsAction,
+        syncStatus: TaskSyncStatus.synced,
+        createdAt: _now,
+        updatedAt: _now,
+        reminderAt: _now.add(const Duration(hours: 1)),
+        dueAt: _now.add(const Duration(hours: 2)),
+      );
+      final unchanged = moved.copyWith(localId: 'startup');
+      const rules = TaskNotificationRules();
+      final due = rules.requestsForTask(task: moved, now: _now).last;
+      final startup = rules.requestForTask(task: unchanged, now: _now)!;
+      final gateway = _Reminders({
+        due.id: due.payload,
+        startup.id: startup.payload,
+      });
+      final service = TaskNotificationService(
+        gateway: gateway,
+        rules: rules,
+        clock: _Clock(),
+        repairedReminderIds: {unchanged.localId},
+      );
+      await service.prepareForReminders(
+        cachedTasks: [moved, unchanged],
+        changedTaskIds: {moved.localId},
+      );
+      expect(gateway.changes, ['schedule ${due.id}']);
+      expect(gateway.scheduled.single.scheduledAt, moved.dueAt);
+      expect(gateway.permissions, 0);
+    },
+  );
+
+  for (final failure in _ReminderFailure.values) {
+    test('travel reports a pending alert ${failure.name} failure', () async {
+      final task = Task(
+        accountId: 'personal',
+        localId: 'moved',
+        collectionId: 'tasks',
+        uid: 'item',
+        title: 'Task',
+        status: TaskStatus.needsAction,
+        syncStatus: TaskSyncStatus.synced,
+        createdAt: _now,
+        updatedAt: _now,
+        dueAt: _now.add(const Duration(hours: 2)),
+      );
+      const rules = TaskNotificationRules();
+      final due = rules.requestForTask(task: task, now: _now)!;
+      final gateway = _Reminders({due.id: due.payload})..failure = failure;
+      final service = TaskNotificationService(
+        gateway: gateway,
+        rules: rules,
+        clock: _Clock(),
+      );
+      Future<Result<void>> refresh() => service.prepareForReminders(
+        cachedTasks: [
+          failure == _ReminderFailure.cancel
+              ? task.copyWith(dueAt: _now.subtract(const Duration(hours: 1)))
+              : task,
+        ],
+        changedTaskIds: {task.localId},
+      );
+
+      expect(await refresh(), isA<Failure<void>>());
+      gateway.failure = null;
+      expect(await refresh(), isA<Success<void>>());
+      expect(gateway.changes, [
+        if (failure == _ReminderFailure.cancel)
+          'cancel ${due.id}'
+        else
+          'schedule ${due.id}',
+      ]);
+      expect(gateway.permissions, 0);
+    });
+  }
 }
 
 class _Clock implements Clock {
@@ -406,28 +537,48 @@ class _Clock implements Clock {
   DateTime now() => _now;
 }
 
+enum _ReminderFailure { read, schedule, cancel }
+
 class _Reminders extends NoopTaskNotificationGateway
     implements PendingNotificationReader {
   _Reminders(this.pending);
 
   final Map<int, String> pending;
   final changes = <String>[];
+  final scheduled = <TaskNotificationRequest>[];
+  int permissions = 0;
+  _ReminderFailure? failure;
+  static const _failed = Failure<void>(
+    AppError(code: AppErrorCode.unknown, message: 'Unavailable'),
+  );
 
   @override
-  Future<Map<int, String>> pendingPayloads() async => pending;
+  Future<Result<void>> requestPermissionIfNeeded() async {
+    permissions++;
+    return const Success(null);
+  }
+
+  @override
+  Future<Map<int, String>> pendingPayloads() async {
+    if (failure == _ReminderFailure.read) throw StateError('Unavailable');
+    return pending;
+  }
 
   @override
   Future<Result<void>> schedule(
     TaskNotificationRequest request, {
     bool verifyPending = true,
   }) async {
+    if (failure == _ReminderFailure.schedule) return _failed;
     changes.add('schedule ${request.id}');
+    scheduled.add(request);
     pending[request.id] = request.payload;
     return const Success(null);
   }
 
   @override
   Future<Result<void>> cancel(int id) async {
+    if (failure == _ReminderFailure.cancel) return _failed;
     changes.add('cancel $id');
     pending.remove(id);
     return const Success(null);

@@ -630,6 +630,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   final Map<String, _AccountSyncStatus> _accountSyncStatuses = {};
   AppRefreshInterval? _activeRefreshInterval;
   Timer? _periodicRefreshTimer;
+  late final Timer _zoneTimer;
+  late final AppLifecycleListener _zoneListener;
+  bool _zoneCheckQueued = false;
   bool _initialSyncScheduled = false;
   bool _loggedThemeSnapshot = false;
 
@@ -639,7 +642,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       : cachedAccountsHomeDataProvider(widget.allAccounts);
 
   @override
+  void initState() {
+    super.initState();
+    _zoneListener = AppLifecycleListener(
+      onResume: () => _checkDeviceZone(resume: true),
+    );
+    // A desktop window may remain in focus while the system clock changes.
+    // This is a local check, independent of the user's network sync interval.
+    _zoneTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _checkDeviceZone();
+      }
+    });
+  }
+
+  bool _checkDeviceZone({bool resume = false}) {
+    if (_isSyncing) {
+      _zoneCheckQueued = true;
+      return false;
+    }
+    return ref.read(refreshDeviceTimeZoneProvider)(
+      widget.allAccounts,
+      resume: resume,
+    );
+  }
+
+  @override
   void dispose() {
+    _zoneTimer.cancel();
+    _zoneListener.dispose();
     _periodicRefreshTimer?.cancel();
     _taskCompletionViewState.dispose();
     _bulkSelectionController.dispose();
@@ -3050,6 +3081,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
       return;
     }
+    if (!_checkDeviceZone()) return;
     _log.info('Sync requested source=$source');
 
     setState(() {
@@ -3104,6 +3136,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       );
       return;
     }
+    if (!_checkDeviceZone()) return;
     _log.info('Push requested source=$source');
 
     setState(() {
@@ -3193,6 +3226,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             statusEntries[index];
       }
     });
+    if (_zoneCheckQueued) {
+      _zoneCheckQueued = false;
+      _checkDeviceZone(resume: true);
+    }
     unawaited(_reconcileCompletionViewState());
     if (failedAccounts.isNotEmpty) {
       final isPersistent = _isPersistentSyncFailure(firstErrorCode);
@@ -18330,11 +18367,12 @@ class _TaskRow extends StatelessWidget {
     final now = DateTime.now();
     final name = dateTimeFormatter.relativeDayName(dueAt, relativeTo: now);
     if (name != null) return name;
-    final dueDate = dateTimeFormatter.displayDate(dueAt);
-    final today = dateTimeFormatter.displayDate(now);
-    final difference = dueDate.difference(today).inDays;
+    final difference = dateTimeFormatter.displayDayDifference(
+      dueAt,
+      relativeTo: now,
+    );
     if (difference > -7 && difference < 7) {
-      return _shortWeekday(dueDate);
+      return _shortWeekday(dateTimeFormatter.displayDateTime(dueAt));
     }
 
     return dateTimeFormatter.formatShortMonthDay(dueAt);

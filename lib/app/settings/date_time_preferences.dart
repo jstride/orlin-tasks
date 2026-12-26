@@ -266,14 +266,20 @@ class AppDateTimeFormatter {
     return '${formatNumericDate(dateTime)} ${formatTime(dateTime)}';
   }
 
-  /// Count calendar days, including when a clock change shortens a day.
-  String? relativeDayName(DateTime dateTime, {DateTime? relativeTo}) {
+  /// Count displayed calendar days even when the clock changes overnight.
+  int displayDayDifference(DateTime dateTime, {DateTime? relativeTo}) {
     final day = displayDateTime(dateTime);
     final today = displayDateTime(relativeTo ?? DateTime.now());
-    final difference = DateTime.utc(day.year, day.month, day.day)
-        .difference(DateTime.utc(today.year, today.month, today.day))
-        .inDays;
-    return switch (difference) {
+    final reference = DateTime.utc(today.year, today.month, today.day);
+    return DateTime.utc(
+      day.year,
+      day.month,
+      day.day,
+    ).difference(reference).inDays;
+  }
+
+  String? relativeDayName(DateTime dateTime, {DateTime? relativeTo}) {
+    return switch (displayDayDifference(dateTime, relativeTo: relativeTo)) {
       -1 => 'Yesterday',
       0 => 'Today',
       1 => 'Tomorrow',
@@ -289,9 +295,7 @@ class AppDateTimeFormatter {
   }
 
   String formatHumanDate(DateTime dateTime, {DateTime? relativeTo}) {
-    final value = displayDate(dateTime);
-    final today = displayDate(relativeTo ?? DateTime.now());
-    final difference = value.difference(today).inDays;
+    final difference = displayDayDifference(dateTime, relativeTo: relativeTo);
 
     if (difference == 0) {
       return 'Today';
@@ -300,7 +304,7 @@ class AppDateTimeFormatter {
       return 'Tomorrow';
     }
     if (difference > 1 && difference < 7) {
-      return _weekdayName(value);
+      return _weekdayName(displayDateTime(dateTime));
     }
     return formatShortMonthDay(dateTime);
   }

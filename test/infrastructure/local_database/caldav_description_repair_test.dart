@@ -102,7 +102,7 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
       row['description'] = 'Notes Added';
     }
     reopen();
-    expect(cache.raw.userVersion, 7);
+    expect(cache.raw.userVersion, 8);
     expect(rows(), expected);
 
     seed('later', source: original);
@@ -185,7 +185,7 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
       'status': 'failed',
     });
     reopen();
-    expect(cache.raw.userVersion, 7);
+    expect(cache.raw.userVersion, 8);
     expect(rows(), expected);
     seed('later', source: failed);
     reopen();
@@ -262,7 +262,7 @@ VALUES (?, 'a', 'c', 'item', ?, '"version"', 'Title', ?, 'needsAction',
       });
     }
     reopen();
-    expect(cache.raw.userVersion, 7);
+    expect(cache.raw.userVersion, 8);
     expect(rows(), expected);
     expect(cache.repairedReminderIds, {...corrected, 'review'});
 
@@ -376,7 +376,7 @@ WHERE local_id != 'timed'
       'reminder_at': corrected,
     });
     reopen(zone: 'Australia/Perth');
-    expect(cache.raw.userVersion, 7);
+    expect(cache.raw.userVersion, 8);
     expect(cache.repairedReminderIds, {'synced', 'edited'});
     expect(rows(), expected);
     reopen(zone: 'Australia/Perth');
@@ -568,14 +568,202 @@ UPDATE tasks SET due_is_date_only=1, due_at='2026-10-05T00:00:00.000Z',
     expect(cache.repairedReminderIds, {'winter'});
   });
 
+  test('v8 recovers newly readable clocks without overwriting edits', () {
+    cache.raw.userVersion = 7;
+    String imported(String id) => _calendar(
+      'BEGIN:VTODO\r\nUID:item\r\nDUE;TZID=$id:20261217T100000\r\n'
+      '${display}END:VTODO\r\n',
+    );
+    final legacy = imported('Asia/Calcutta');
+    seed('alias', source: legacy, status: 'pendingUpdate');
+    seed('folded', source: legacy.replaceFirst('TZID', 'TZ\r\n ID'));
+    seed('windows', source: imported('India Standard Time'));
+    seed('changed', source: legacy);
+    setDeadline('changed', DateTime.utc(2027, 1, 1));
+    seed('cleared', source: imported('Asia/Kolkata'), status: 'pendingUpdate');
+    seed('embedded', source: zoned('Asia/Calcutta'), status: 'pendingUpdate');
+    seed('unknown', source: imported('Some/Unknown'));
+    seed('deleted', source: legacy, status: 'pendingDelete');
+    final expected = rows();
+    for (final id in ['alias', 'folded', 'windows']) {
+      expected[id]!['due_at'] = '2026-12-17T04:30:00.000Z';
+      expected[id]!['reminder_at'] = '2026-12-17T04:15:00.000Z';
+    }
+    reopen();
+    expect(cache.repairedReminderIds, {'alias', 'folded', 'windows'});
+    expect(rows(), expected);
+    reopen();
+    expect(cache.repairedReminderIds, isEmpty);
+    expect(rows(), expected);
+  });
+
+  test(
+    'travel adjusts floating clocks and alarms, preserving offline edits',
+    () {
+      reopen(zone: 'Australia/Perth');
+      final source = _calendar(
+        'BEGIN:VTODO\r\nUID:item\r\nDUE:20261217T090000\r\n'
+        '${display}END:VTODO\r\n',
+      );
+      for (final id in ['rename', 'newDue', 'newAlarm', 'cleared', 'deleted']) {
+        seed(
+          id,
+          source: source,
+          reminder: '2026-12-17T00:45:00Z',
+          status: id == 'deleted' ? 'pendingDelete' : 'pendingUpdate',
+        );
+        if (id != 'cleared') setDeadline(id, DateTime.utc(2026, 12, 17, 1));
+      }
+      setDeadline('newDue', DateTime.utc(2026, 12, 17, 2));
+      cache.raw.execute(
+        "UPDATE tasks SET reminder_at='2026-12-17T00:09:00Z' WHERE local_id='newAlarm'",
+      );
+      final draft = rows()['rename']!;
+      seed('review', source: null, conflict: jsonEncode(draft));
+      seed(
+        'utc',
+        source: source.replaceFirst('090000', '010000Z'),
+        reminder: '2026-12-17T00:45:00Z',
+      );
+      setDeadline('utc', DateTime.utc(2026, 12, 17, 1));
+      seed(
+        'named',
+        source: source.replaceFirst('DUE:', 'DUE;TZID=Australia/Perth:'),
+        reminder: '2026-12-17T00:45:00Z',
+      );
+      setDeadline('named', DateTime.utc(2026, 12, 17, 1));
+      seed('fallback', source: null, status: 'pendingCreate');
+      setDeadline('fallback', DateTime.utc(2026, 12, 17));
+      cache.raw.execute(
+        "UPDATE tasks SET due_is_date_only=1 WHERE local_id='fallback'",
+      );
+
+      final expected = rows();
+      const due = '2026-12-16T22:00:00.000Z';
+      const alarm = '2026-12-16T21:45:00.000Z';
+      expected['rename']!['due_at'] = due;
+      expected['rename']!['reminder_at'] = alarm;
+      expected['newAlarm']!['due_at'] = due;
+      expected['review']!['conflict_data'] = jsonEncode({
+        ...draft,
+        'due_at': due,
+        'reminder_at': alarm,
+      });
+      expect(cache.refreshTimeZone('Australia/Sydney'), isTrue);
+      expect(cache.localTimeZoneId, 'Australia/Sydney');
+      expect(cache.repairedReminderIds, {'rename', 'newAlarm', 'fallback'});
+      expect(rows(), expected);
+      expect(cache.refreshTimeZone('Australia/Sydney'), isFalse);
+      reopen(zone: 'Australia/Sydney');
+      expect(cache.repairedReminderIds, isEmpty);
+      expect(rows(), expected);
+    },
+  );
+
+  test(
+    'an offline floating advance travels with both clocks and its alarm',
+    () {
+      reopen(zone: 'Australia/Perth');
+      final source = _calendar(
+        'BEGIN:VTODO\r\nUID:item\r\nDTSTART:20261217T085900\r\n'
+        'DUE:20261217T090000\r\nRRULE:FREQ=DAILY\r\n'
+        '${display}END:VTODO\r\n',
+      );
+      for (final id in ['advanced', 'changed', 'mismatch']) {
+        seed(
+          id,
+          source: source,
+          status: 'pendingUpdate',
+          reminder: id == 'changed' ? _now : '2026-12-19T00:45:00.000Z',
+        );
+        setDeadline(id, DateTime.utc(2026, 12, 19, id == 'mismatch' ? 2 : 1));
+      }
+      cache.raw.execute('''
+UPDATE tasks SET recurrence_rule='FREQ=DAILY',
+ pending_repeat_start='2026-12-19T00:59:00.000Z'
+''');
+      final original = rows();
+      final expected = rows();
+      for (final id in ['advanced', 'changed']) {
+        expected[id]!['due_at'] = '2026-12-18T22:00:00.000Z';
+        expected[id]!['pending_repeat_start'] = '2026-12-18T21:59:00.000Z';
+      }
+      expected['advanced']!['reminder_at'] = '2026-12-18T21:45:00.000Z';
+      expect(cache.refreshTimeZone('Australia/Sydney'), isTrue);
+      expect(rows(), expected);
+      reopen(zone: 'Australia/Perth');
+      expect(rows(), original);
+    },
+  );
+
+  test('a floating START alarm uses nominal days across a DST transition', () {
+    reopen(zone: 'Australia/Perth');
+    final alarm = display.replaceFirst(';RELATED=END:-PT15M', ':-P1D');
+    seed(
+      'start',
+      source: _calendar(
+        'BEGIN:VTODO\r\nUID:item\r\nDTSTART:20261004T090000\r\n'
+        '${alarm}END:VTODO\r\n',
+      ),
+      reminder: '2026-10-03T01:00:00Z',
+    );
+    reopen(zone: 'Australia/Sydney');
+    expect(rows()['start']!['reminder_at'], '2026-10-02T23:00:00.000Z');
+    expect(rows()['start']!['due_at'], isNull);
+  });
+
+  test('correcting Hobart to Sydney keeps the floating task and alert', () {
+    reopen(zone: 'Australia/Hobart');
+    seed(
+      'rename',
+      source: _calendar(
+        'BEGIN:VTODO\r\nUID:item\r\nDUE:20270120T090000\r\n'
+        '${display}END:VTODO\r\n',
+      ),
+      status: 'pendingUpdate',
+      reminder: '2027-01-19T21:45:00.000Z',
+    );
+    setDeadline('rename', DateTime.utc(2027, 1, 19, 22));
+    final before = rows();
+
+    expect(cache.refreshTimeZone('Australia/Sydney'), isTrue);
+    expect(
+      cache.raw
+          .select('SELECT zone_id FROM caldav_alarm_zone')
+          .single['zone_id'],
+      'Australia/Sydney',
+    );
+    expect(cache.repairedReminderIds, isEmpty);
+    expect(rows(), before);
+    reopen(zone: 'Australia/Sydney');
+    expect(rows(), before);
+  });
+
+  test('a failed zone update leaves the previous projection intact', () {
+    reopen(zone: 'Australia/Perth');
+    seed('local', source: _calendar(_todo('DUE:20261217T090000')));
+    setDeadline('local', DateTime.utc(2026, 12, 17, 1));
+    final before = rows();
+    cache.raw.execute('''
+CREATE TRIGGER interrupt BEFORE INSERT ON caldav_alarm_zone
+BEGIN SELECT RAISE(ABORT, 'interrupted'); END
+''');
+    expect(() => cache.refreshTimeZone('Australia/Sydney'), throwsA(anything));
+    expect(cache.localTimeZoneId, 'Australia/Perth');
+    expect(rows(), before);
+    cache.raw.execute('DROP TRIGGER interrupt');
+    expect(cache.refreshTimeZone('Australia/Sydney'), isTrue);
+    expect(rows()['local']!['due_at'], '2026-12-16T22:00:00.000Z');
+  });
+
   test('does not modify a newer database version', () {
-    cache.raw.userVersion = 8;
+    cache.raw.userVersion = 9;
     seed('future', source: original);
     seed('future-status', source: _calendar(_todo('STATUS:FAILED')));
     seed('future-reminder', source: both, reminder: oldTime);
     final before = rows();
     reopen();
-    expect(cache.raw.userVersion, 8);
+    expect(cache.raw.userVersion, 9);
     expect(rows(), before);
   });
 }

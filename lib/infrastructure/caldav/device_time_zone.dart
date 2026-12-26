@@ -1,46 +1,84 @@
-/// Estimates an IANA zone from the device's name and UTC offsets.
+/// Resolves the device's IANA zone using its identifier, name and UTC offsets.
 ///
-/// Dart only exposes the device's offset and a name (`AEDT`, or on Windows the
-/// Windows zone name). A name alone may be ambiguous, so check it against
+/// Dart's clock name can be ambiguous or localized. Check candidates against
 /// several years of samples, including seasonal changes. This cannot predict
 /// later changes to local time laws.
 library;
 
 import 'package:orlin_tasks/infrastructure/caldav/windows_time_zones.dart';
-import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:orlin_tasks/infrastructure/time_zone_database.dart';
+import 'package:orlin_tasks/infrastructure/windows_device_time_zone.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 /// The device's zone id, or null if it is UTC or cannot be matched.
 ///
-/// Worked out once per run: a device zone change needs a restart to be seen.
-String? detectDeviceTimeZoneId() {
-  if (!_detected) {
-    _detected = true;
-    _detectedId = inferTimeZoneId(
-      offsetAt: (instant) => instant.toLocal().timeZoneOffset,
-      zoneName: DateTime.now().timeZoneName,
-      now: DateTime.now(),
-    );
-  }
-  return _detectedId;
+/// Check the current name and offsets cheaply during normal use. On resume
+/// resample even if two regions happen to share today's clock and name.
+String? detectDeviceTimeZoneId({bool refresh = false}) {
+  final now = DateTime.now();
+  return _deviceZone.resolve(
+    now: now,
+    name: now.timeZoneName,
+    windowsKey: readWindowsTimeZoneKey(),
+    offsetAt: (instant) => instant.toLocal().timeZoneOffset,
+    refresh: refresh,
+  );
 }
 
-var _detected = false;
-String? _detectedId;
+final _deviceZone = DeviceTimeZoneDetector();
+
+/// The cache needs to distinguish UTC from a local clock with no known rules.
+/// An empty marker means the previous offset cannot safely be reconstructed.
+String cacheTimeZoneId(String? id, Duration offset) =>
+    id ?? (offset == Duration.zero ? 'UTC' : '');
+
+class DeviceTimeZoneDetector {
+  (String, String?, int, Duration, Duration, Duration)? _signature;
+  String? _id;
+
+  String? resolve({
+    required DateTime now,
+    required String name,
+    String? windowsKey,
+    required Duration Function(DateTime) offsetAt,
+    bool refresh = false,
+  }) {
+    final year = now.toUtc().year;
+    final signature = (
+      name,
+      windowsKey,
+      year,
+      offsetAt(now.toUtc()),
+      offsetAt(DateTime.utc(year, 1, 15)),
+      offsetAt(DateTime.utc(year, 7, 15)),
+    );
+    if (refresh || signature != _signature) {
+      _id = inferTimeZoneId(
+        offsetAt: offsetAt,
+        now: now,
+        zoneName: name,
+        windowsKey: windowsKey,
+      );
+      _signature = signature;
+    }
+    return _id;
+  }
+}
 
 /// The IANA zone whose offsets equal [offsetAt] (given a UTC instant) from a
 /// year before [now] to three years after, or null if none does or the offset is
 /// always zero.
 ///
-/// Several zones can match (`America/New_York` and `America/Detroit`). [zoneName]
-/// is the device's name. Try an exact identifier, a fixed offset if the
-/// device supplies only that, then Windows names and regional abbreviations.
+/// Prefer the configured [windowsKey] when its rules fit the device. Then
+/// try [zoneName] as an IANA identifier, fixed offset, Windows display name
+/// or regional abbreviation.
 String? inferTimeZoneId({
   required Duration Function(DateTime utcInstant) offsetAt,
   required DateTime now,
   String? zoneName,
+  String? windowsKey,
 }) {
-  tz_data.initializeTimeZones();
+  ensureTimeZonesInitialized();
   final samples = _sampleInstants(now);
   final deviceOffsets = [for (final instant in samples) offsetAt(instant)];
   if (deviceOffsets.every((offset) => offset == Duration.zero)) {
@@ -56,6 +94,11 @@ String? inferTimeZoneId({
   }
 
   final zones = tz.timeZoneDatabase.locations;
+  // Sydney and Hobart can share both AEDT and every sampled offset. Only
+  // the configured key distinguishes them, including after a live switch.
+  final configured = zones[ianaZoneForWindowsName(windowsKey)];
+  if (configured != null && matchesDevice(configured)) return configured.name;
+
   final exact = zones[zoneName];
   if (exact != null && exact.name.contains('/') && matchesDevice(exact)) {
     return exact.name;
@@ -69,6 +112,13 @@ String? inferTimeZoneId({
     if (fixed != null && matchesDevice(fixed)) return fixed.name;
   }
 
+  // A Windows name can also map to a fixed zone outside the regional
+  // candidates below, such as Dateline Standard Time (Etc/GMT+12).
+  final windowsZone = zones[ianaZoneForWindowsName(zoneName)];
+  if (windowsZone != null && matchesDevice(windowsZone)) {
+    return windowsZone.name;
+  }
+
   final matches = [
     for (final location in zones.values)
       if (_isRegionZone(location.name) && matchesDevice(location)) location,
@@ -77,11 +127,7 @@ String? inferTimeZoneId({
     return null;
   }
 
-  final windowsZone = ianaZoneForWindowsName(zoneName);
   int rank(tz.Location location) {
-    if (location.name == windowsZone) {
-      return 0;
-    }
     final preferred = _preferredZones.contains(location.name);
     final named =
         location.timeZone(now.millisecondsSinceEpoch).abbreviation == zoneName;

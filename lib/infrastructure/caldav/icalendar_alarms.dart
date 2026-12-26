@@ -28,6 +28,7 @@ DateTime? calDavReminderFromSource(
     legacy: legacy,
     legacyZones: legacyZones,
     localTimeZoneId: legacy ? null : localTimeZoneId,
+    floatingZoneId: legacy ? null : localTimeZoneId,
     dayShift: dayShift,
   );
 }
@@ -64,6 +65,7 @@ DateTime? _parseCalDavReminderAt(
   bool legacy = false,
   bool legacyZones = false,
   required String? localTimeZoneId,
+  String? floatingZoneId,
   Duration dayShift = Duration.zero,
 }) {
   final trigger = properties['TRIGGER'];
@@ -105,11 +107,19 @@ DateTime? _parseCalDavReminderAt(
     field,
     source: source,
     legacyZones: legacyZones,
+    floatingZoneId: floatingZoneId,
   );
   final offset = CalendarDuration.tryParse(trigger.rawValue);
   if (start == null || offset == null) return null;
-  DateTime? add(DateTime anchor, CalendarDuration duration) =>
-      duration.addToTimed(anchor, field, source, legacyZones: legacyZones);
+  DateTime? add(DateTime anchor, CalendarDuration duration) {
+    if (floatingZoneId != null &&
+        field.parameter('TZID') == null &&
+        !field.rawValue.endsWith('Z')) {
+      final zone = resolveCalendarZone(floatingZoneId);
+      return zone == null ? null : duration.addTo(anchor, zone: zone);
+    }
+    return duration.addToTimed(anchor, field, source, legacyZones: legacyZones);
+  }
 
   var anchor = start;
   if (durationValue != null) {

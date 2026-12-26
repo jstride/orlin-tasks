@@ -176,9 +176,15 @@ class TaskNotificationService {
   /// next pass reschedule every task with a future reminder.
   Map<int, DateTime>? _scheduled;
 
-  /// Budget passes run one at a time, so a sync and an edit cannot interleave
-  /// their bookkeeping.
+  /// Serialize budget passes and pending repairs so a zone change cannot
+  /// interleave with a sync or an edit.
   Future<void> _budgetQueue = Future<void>.value();
+
+  Future<Result<void>> _enqueue(Future<Result<void>> Function() operation) {
+    final run = _budgetQueue.then((_) => operation());
+    _budgetQueue = run.then((_) {}, onError: (Object _) {});
+    return run;
+  }
 
   Future<Result<void>> reconcileTask(Task task) async {
     return reconcileTaskWithFeedback(task, showUserFeedback: true);
@@ -200,25 +206,50 @@ class TaskNotificationService {
     return const Success(null);
   }
 
+  /// At startup, repair alerts identified during cache migration. On a device
+  /// zone change, pass only the freshly affected [changedTaskIds]. Neither
+  /// path requests permission or creates a new notification budget slot.
   Future<Result<void>> prepareForReminders({
     List<Task> cachedTasks = const [],
-  }) async {
+    Set<String>? changedTaskIds,
+  }) => _enqueue(() => _prepareForReminders(cachedTasks, changedTaskIds));
+
+  Future<Result<void>> _prepareForReminders(
+    List<Task> cachedTasks,
+    Set<String>? changedTaskIds,
+  ) async {
     final prepared = await gateway.prepareForReminders();
     if (prepared case Failure(:final error)) {
       _log.warning('Notification preparation failed code=${error.code.name}');
       return Failure(error);
     }
+    final repairs = changedTaskIds ?? repairedReminderIds;
+    final migrations = changedTaskIds == null
+        ? legacyReminderIds
+        : const <String, String>{};
     if (gateway case final PendingNotificationReader reader
         when cachedTasks.isNotEmpty &&
-            (legacyReminderIds.isNotEmpty || repairedReminderIds.isNotEmpty)) {
+            (migrations.isNotEmpty || repairs.isNotEmpty)) {
+      var repaired = false;
       try {
-        await _migratePendingReminders(
+        repaired = await _migratePendingReminders(
           cachedTasks,
           await reader.pendingPayloads(),
+          repairs,
+          migrations,
         );
       } on Object {
-        _log.warning(
-          'Could not migrate pending reminders after cache upgrade.',
+        _log.warning('Could not refresh pending reminders.');
+      }
+      // Startup migrations are best effort. During travel the caller can
+      // prompt a sync, which must recheck the budget after a partial repair.
+      if (!repaired && changedTaskIds != null) {
+        _scheduled = null;
+        return const Failure(
+          AppError(
+            code: AppErrorCode.unknown,
+            message: 'Could not refresh pending reminders.',
+          ),
         );
       }
     }
@@ -228,15 +259,20 @@ class TaskNotificationService {
 
   // Replace only reminders that are still pending. The system may already
   // have delivered others, or skipped them under the scheduling budget.
-  Future<void> _migratePendingReminders(
+  Future<bool> _migratePendingReminders(
     List<Task> tasks,
     Map<int, String> pending,
+    Set<String> repairs,
+    Map<String, String> migrations,
   ) async {
     final now = clock.now();
+    var repaired = true;
     for (final task in tasks) {
-      final oldId = legacyReminderIds[task.localId];
-      if (repairedReminderIds.contains(task.localId)) {
-        await _repairPendingAlerts(task, oldId, now, pending);
+      final oldId = migrations[task.localId];
+      if (repairs.contains(task.localId)) {
+        if (!await _repairPendingAlerts(task, oldId, now, pending)) {
+          repaired = false;
+        }
         continue;
       }
       if (oldId == null) continue;
@@ -263,12 +299,13 @@ class TaskNotificationService {
         }
       }
     }
+    return repaired;
   }
 
   // The old alarm may have been the only pending alert, or shared a slot
   // with the due notification. Refill at most those slots and leave delivered
   // notifications alone. Normal budget reconciliation handles new slots.
-  Future<void> _repairPendingAlerts(
+  Future<bool> _repairPendingAlerts(
     Task task,
     String? oldId,
     DateTime now,
@@ -279,29 +316,38 @@ class TaskNotificationService {
         for (final id in taskNotificationIds(task.copyWith(localId: key)))
           if (pending[id] == 'task:$key') id,
     };
-    if (owned.isEmpty) return;
-    final wanted = rules
-        .requestsForTask(task: task, now: now)
-        .take(owned.length);
-    final due = stableNotificationId(
-      notificationKey(task.localId, TaskNotificationKind.due),
-    );
+    if (owned.isEmpty) return true;
+    var repaired = true;
+    // A pending due alert may now fire at a different instant. Keep its slot
+    // even if travelling west put a delivered reminder back in the future.
+    final requests = rules.requestsForTask(task: task, now: now);
+    final wanted = [
+      for (final request in requests)
+        if (owned.contains(request.id)) request,
+      for (final request in requests)
+        if (!owned.contains(request.id)) request,
+    ].take(owned.length);
     for (final request in wanted) {
       if (pending.containsKey(request.id) && !owned.contains(request.id)) {
         continue;
       }
-      if (request.id == due && owned.remove(due)) continue;
+      owned.remove(request.id);
       if (await gateway.schedule(request) is Failure<void>) {
         _log.warning('Could not replace a pending alert after alarm repair.');
+        repaired = false;
         continue;
       }
-      owned.remove(request.id);
+      _scheduled?[request.id] = request.scheduledAt;
     }
     for (final id in owned) {
       if (await gateway.cancel(id) is Failure<void>) {
         _log.warning('Could not retire an obsolete alert after alarm repair.');
+        repaired = false;
+        continue;
       }
+      _scheduled?.remove(id);
     }
+    return repaired;
   }
 
   Future<Result<void>> showTestNotification() async {
@@ -490,16 +536,14 @@ class TaskNotificationService {
     bool verifyPendingSchedules = true,
   }) {
     final tasks = allTasks.toList(growable: false);
-    final run = _budgetQueue.then(
-      (_) => _reconcileWithinBudget(
+    return _enqueue(
+      () => _reconcileWithinBudget(
         tasks: tasks,
         changedTaskIds: changedTaskIds,
         showUserFeedback: showUserFeedback,
         verifyPendingSchedules: verifyPendingSchedules,
       ),
     );
-    _budgetQueue = run.then((_) {}, onError: (Object _) {});
-    return run;
   }
 
   Future<Result<void>> _reconcileWithinBudget({

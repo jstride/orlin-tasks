@@ -10,7 +10,12 @@ import 'package:sqlite3/sqlite3.dart';
 
 class AppDatabase {
   AppDatabase._(this._database, {String? localTimeZoneId})
-    : localTimeZoneId = localTimeZoneId ?? detectDeviceTimeZoneId() ?? 'UTC' {
+    : _localTimeZoneId =
+          localTimeZoneId ??
+          cacheTimeZoneId(
+            detectDeviceTimeZoneId(),
+            DateTime.now().timeZoneOffset,
+          ) {
     try {
       _migrate();
     } on Object {
@@ -38,7 +43,9 @@ class AppDatabase {
   }
 
   final Database _database;
-  final String localTimeZoneId;
+  static const _version = 8;
+  String _localTimeZoneId;
+  String get localTimeZoneId => _localTimeZoneId;
 
   Database get raw => _database;
 
@@ -171,7 +178,11 @@ CREATE TABLE IF NOT EXISTS app_preferences (
     // New writes always bind their own index, including an explicit null.
     _addColumnIfMissing('tasks', 'source_todo_index', 'INTEGER DEFAULT 0');
     _addColumnIfMissing('tasks', 'conflict_data', 'TEXT');
-    _addColumnIfMissing('tasks', 'storage_blocked', 'INTEGER NOT NULL DEFAULT 0');
+    _addColumnIfMissing(
+      'tasks',
+      'storage_blocked',
+      'INTEGER NOT NULL DEFAULT 0',
+    );
     _addColumnIfMissing('tasks', 'delete_paused', 'INTEGER NOT NULL DEFAULT 0');
     _addColumnIfMissing('tasks', 'write_rejection', 'TEXT');
     _addColumnIfMissing('tasks', 'remote_collection_id', 'TEXT');
@@ -184,25 +195,36 @@ CREATE TABLE IF NOT EXISTS app_preferences (
       "TEXT NOT NULL DEFAULT 'synced'",
     );
     _addColumnIfMissing('accounts', 'is_enabled', 'INTEGER NOT NULL DEFAULT 1');
-    if (_database.userVersion > 7) return;
+    if (_database.userVersion > _version) return;
     _scopeRemoteIdsToAccounts();
     _repairCachedTasks(localTimeZoneId);
   }
 
-  // A zone change can move relative DATE alarms even when every ETag is
-  // unchanged. Store the last resolved zone alongside the cached tasks.
+  /// Keep the in-memory zone and the persisted projection in step. Repeated
+  /// foreground checks in the same zone need no SQLite access.
+  bool refreshTimeZone(String zone) {
+    if (zone == localTimeZoneId || _database.userVersion > _version) {
+      return false;
+    }
+    _repairCachedTasks(zone);
+    _localTimeZoneId = zone;
+    return true;
+  }
+
+  // A zone change can move floating clocks and relative DATE alarms even
+  // when every ETag is unchanged.
   void _repairCachedTasks(String zone) {
     final version = _database.userVersion;
     var previousZone = 'UTC';
     if (version >= 6) {
       final marker = _database.select('SELECT zone_id FROM caldav_alarm_zone');
       previousZone = marker.single['zone_id'] as String;
-      if (version == 7 && previousZone == zone) return;
+      if (version == _version && previousZone == zone) return;
     }
     _database.execute('BEGIN IMMEDIATE');
     try {
       if (version == 2) repairCalDavDescriptions(_database);
-      _repairedReminderIds = repairCalDavCache(
+      final changed = repairCalDavCache(
         _database,
         previousZone: previousZone,
         currentZone: zone,
@@ -217,8 +239,9 @@ CREATE TABLE IF NOT EXISTS caldav_alarm_zone (
         ..execute('INSERT OR REPLACE INTO caldav_alarm_zone VALUES (1, ?)', [
           zone,
         ])
-        ..userVersion = 7
+        ..userVersion = _version
         ..execute('COMMIT');
+      _repairedReminderIds = changed;
     } on Object {
       _database.execute('ROLLBACK');
       rethrow;

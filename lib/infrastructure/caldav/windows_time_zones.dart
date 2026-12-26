@@ -1,12 +1,9 @@
 /// Windows time-zone names and the IANA zone each stands for.
 ///
-/// On Windows, Dart's `DateTime.timeZoneName` is the Windows zone name
-/// (`W. Australia Standard Time`), not an IANA id. This is the primary zone for
-/// each name from the Unicode CLDR `windowsZones` data (territory 001). It is
-/// only a hint for choosing among zones whose UTC offsets match the device's
-/// (Perth, Hong Kong and Singapore are all UTC+8), so a wrong entry can name the
-/// wrong city but never give a wrong time. Zones with no region-style IANA id
-/// (`UTC-02`, `Dateline Standard Time`) are left out.
+/// Device detection prefers the configured Windows key over the runtime
+/// display name and checks the mapped zone against the system clock.
+/// Imported tasks use the mapping only when the calendar has no matching
+/// VTIMEZONE definition.
 library;
 
 /// The IANA zone for a Windows zone name such as `W. Australia Standard Time`
@@ -17,26 +14,34 @@ String? ianaZoneForWindowsName(String? windowsName) {
     return null;
   }
   final standard = windowsName.trim().replaceFirst(
-    RegExp(r' Daylight Time$'),
+    ' Daylight Time',
     ' Standard Time',
   );
   return windowsToIanaZones[standard];
 }
 
-/// Every known Windows zone name and its IANA zone (see [ianaZoneForWindowsName]).
+/// Unicode CLDR territory 001 mappings with current IANA spellings.
+/// https://github.com/unicode-org/cldr/blob/main/common/supplemental/windowsZones.xml
 const windowsToIanaZones = <String, String>{
+  'Dateline Standard Time': 'Etc/GMT+12',
+  'UTC-11': 'Etc/GMT+11',
   'Aleutian Standard Time': 'America/Adak',
   'Hawaiian Standard Time': 'Pacific/Honolulu',
   'Marquesas Standard Time': 'Pacific/Marquesas',
   'Alaskan Standard Time': 'America/Anchorage',
+  'UTC-09': 'Etc/GMT+9',
   'Pacific Standard Time (Mexico)': 'America/Tijuana',
+  'UTC-08': 'Etc/GMT+8',
   'Pacific Standard Time': 'America/Los_Angeles',
+  'British Columbia Standard Time': 'America/Vancouver',
   'US Mountain Standard Time': 'America/Phoenix',
   'Mountain Standard Time (Mexico)': 'America/Mazatlan',
   'Mountain Standard Time': 'America/Denver',
+  'Alberta Standard Time': 'America/Edmonton',
   'Yukon Standard Time': 'America/Whitehorse',
   'Central America Standard Time': 'America/Guatemala',
   'Central Standard Time': 'America/Chicago',
+  'Manitoba Standard Time': 'America/Winnipeg',
   'Easter Island Standard Time': 'Pacific/Easter',
   'Central Standard Time (Mexico)': 'America/Mexico_City',
   'Canada Central Standard Time': 'America/Regina',
@@ -63,10 +68,12 @@ const windowsToIanaZones = <String, String>{
   'Magallanes Standard Time': 'America/Punta_Arenas',
   'Saint Pierre Standard Time': 'America/Miquelon',
   'Bahia Standard Time': 'America/Bahia',
+  'UTC-02': 'Etc/GMT+2',
   'Azores Standard Time': 'Atlantic/Azores',
   'Cape Verde Standard Time': 'Atlantic/Cape_Verde',
+  'UTC': 'Etc/UTC',
   'GMT Standard Time': 'Europe/London',
-  'Greenwich Standard Time': 'Africa/Abidjan',
+  'Greenwich Standard Time': 'Atlantic/Reykjavik',
   'Sao Tome Standard Time': 'Africa/Sao_Tome',
   'Morocco Standard Time': 'Africa/Casablanca',
   'W. Europe Standard Time': 'Europe/Berlin',
@@ -113,7 +120,7 @@ const windowsToIanaZones = <String, String>{
   'India Standard Time': 'Asia/Kolkata',
   'Sri Lanka Standard Time': 'Asia/Colombo',
   'Nepal Standard Time': 'Asia/Kathmandu',
-  'Central Asia Standard Time': 'Asia/Almaty',
+  'Central Asia Standard Time': 'Asia/Bishkek',
   'Bangladesh Standard Time': 'Asia/Dhaka',
   'Omsk Standard Time': 'Asia/Omsk',
   'Myanmar Standard Time': 'Asia/Yangon',
@@ -151,8 +158,10 @@ const windowsToIanaZones = <String, String>{
   'Central Pacific Standard Time': 'Pacific/Guadalcanal',
   'Russia Time Zone 11': 'Asia/Kamchatka',
   'New Zealand Standard Time': 'Pacific/Auckland',
+  'UTC+12': 'Etc/GMT-12',
   'Fiji Standard Time': 'Pacific/Fiji',
   'Chatham Islands Standard Time': 'Pacific/Chatham',
+  'UTC+13': 'Etc/GMT-13',
   'Tonga Standard Time': 'Pacific/Tongatapu',
   'Samoa Standard Time': 'Pacific/Apia',
   'Line Islands Standard Time': 'Pacific/Kiritimati',

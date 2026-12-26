@@ -6,23 +6,28 @@
 /// and floating times need no zone component.
 library;
 
-import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:orlin_tasks/infrastructure/caldav/windows_time_zones.dart';
+import 'package:orlin_tasks/infrastructure/time_zone_database.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 part 'icalendar_future_zone.dart';
+part 'legacy_time_zones.dart';
 
-bool _zonesInitialized = false;
+/// Whether a bare TZID that cache version 7 could not read now resolves.
+/// An embedded definition must be evaluated by its calendar instead.
+bool isNewCalendarZoneId(String id) =>
+    resolveCalendarZone(id, legacy: true) == null &&
+    resolveCalendarZone(id) != null;
 
 /// Resolve the same calendar identifiers when reading, editing and writing.
 /// An unknown TZID must never silently become the device's local time.
 tz.Location? resolveCalendarZone(String id, {bool legacy = false}) {
-  if (!_zonesInitialized) {
-    tz_data.initializeTimeZones();
-    _zonesInitialized = true;
-  }
+  ensureTimeZonesInitialized();
+  // Cache repair must reproduce the old lookup before comparing local edits.
   final name = switch (id.trim()) {
     'AWST' || 'W. Australia Standard Time' => 'Australia/Perth',
-    _ => id.trim(),
+    final value when legacy => _legacyZoneNames.contains(value) ? value : null,
+    final value => ianaZoneForWindowsName(value) ?? value,
   };
   final zone = tz.timeZoneDatabase.locations[name];
   return zone == null || legacy ? zone : _withFutureRules(zone);

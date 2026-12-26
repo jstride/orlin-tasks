@@ -1,13 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:orlin_tasks/core/logging/app_logger.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
 import 'package:orlin_tasks/features/tasks/application/attachment_transfer.dart';
+import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_service.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_attachment.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/attachments/http_attachment_downloader.dart';
 import 'package:orlin_tasks/infrastructure/attachments/system_attachment_saver.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
+import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_attachments.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_task_schedule.dart';
 import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
@@ -56,6 +61,78 @@ final configuredAccountsProvider = FutureProvider<Result<List<CalDavAccount>>>((
 final cachedTaskChangesProvider = StreamProvider<List<Task>>((ref) async* {
   final repository = await ref.watch(taskRepositoryProvider.future);
   yield* repository.watchTasks();
+});
+
+final deviceTimeZoneReaderProvider = Provider((ref) => detectDeviceTimeZoneId);
+
+/// Update the cache before a sync can write an old projection back to CalDAV.
+/// Only pending notification work needs to wait for the new task snapshot.
+final refreshDeviceTimeZoneProvider = Provider((ref) {
+  final readZone = ref.watch(deviceTimeZoneReaderProvider);
+  final log = appLogger('time-zone');
+
+  Future<void> refreshAlerts(
+    Set<String> changed,
+    List<CalDavAccount> accounts,
+  ) async {
+    try {
+      final tasks = await ref.read(cachedTaskChangesProvider.future);
+      if (!ref.mounted) return;
+      final service = ref.read(taskNotificationServiceProvider);
+      if (!service.rules.remindersEnabled) return;
+      final enabled = {
+        for (final a in accounts)
+          if (a.isEnabled) a.accountId,
+      };
+      final result = await service.prepareForReminders(
+        cachedTasks: [
+          for (final task in tasks)
+            if (enabled.contains(task.accountId) &&
+                changed.contains(task.localId))
+              task,
+        ],
+        changedTaskIds: changed,
+      );
+      if (result is Success<void>) return;
+    } on Object catch (error) {
+      log.warning('Could not refresh alerts type=${error.runtimeType}');
+    }
+    if (ref.mounted) {
+      ref
+          .read(taskNotificationFeedbackProvider.notifier)
+          .show(
+            'Could not refresh reminders for this time zone. Try syncing again.',
+          );
+    }
+  }
+
+  return (List<CalDavAccount> accounts, {bool resume = false}) {
+    // Never open a cache just to check the clock. Opening already checks it.
+    if (!ref.read(appDatabaseProvider.exists)) return true;
+    final database = ref.read(appDatabaseProvider).value;
+    if (database == null) return true;
+    try {
+      final zone = cacheTimeZoneId(
+        readZone(refresh: resume),
+        DateTime.now().timeZoneOffset,
+      );
+      if (database.refreshTimeZone(zone)) {
+        ref.invalidate(importedTaskScheduleProvider);
+        ref.invalidate(cachedTaskChangesProvider);
+        final changed = database.repairedReminderIds;
+        if (changed.isNotEmpty) unawaited(refreshAlerts(changed, accounts));
+      }
+      return true;
+    } on Object catch (error) {
+      log.warning(
+        'Could not refresh device time zone type=${error.runtimeType}',
+      );
+      ref
+          .read(taskNotificationFeedbackProvider.notifier)
+          .show('Could not update task times. Sync paused. Try again.');
+      return false;
+    }
+  };
 });
 
 final syncStatusProvider = NotifierProvider<SyncStatusController, SyncState>(

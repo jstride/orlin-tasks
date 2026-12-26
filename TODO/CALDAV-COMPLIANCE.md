@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -34,6 +34,7 @@ attachments. Batch 5B continues C23 with downloads and saving files.
 Batch 5C covers R17 and Batch 5D covers zone selection and local alarm
 checks for R18. [Test these together](#phase-5-device-checks).
 Batch 6A revisits D02 and D05 with [two focused checks](#batch-6a-recurring-tasks).
+Batch 6B checks [time zones and offline travel](#batch-6b-time-zones).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -728,6 +729,65 @@ than relative labels if the test crosses midnight.
       On retest the saved review cleared. A read-only cache check confirmed
       all three rows synced, with the two completed copies retained and one
       active repeat still due 27 December at 09:00 with the 08:45 reminder.
+
+### Batch 6B time zones
+
+- [x] Resolve legacy IANA aliases and Windows names offline, preserve
+      matching embedded definitions and repair newly readable cached clocks.
+- [x] Check device zone changes on resume, while active and before sync.
+      Cover floating clocks, queued repeats, all-day dates, daylight saving
+      labels, fractional offsets and pending notification repairs locally.
+- [x] Verify H03–H05 offline on Windows. On 26 December 2026 the times
+      below survived the Sydney restart and return to Perth. Betterbird
+      showed the offline rename. The synced H03 retained its floating
+      deadline and 15-minute reminder. The Sydney cache marker said
+      `Australia/Hobart` despite the correct clock times.
+- [x] Use the configured Windows key to distinguish Sydney and Hobart.
+      Local tests cover both seasons, switching zones with identical
+      clocks and correcting an existing cache without changing a queued edit.
+- [x] Recheck Sydney on Windows. On 26 December 2026, with Windows
+      set to `AUS Eastern Standard Time`, a read-only check of
+      `caldav_alarm_zone.zone_id` confirmed `Australia/Sydney` on the updated
+      debug build.
+- [x] Switch from Sydney to Hobart while Orlin is open. With Windows set
+      to `Tasmania Standard Time`, the same running session saved
+      `Australia/Hobart`. Both checks showed UTC+11. The Hobart check
+      was online.
+- [ ] Check that `caldav_alarm_zone.zone_id` remains `Australia/Hobart`
+      after an offline restart. Reconnect before reporting the result.
+      No reimport is needed.
+
+For the full round trip use a disposable CalDAV list and leave H01 and H02
+alone. Changing the system zone also affects other apps on the device.
+
+1. Set the device to Perth and Orlin **Settings → Appearance → Time zone**
+   to **System**. Import [phase6b-time-zones.ics](../test/fixtures/phase6b-time-zones.ics)
+   once through Betterbird. Sync Orlin and check the first column below.
+   H03 is floating only if the importer preserved `DUE:20270120T090000`
+   without a `Z` or `TZID`. If it converted the time, record the exported
+   DUE line before interpreting the result.
+2. With Orlin open, go offline and change the device zone to Sydney.
+   Return to Orlin or wait up to a minute with the window active. Check
+   each task, restart Orlin offline and check again.
+3. Rename H03 while offline. Restore the original device zone and network,
+   sync twice and check the rename in Betterbird. Expect one of each task,
+   the original Perth times if back in Perth and no review prompt.
+
+| Task | Perth on 20 January 2027 | Sydney on 20 January 2027 |
+| --- | --- | --- |
+| H03 Floating | 09:00, alert 08:45 | 09:00, alert 08:45 |
+| H04 UTC | 09:00 | 12:00 |
+| H05 All-day | 20 January, no time | 20 January, no time |
+
+The 15-minute reminder label checks the schedule. Actual alert delivery
+is a separate [device check](#phase-5-device-checks).
+
+Run the focused tests from the repository root with the Flutter SDK.
+
+```powershell
+flutter test test/infrastructure/caldav/device_time_zone_test.dart test/infrastructure/caldav/windows_time_zones_test.dart test/infrastructure/caldav/time_zone_fixture_test.dart
+flutter test test/infrastructure/local_database/caldav_description_repair_test.dart test/app/startup/device_time_zone_refresh_test.dart test/app/settings/date_time_preferences_test.dart test/features/tasks/application/caldav_account_isolation_test.dart
+```
 
 ### Repeat compatibility
 

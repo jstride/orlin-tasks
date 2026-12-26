@@ -1,6 +1,25 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orlin_tasks/app/settings/date_time_preferences.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
+import 'package:orlin_tasks/infrastructure/time_zone_database.dart';
+import 'package:timezone/timezone.dart' as tz;
+
+// Exercise a device clock that changes offset regardless of the test host.
+class _ZonedFormatter extends AppDateTimeFormatter {
+  const _ZonedFormatter(this.zone) : super(const AppDateTimePreferences());
+
+  final tz.Location zone;
+
+  @override
+  DateTime displayDateTime(DateTime dateTime) =>
+      tz.TZDateTime.from(dateTime, zone);
+
+  @override
+  DateTime displayDate(DateTime dateTime) {
+    final value = displayDateTime(dateTime);
+    return tz.TZDateTime(zone, value.year, value.month, value.day);
+  }
+}
 
 void main() {
   test('persists date and time preferences', () async {
@@ -174,6 +193,25 @@ void main() {
     expect(
       formatter.formatHumanDate(DateTime.utc(2026, 7, 7), relativeTo: today),
       '7 Jul',
+    );
+  });
+
+  test('relative dates count calendar days across the Sydney clock change', () {
+    ensureTimeZonesInitialized();
+    final zone = tz.getLocation('Australia/Sydney');
+    final formatter = _ZonedFormatter(zone);
+    final today = tz.TZDateTime(zone, 2026, 10, 4);
+    final tomorrow = tz.TZDateTime(zone, 2026, 10, 5);
+    final nextWeek = tz.TZDateTime(zone, 2026, 10, 11);
+
+    expect(tomorrow.difference(today).inHours, 23);
+    expect(formatter.formatHumanDate(tomorrow, relativeTo: today), 'Tomorrow');
+    expect(formatter.relativeDayName(today, relativeTo: tomorrow), 'Yesterday');
+    expect(formatter.displayDayDifference(nextWeek, relativeTo: today), 7);
+    expect(formatter.displayDayDifference(today, relativeTo: nextWeek), -7);
+    expect(
+      formatter.formatHumanDate(nextWeek, relativeTo: today),
+      formatter.formatShortMonthDay(nextWeek),
     );
   });
 

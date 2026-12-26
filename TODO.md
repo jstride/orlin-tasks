@@ -31,6 +31,10 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       earlier H01 deadline than Orlin and Betterbird. The earlier
       [reminder checks](TODO/CALDAV-COMPLIANCE.md#repeat-compatibility)
       remain open where delivery times or client results are missing.
+      [Batch 6B](TODO/CALDAV-COMPLIANCE.md#batch-6b-time-zones) covers
+      legacy and Windows zone names. H03–H05 passed the offline Perth–Sydney
+      round trip. On Windows, Orlin switched from Sydney to Hobart while
+      running, even though both zones had the same UTC offset.
 
 ## Open: device checks and store submission
 

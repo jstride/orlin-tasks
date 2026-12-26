@@ -263,6 +263,27 @@ set SDK-local Git line-ending config, force `*.sh` to LF in the SDK
 clear or rebuild the Flutter SDK cache. Keep Windows and WSL Flutter SDK caches
 separate when possible.
 
+## Time zone data
+
+Orlin ships the [full IANA database](https://pub.dev/packages/timezone#database-variants)
+with the app. The current lockfile selects `timezone` 0.11.2 (tzdb 2026e).
+Updates ship with an app release. There is no runtime download.
+
+1. When time zone rules change, check the [IANA releases](https://www.iana.org/time-zones)
+   and the package changelog. Review the dependency and lockfile change
+   using the repository checklist. Record the bundled tzdb version here.
+2. Check [Windows mappings](../lib/infrastructure/caldav/windows_time_zones.dart)
+   against [Unicode CLDR](https://github.com/unicode-org/cldr/blob/main/common/supplemental/windowsZones.xml)
+   territory `001`. Keep current IANA spellings and confirm that every target
+   resolves. Keep the [version 7 lookup set](../lib/infrastructure/caldav/legacy_time_zones.dart)
+   frozen. It identifies clocks the old app could read during cache repair.
+3. Check for rule or alias changes that affect cached instants with unchanged
+   server ETags. If needed, add a guarded cache migration and tests for
+   pending changes. Keep embedded calendar definitions authoritative.
+4. Run `flutter analyze`, `flutter test` and the
+   [H03–H05 device checks](../TODO/CALDAV-COMPLIANCE.md#batch-6b-time-zones).
+   Verify both sides of a seasonal change and an offline restart.
+
 ## Development Scripts
 
 Developer scripts live under `dev_scripts/`:

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_duration.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_task_status.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
@@ -17,14 +18,29 @@ Set<String> repairCalDavCache(
   final restoreStatuses = db.userVersion < 4;
   final legacyActions = db.userVersion < 5;
   final legacyZones = db.userVersion < 7;
+  // Versions before 7 substituted the host clock for unknown names. Only
+  // v7 left these values unreadable. Earlier nulls can be deliberate clears.
+  final recoverAliases = db.userVersion == 7;
+  final travelled = db.userVersion >= 6 && previousZone != currentZone;
   _Times? recoverTimes(Map<String, Object?> row) => _recoverTimes(
     row,
     legacyActions: legacyActions,
     legacyZones: legacyZones,
+    recoverAliases: recoverAliases,
+    travelled: travelled,
     previousZone: previousZone,
     currentZone: currentZone,
   );
   final changed = <String>{};
+  if (travelled) {
+    // A date-only task can have a local fallback alert even without a VALARM
+    // or a server copy. The calendar date itself must remain unchanged.
+    final allDay = db.select('''
+SELECT local_id FROM tasks WHERE due_is_date_only = 1 AND due_at IS NOT NULL
+  AND status != 'completed' AND sync_status != 'pendingDelete'
+''');
+    changed.addAll(allDay.map((row) => row['local_id'] as String));
+  }
   // Bound the number of full calendar resources held during an upgrade.
   var after = 0;
   while (true) {
@@ -36,8 +52,9 @@ SELECT rowid, local_id, account_id, uid, status, sync_status, reminder_at,
 FROM tasks WHERE rowid > ? AND (
   (source_calendar_data IS NOT NULL AND (
     ? OR (? AND reminder_at IS NOT NULL)
-    OR (? AND (due_at IS NOT NULL OR reminder_at IS NOT NULL)
-        AND source_calendar_data LIKE '%TZID%')
+    OR (? AND due_at IS NOT NULL AND due_is_date_only = 0)
+    OR (? AND source_calendar_data LIKE '%TZID%')
+    OR (? AND (due_at IS NULL OR reminder_at IS NULL))
   ))
   OR conflict_data IS NOT NULL
 )
@@ -47,7 +64,9 @@ ORDER BY rowid LIMIT 128
         after,
         legacyActions ? 1 : 0,
         previousZone != currentZone ? 1 : 0,
+        travelled ? 1 : 0,
         legacyZones ? 1 : 0,
+        recoverAliases ? 1 : 0,
       ],
     );
     if (rows.isEmpty) return Set.unmodifiable(changed);
@@ -63,8 +82,9 @@ ORDER BY rowid LIMIT 128
       final times = recoverTimes(row);
       if (times != null) {
         db.execute(
-          'UPDATE tasks SET due_at = ?, reminder_at = ? WHERE local_id = ?',
-          [times.due, times.reminder, row['local_id']],
+          'UPDATE tasks SET due_at = ?, reminder_at = ?, '
+          'pending_repeat_start = ? WHERE local_id = ?',
+          [times.due, times.reminder, times.pending, row['local_id']],
         );
         changed.add(row['local_id'] as String);
       }
@@ -83,6 +103,9 @@ ORDER BY rowid LIMIT 128
         if (draftStatus != null) draft['status'] = draftStatus.name;
         if (draftTimes != null) {
           if (draft.containsKey('due_at')) draft['due_at'] = draftTimes.due;
+          if (draftTimes.pending != null) {
+            draft['pending_repeat_start'] = draftTimes.pending;
+          }
           draft['reminder_at'] = draftTimes.reminder;
         }
         db.execute('UPDATE tasks SET conflict_data = ? WHERE local_id = ?', [
@@ -110,7 +133,7 @@ TaskStatus? _recoverStatus(Map<String, Object?> row) {
   return legacyCalendarStatus(data, uid, index as int?);
 }
 
-typedef _Times = ({String? due, String? reminder});
+typedef _Times = ({String? due, String? reminder, String? pending});
 
 /// Only replace values that still match the old interpretation. A null
 /// reminder in the result withdraws a legacy non-DISPLAY alarm.
@@ -118,6 +141,8 @@ _Times? _recoverTimes(
   Map<String, Object?> row, {
   required bool legacyActions,
   required bool legacyZones,
+  required bool recoverAliases,
+  required bool travelled,
   required String previousZone,
   required String currentZone,
 }) {
@@ -131,7 +156,6 @@ _Times? _recoverTimes(
       uid is! String ||
       uid.trim().isEmpty ||
       !row.containsKey('reminder_at') ||
-      (!legacyActions && cached == null && (!legacyZones || due == null)) ||
       (index != null && index is! int) ||
       (due != null && due is! String) ||
       (cached != null && cached is! String) ||
@@ -158,6 +182,31 @@ _Times? _recoverTimes(
     if (unique('UID')?.value != uid) return null;
     final start = unique('DTSTART');
     final deadline = unique('DUE');
+    bool floating(ICalContentLine? field) =>
+        travelled &&
+        field != null &&
+        field.parameter('TZID') == null &&
+        field.rawValue.length == 15 &&
+        parseDateLine(field.line)?.kind == ICalDateKind.floating &&
+        parseCalendarFields(field.rawValue) != null;
+    bool newlyReadable(ICalContentLine? field) {
+      final id = field?.parameter('TZID');
+      return recoverAliases &&
+          id != null &&
+          !source.timezones.any((zone) => zone.tzid == id) &&
+          isNewCalendarZoneId(id);
+    }
+
+    final missingDue = due == null && newlyReadable(deadline);
+    final trigger = source.reminderTriggerLine;
+    final alarm = trigger == null ? null : parseContentLine(trigger);
+    final relatedToDue =
+        alarm?.parameter('RELATED')?.toUpperCase() == 'END' && deadline != null;
+    final missingAlarm =
+        cached == null &&
+        alarm != null &&
+        parseCalDavDuration(alarm.value) != null &&
+        (relatedToDue ? missingDue : newlyReadable(start));
     final dateAlarm =
         previousZone != currentZone &&
         (start?.value.length == 8 || deadline?.value.length == 8);
@@ -165,13 +214,45 @@ _Times? _recoverTimes(
         legacyZones &&
         (start?.parameter('TZID') != null ||
             deadline?.parameter('TZID') != null);
-    if (!legacyActions && !dateAlarm && !zoned) return null;
+    final floatingDue = floating(deadline);
+    final floatingTime = floatingDue || floating(start);
+    // With no matching device zone, read floating clocks through the actual
+    // host. Never substitute UTC or infer an earlier device's unknown offset.
+    final localZone = currentZone.isEmpty ? null : currentZone;
+    if (!legacyActions &&
+        !dateAlarm &&
+        !zoned &&
+        !floatingTime &&
+        !missingDue &&
+        !missingAlarm) {
+      return null;
+    }
 
     var newDue = due as String?;
-    if (zoned) {
-      // A queued advance or a locally moved deadline no longer has the
-      // schedule used by the source. Never shift its relative alarm alone.
-      if (pending != null) return null;
+    if (zoned || floatingTime || missingDue || missingAlarm) {
+      // A queued advance no longer has the dates in the source. Move
+      // the pair together only for a verified floating series.
+      if (pending != null) {
+        if (!floatingDue ||
+            !floating(start) ||
+            due == null ||
+            row['due_is_date_only'] == 1 ||
+            row['recurrence_rule'] == null ||
+            unique('RRULE') == null ||
+            siblings) {
+          return null;
+        }
+        return _moveFloatingAdvance(
+          previousZone: previousZone,
+          currentZone: currentZone,
+          masterStart: parseCalendarFields(start!.value)!,
+          masterDue: parseCalendarFields(deadline!.value)!,
+          pending: DateTime.parse(pending as String).toUtc(),
+          due: DateTime.parse(due).toUtc(),
+          reminder: cached as String?,
+          alarm: alarm,
+        );
+      }
       for (final field in [start, deadline].nonNulls) {
         final id = field.parameter('TZID');
         if (id == null) continue;
@@ -182,10 +263,23 @@ _Times? _recoverTimes(
           return null;
         }
       }
-      if (deadline?.parameter('TZID') != null) {
+      if (missingDue) {
+        // With no embedded definition the old reader could never present
+        // this deadline. Preserve it even on queued, unrelated title edits.
+        if (row['due_is_date_only'] == 1 || !row.containsKey('due_at')) {
+          return null;
+        }
+        newDue = calDavDueFromSource(source)?.toUtc().toIso8601String();
+        if (newDue == null) return null;
+      } else if (floatingDue ||
+          (zoned && deadline?.parameter('TZID') != null)) {
         if (newDue == null || row['due_is_date_only'] == 1) return null;
-        final previous = calDavDueFromSource(source, legacyZones: true);
-        final current = calDavDueFromSource(source);
+        final previous = calDavDueFromSource(
+          source,
+          legacyZones: legacyZones,
+          floatingZoneId: previousZone,
+        );
+        final current = calDavDueFromSource(source, floatingZoneId: localZone);
         if (previous != DateTime.parse(newDue).toUtc() || current == null) {
           return null;
         }
@@ -194,7 +288,9 @@ _Times? _recoverTimes(
     }
 
     var newReminder = cached as String?;
-    if (newReminder != null || (legacyActions && source.children.isNotEmpty)) {
+    if (newReminder != null ||
+        missingAlarm ||
+        (legacyActions && source.children.isNotEmpty)) {
       final shift = _dayShift(
         row,
         start: start?.value,
@@ -212,11 +308,11 @@ _Times? _recoverTimes(
       final saved = newReminder == null
           ? null
           : DateTime.parse(newReminder).toUtc();
-      if (previous == saved) {
+      if (previous == saved || missingAlarm) {
         final current = calDavReminderFromSource(
           source,
           dayShift: shift,
-          localTimeZoneId: currentZone,
+          localTimeZoneId: localZone,
         );
         if (current != saved && (legacyActions || current != null)) {
           newReminder = current?.toUtc().toIso8601String();
@@ -224,12 +320,57 @@ _Times? _recoverTimes(
       }
     }
     if (newDue == due && newReminder == cached) return null;
-    return (due: newDue, reminder: newReminder);
+    return (due: newDue, reminder: newReminder, pending: pending as String?);
   } on FormatException {
     return null;
   } on RangeError {
     return null;
   }
+}
+
+// Completing a floating repeat offline records two UTC instants. Validate
+// the exact start-to-due interval used by advanceCalendarTask before moving
+// its wall clocks. A subsequent manual deadline edit clears the advance.
+_Times? _moveFloatingAdvance({
+  required String previousZone,
+  required String currentZone,
+  required DateTime masterStart,
+  required DateTime masterDue,
+  required DateTime pending,
+  required DateTime due,
+  required String? reminder,
+  required ICalContentLine? alarm,
+}) {
+  final before = resolveCalendarZone(previousZone);
+  final after = resolveCalendarZone(currentZone);
+  if (before == null || after == null || !due.isAfter(pending)) return null;
+  final first = importedCalendarInstant(before, masterStart);
+  final last = importedCalendarInstant(before, masterDue);
+  if (!pending.isAfter(first) ||
+      due.difference(pending) != last.difference(first)) {
+    return null;
+  }
+  final start = calendarInstant(after, wallClockIn(before, pending));
+  final end = calendarInstant(after, wallClockIn(before, due));
+  if (start == null || end == null || !end.isAfter(start)) return null;
+  var nextReminder = reminder;
+  if (reminder != null && alarm != null) {
+    final offset = CalendarDuration.tryParse(alarm.rawValue);
+    final fromEnd = alarm.parameter('RELATED')?.toUpperCase() == 'END';
+    if (offset != null &&
+        offset.addTo(fromEnd ? due : pending, zone: before) ==
+            DateTime.parse(reminder).toUtc()) {
+      final moved = offset.addTo(fromEnd ? end : start, zone: after);
+      if (moved == null) return null;
+      nextReminder = moved.toUtc().toIso8601String();
+    }
+  }
+  if (start == pending && end == due && nextReminder == reminder) return null;
+  return (
+    due: end.toUtc().toIso8601String(),
+    reminder: nextReminder,
+    pending: start.toUtc().toIso8601String(),
+  );
 }
 
 // Exclusions and queued completions can show a later all-day occurrence.

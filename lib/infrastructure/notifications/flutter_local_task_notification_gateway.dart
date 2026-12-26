@@ -9,7 +9,7 @@ import 'package:orlin_tasks/core/logging/app_logger.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_models.dart';
 import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_service.dart';
-import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:orlin_tasks/infrastructure/time_zone_database.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 class FlutterLocalTaskNotificationGateway
@@ -665,7 +665,7 @@ class FlutterLocalTaskNotificationGateway
     }
 
     try {
-      tz_data.initializeTimeZones();
+      ensureTimeZonesInitialized();
       final initialized = await _plugin
           .initialize(
             settings: InitializationSettings(

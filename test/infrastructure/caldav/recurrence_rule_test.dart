@@ -1,10 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
-import 'package:timezone/data/latest.dart' as zones;
+import 'package:orlin_tasks/infrastructure/time_zone_database.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 void main() {
-  setUpAll(zones.initializeTimeZones);
+  setUpAll(ensureTimeZonesInitialized);
 
   String normalize(String rule, String start) {
     final date = parseDateLine('DTSTART$start')!;

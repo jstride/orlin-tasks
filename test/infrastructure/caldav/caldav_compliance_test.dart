@@ -8,12 +8,12 @@ import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
-import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:orlin_tasks/infrastructure/time_zone_database.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 /// RFC 5545 / RFC 4791 rules for the VTODO Orlin writes.
 void main() {
-  setUpAll(tz_data.initializeTimeZones);
+  setUpAll(ensureTimeZonesInitialized);
 
   final created = DateTime.utc(2026, 6, 23, 10);
 

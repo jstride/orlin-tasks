@@ -496,16 +496,19 @@ bool _isCalDavDateOnly(ICalContentLine? property) {
 DateTime? calDavDueFromSource(
   SourceCalendarParts source, {
   bool legacyZones = false,
+  String? floatingZoneId,
 }) => _parseCalDavICalendarDate(
   _parseTaskProperties(source)['DUE'],
   source: source,
   legacyZones: legacyZones,
+  floatingZoneId: floatingZoneId,
 );
 
 DateTime? _parseCalDavICalendarDate(
   ICalContentLine? property, {
   SourceCalendarParts? source,
   bool legacyZones = false,
+  String? floatingZoneId,
 }) {
   final value = property?.value;
   if (value == null || value.isEmpty) {
@@ -557,6 +560,14 @@ DateTime? _parseCalDavICalendarDate(
       if (!legacyZones) return null;
     }
 
+    // During cache repair the previous local clock can differ from the
+    // device's current clock. Only unqualified DATE-TIMEs follow the device.
+    if (timeZoneId == null && floatingZoneId != null) {
+      final zone = resolveCalendarZone(floatingZoneId);
+      final wall = parseCalendarFields(value);
+      if (zone == null || wall == null) return null;
+      return importedCalendarInstant(zone, wall).toUtc();
+    }
     return DateTime(year, month, day, hour, minute, second).toUtc();
   }
 

@@ -1,13 +1,41 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:orlin_tasks/infrastructure/caldav/windows_time_zones.dart';
-import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:orlin_tasks/infrastructure/time_zone_database.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 void main() {
-  setUpAll(tz_data.initializeTimeZones);
+  setUpAll(ensureTimeZonesInitialized);
 
   final now = DateTime.utc(2026, 11, 24, 3);
+
+  test('calendar lookup covers the full bundled database across seasons', () {
+    final zones = tz.timeZoneDatabase.locations;
+    // tzdb 2026e. Catch a second initialiser replacing latest_all with the
+    // smaller default data, while allowing later releases to add names.
+    expect(zones.length, greaterThanOrEqualTo(598));
+    for (final entry in zones.entries) {
+      final zone = resolveCalendarZone(entry.key);
+      expect(zone, isNotNull, reason: entry.key);
+      for (final month in [1, 7]) {
+        final at = DateTime.utc(2027, month, 20).millisecondsSinceEpoch;
+        expect(
+          zone!.timeZone(at).offset,
+          entry.value.timeZone(at).offset,
+          reason: entry.key,
+        );
+      }
+    }
+    ensureTimeZonesInitialized();
+    expect(tz.timeZoneDatabase.locations, same(zones));
+  });
+
+  test('a clock with no matching rules is distinct from UTC in the cache', () {
+    expect(cacheTimeZoneId(null, Duration.zero), 'UTC');
+    expect(cacheTimeZoneId(null, const Duration(minutes: 17)), isEmpty);
+    expect(cacheTimeZoneId('Europe/London', Duration.zero), 'Europe/London');
+  });
 
   /// What `DateTime.toLocal().timeZoneOffset` would answer on a device set to
   /// [zoneId].
@@ -23,7 +51,138 @@ void main() {
     zoneName: zoneName,
   );
 
+  group('DeviceTimeZoneDetector', () {
+    test('Windows distinguishes Sydney and Hobart with the same clock', () {
+      for (final (month, label) in [(1, 'AEDT'), (7, 'AEST')]) {
+        final detector = DeviceTimeZoneDetector();
+        final clock = deviceIn('Australia/Sydney');
+        String? detect(String key) => detector.resolve(
+          now: DateTime.utc(2027, month, 20),
+          name: label,
+          windowsKey: key,
+          offsetAt: clock,
+        );
+
+        // No resume or offset change to invalidate the cached identity.
+        expect(detect('AUS Eastern Standard Time'), 'Australia/Sydney');
+        expect(detect('Tasmania Standard Time'), 'Australia/Hobart');
+        expect(detect('AUS Eastern Standard Time'), 'Australia/Sydney');
+      }
+    });
+
+    test('the configured key takes precedence over a stale runtime name', () {
+      expect(
+        DeviceTimeZoneDetector().resolve(
+          now: now,
+          name: 'Tasmania Daylight Time',
+          windowsKey: 'AUS Eastern Standard Time',
+          offsetAt: deviceIn('Australia/Sydney'),
+        ),
+        'Australia/Sydney',
+      );
+    });
+
+    test('unavailable, unknown and inconsistent keys fall back to Dart', () {
+      for (final key in [
+        null,
+        '',
+        'Unknown key',
+        'AUS Eastern Standard Time',
+      ]) {
+        // Brisbane and Sydney share the winter offset but differ in summer.
+        expect(
+          DeviceTimeZoneDetector().resolve(
+            now: DateTime.utc(2027, 7, 20),
+            name: 'E. Australia Standard Time',
+            windowsKey: key,
+            offsetAt: deviceIn('Australia/Brisbane'),
+          ),
+          'Australia/Brisbane',
+          reason: key,
+        );
+      }
+    });
+
+    test('detects travel between regions with identical clocks', () {
+      final detector = DeviceTimeZoneDetector();
+      for (final id in ['Australia/Perth', 'Asia/Singapore']) {
+        expect(
+          detector.resolve(now: now, name: id, offsetAt: deviceIn(id)),
+          id,
+        );
+      }
+    });
+
+    test('notices a seasonal change even when the current offset matches', () {
+      final detector = DeviceTimeZoneDetector();
+      Duration summerOffset(String id) {
+        final zone = detector.resolve(
+          now: DateTime.utc(2026, 7, 20),
+          name: 'GMT+10',
+          offsetAt: deviceIn(id),
+        );
+        return deviceIn(zone!)(DateTime.utc(2027, 1, 15));
+      }
+
+      expect(summerOffset('Australia/Brisbane'), const Duration(hours: 10));
+      expect(summerOffset('Australia/Sydney'), const Duration(hours: 11));
+    });
+
+    test('resume resamples regions with different spring transitions', () {
+      // Both clocks read EET in November and agree in January and July.
+      final detector = DeviceTimeZoneDetector();
+      Duration aprilOffset(String id, {bool refresh = false}) {
+        final zone = detector.resolve(
+          now: now,
+          name: 'EET',
+          offsetAt: deviceIn(id),
+          refresh: refresh,
+        );
+        return deviceIn(zone!)(DateTime.utc(2026, 4, 12));
+      }
+
+      expect(aprilOffset('Europe/Athens'), const Duration(hours: 3));
+      expect(
+        aprilOffset('Africa/Cairo', refresh: true),
+        const Duration(hours: 2),
+      );
+    });
+  });
+
   group('inferTimeZoneId', () {
+    test('recognises matching historical IANA names from the full data', () {
+      expect(
+        infer('Australia/Perth', zoneName: 'Australia/West'),
+        'Australia/West',
+      );
+      expect(infer('Asia/Kolkata', zoneName: 'Asia/Calcutta'), 'Asia/Calcutta');
+    });
+
+    test('preserves fractional offsets across southern daylight saving', () {
+      for (final (id, name, summer, winter) in [
+        ('Australia/Lord_Howe', 'Lord Howe Daylight Time', 660, 630),
+        ('Pacific/Chatham', 'Chatham Islands Daylight Time', 825, 765),
+        ('Asia/Kathmandu', 'Nepal Standard Time', 345, 345),
+      ]) {
+        final result = infer(id, zoneName: name);
+        expect(result, id);
+        final offset = deviceIn(result!);
+        expect(offset(DateTime.utc(2027, 1, 15)).inMinutes, summer, reason: id);
+        expect(offset(DateTime.utc(2027, 7, 15)).inMinutes, winter, reason: id);
+      }
+    });
+
+    test('recognises a Windows device at UTC minus twelve', () {
+      expect(
+        infer('Etc/GMT+12', zoneName: 'Dateline Standard Time'),
+        'Etc/GMT+12',
+      );
+      expect(
+        infer('Australia/Perth', zoneName: 'Dateline Standard Time'),
+        isNot('Etc/GMT+12'),
+      );
+    });
+
     test('picks Perth, not Hong Kong, for a Windows device in Perth', () {
       // Perth, Hong Kong, Singapore and Shanghai are all UTC+8 with no daylight
       // saving, so only the device's name tells them apart.

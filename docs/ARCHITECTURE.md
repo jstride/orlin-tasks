@@ -230,9 +230,29 @@ and queue state stay intact. No upload is scheduled by the migration.
 If the source was missing, a matching strong ETag on a later recovery GET
 allows the same repair without overwriting newer edits.
 
+Cache version 8 recovers deadlines and relative reminders that version 7
+could not resolve from an IANA alias or Windows name. It compares the
+identifier against the original lookup set, checks the component and UID,
+and skips supplied zone definitions and pending deletes. A missing deadline
+from a newly readable zone can be recovered even during a queued title edit.
+The migration does not replace a deadline the user has since set.
+
+When the device zone changes, Orlin reads the original floating times from
+the cached calendar and checks them against the previous zone before moving
+them to the new local clock. It checks conflict drafts too. For a queued
+floating repeat advance, the start and deadline move together if the interval
+matches the source. A relative alarm moves only if it still matches its
+anchor. UTC and named deadlines retain their instants. All-day dates stay
+on the same calendar day, including when their local fallback alerts move.
+SQLite commits the updated values and zone marker together. A failed update
+rolls back and pauses the next write until the clock check succeeds.
+
 After a cache repair, notification startup updates pending alerts only
 when both the notification ID and task payload match. It leaves delivered
 notifications alone. The usual budget refresh handles any additional alerts.
+The same check runs for affected tasks in enabled accounts during travel,
+without a permission prompt or a network request. Failed alert updates
+prompt a retry and invalidate the scheduling budget for the next sync.
 
 Responsibilities:
 
@@ -962,6 +982,14 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   An unknown ID or an ambiguous or unsupported definition leaves the instant
   unresolved. Orlin keeps the source and blocks writes that would silently
   erase a deadline or change an alarm.
+- **Use one offline database.** CalDAV and notifications share the
+  [initializer](../lib/infrastructure/time_zone_database.dart) once per
+  Dart isolate. The `timezone` package's `latest_all` data includes legacy
+  identifiers such as `Asia/Calcutta` and `Australia/West`. For Windows
+  names without an embedded definition Orlin uses the Unicode CLDR global
+  mapping, including the corresponding daylight name. A rename keeps the
+  incoming identifier when supplying a missing definition. See
+  [database maintenance](DEVELOPMENT.md#time-zone-data).
 - **Use the same clock throughout a series.** On import a repeated time
   means the first occurrence and a missing time uses the preceding offset
   ([RFC 5545 §3.3.5](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.5)).
@@ -990,15 +1018,28 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   Orlin extends a legacy table only for an Orlin series whose start zone
   exactly matches the old generated table through 2037, including at least
   one change. The next ordinary write carries the extended definition.
-- **Choose a device zone for new deadlines.** `device_time_zone.dart` matches
-  device offsets over the next few years, including seasonal changes.
-  Prefer a matching IANA identifier. Windows names and abbreviations such
-  as `W. Australia Standard Time` and `AWST` distinguish Perth from other
-  UTC+8 regions. With only a whole-hour numeric name such as `GMT+8`,
+- **Choose a device zone for new deadlines.** `device_time_zone.dart` checks
+  candidates against several years of device offsets, including seasonal
+  changes. On Windows, [the device zone reader](../lib/infrastructure/windows_device_time_zone.dart)
+  uses Dart FFI to read the local [Windows time zone key](https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/ns-timezoneapi-dynamic_time_zone_information).
+  The existing CLDR mapping distinguishes `AUS Eastern Standard Time`
+  (Sydney) from `Tasmania Standard Time` (Hobart) even when both report
+  `AEDT`. A key change invalidates the cached choice even if the offsets
+  and display name stay the same. The lookup needs no network, additional
+  package or system setting change. It does not override imported TZIDs.
+  On other platforms, or if the key is unavailable, unknown or inconsistent
+  with device offsets, use Dart's clock name and the same offset checks.
+  With only a whole-hour numeric name such as `GMT+8`,
   choose a fixed IANA zone (`Etc/GMT-8` for UTC+8) if every sample agrees.
   Seasonal clocks still use regional rules. Other ambiguous names retain
   the regional fallback. Unmatched and UTC clocks produce UTC deadlines.
-  Restart after a device zone change.
+  On resume Orlin samples the device again. While the app is active it
+  checks the name, year and current, January and July offsets once a minute
+  and before sync or upload. A check during sync waits for it to finish.
+  A changed zone refreshes the open task list and imported schedules locally.
+  An unmatched nonzero clock has an empty cache marker, so Orlin cannot
+  mistake it for a previous UTC clock. Calendar-day labels compare dates
+  even when a daylight saving change makes the day 23 or 25 hours long.
 - **A new reminder is an offset from a timed due.** Written as
   `TRIGGER;RELATED=END:-PT15M` (`PT0S` at the due time). This repeats
   with each occurrence. Betterbird can label it “Custom” and Reminders
@@ -1026,9 +1067,11 @@ read. These rules are covered by `test/infrastructure/caldav/`.
 - **Date versus date-time.** A `DATE` value is a date-only due, a `DATE-TIME` a
   timed one (see *Task*). Orlin never writes a date-only due as a midnight
   date-time.
-- **The app's time-zone setting is display only.** Choosing System or UTC in
-  settings changes how times are shown, never what is written: a UTC instant is
-  the same whichever is chosen.
+- **The app's time-zone setting is display only.** Appearance keeps System
+  (default) and UTC. Neither choice changes the stored task zone. A named
+  display override would need a searchable picker and consistent date entry,
+  Today boundaries and all-day behaviour across the app. Reading tasks
+  from other zones works independently of this setting.
 - **A repeating task needs a start.** [RFC 5545 §3.8.2.4](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.2.4)
   requires `DTSTART` with `RRULE`. A deadline is optional in iCalendar.
   Existing start-only repeats stay undated during sync and unrelated edits.
