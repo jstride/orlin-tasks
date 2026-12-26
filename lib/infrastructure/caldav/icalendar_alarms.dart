@@ -152,10 +152,12 @@ extension _AlarmWriter on HttpCalDavDiscoveryService {
     };
     final reminder = task.reminderAt;
     final localTimeZoneId = _resolvedLocalTimeZoneId;
+    final floatingZone = hasFloatingExceptions(source) ? localTimeZoneId : null;
     final previous = _parseCalDavReminderAt(
       original,
       source: source,
       localTimeZoneId: localTimeZoneId,
+      floatingZoneId: floatingZone,
     );
     final lines = <String>[];
     for (final (index, child) in source.children.indexed) {
@@ -182,6 +184,7 @@ extension _AlarmWriter on HttpCalDavDiscoveryService {
         {...dates, 'TRIGGER': candidate},
         source: source,
         localTimeZoneId: localTimeZoneId,
+        floatingZoneId: floatingZone,
       );
       String replacement = candidate.line;
       if (selected && reminder != null && !_sameInstant(reminder, next)) {

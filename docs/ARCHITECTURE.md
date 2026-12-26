@@ -1169,7 +1169,7 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   changing the start can exclude the last occurrence. An existing
   deadline-relative alarm or a task without an alarm can also match.
 - **Preserve exceptions.** [Occurrence projection](../lib/infrastructure/caldav/icalendar_occurrences.dart)
-  finds the first open start of supported all-day and UTC series with `EXDATE`
+  finds the first open start of supported recurring tasks with `EXDATE`
   or completed overrides. An exclusion and a completed `RECURRENCE-ID`
   for one start consume it once. Existing overrides stay in the original
   resource. The writer keeps the master dates and full rule, adding only
@@ -1182,8 +1182,9 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   regardless of order, preserving the spelling and value of each part,
   including extensions ([RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10)).
   [Task matching](../lib/infrastructure/caldav/caldav_task_match.dart)
-  compares plain all-day and UTC `EXDATE` lists one value at a time, retaining
-  duplicate counts. A UTC list can specify `VALUE=DATE-TIME` explicitly.
+  compares plain `EXDATE` lists one value at a time, retaining duplicate
+  counts and the time basis, including the exact `TZID` when present.
+  A timed list can specify `VALUE=DATE-TIME` explicitly.
   Other parameters and completed overrides still require an exact match.
   These comparisons leave the stored calendar data intact.
   Stop after 4,096 steps. Unsupported selectors, ambiguous overrides
@@ -1195,9 +1196,22 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   across midnight. Anchor relative alarms to the occurrence's start or
   deadline and keep absolute alarms at their original instant. Verify the
   master and trigger on retry. An exhausted series can retain its source
-  alarm without forcing another download. Floating and named-zone exceptions
-  remain outside this calculation. See
+  alarm without forcing another download. See
   [Batch 6J](../TODO/CALDAV-COMPLIANCE.md#batch-6j-utc-timed-exceptions).
+- **Match local exceptions by the original wall time.** Floating series
+  use the device zone. Named series use the calendar's zone definition
+  or the bundled database. Require the start, deadline, exclusions and
+  completed occurrence identifiers to share a time basis. Step the rule
+  in that clock, skipping missing local starts without consuming `COUNT`
+  ([RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10)).
+  Keep the elapsed interval from start to deadline across offset changes
+  ([RFC 5545 §3.8.5.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3)).
+  Calculate relative alarms from the new anchor in the same zone.
+  After travel, move a cached floating occurrence and pending start together
+  only when the previous projection matches and both zones agree on the
+  newly excluded starts. Preserve independent alarm edits. On retry, check
+  the original zone and its definition even when two zones currently agree.
+  See [Batch 6K](../TODO/CALDAV-COMPLIANCE.md#batch-6k-local-timed-exceptions).
 - **Equal all-day dates with earlier exclusions.** For a single daily
   VTODO with a finite count and interval one, Orlin can use the day
   before `DUE` as the start when the two dates are equal. Every `EXDATE`

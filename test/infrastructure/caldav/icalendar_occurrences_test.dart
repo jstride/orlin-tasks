@@ -62,6 +62,165 @@ Task _series({
 }
 
 void main() {
+  group('Batch 6K floating and named-zone exceptions', () {
+    const sydney = ';TZID=Australia/Sydney';
+    Task localSeries(
+      String basis, {
+      String rule = 'FREQ=DAILY;COUNT=4',
+      String? exclusion,
+      String? overrideId,
+    }) {
+      final task = _series(
+        timed: true,
+        rule: rule,
+        extra: exclusion ?? 'EXDATE$basis:20261001T090000',
+        before:
+            '''BEGIN:VTODO
+UID:series
+${overrideId ?? 'RECURRENCE-ID$basis:20261002T090000'}
+STATUS:COMPLETED
+COMPLETED:20261001T231000Z
+END:VTODO''',
+        trigger: 'TRIGGER:-PT15M',
+        reminder: DateTime.utc(2026, 9, 30, 22, 45),
+      );
+      return task.copyWith(
+        dueAt: DateTime.utc(2026, 9, 30, 23, 30),
+        sourceTodoIndex: task.sourceTodoIndex,
+        sourceCalendarData: task.sourceCalendarData!
+            .replaceFirst(
+              'DTSTART:20261216T235941Z',
+              'DTSTART$basis:20261001T090000',
+            )
+            .replaceFirst('DUE:20261217T001007Z', 'DUE$basis:20261001T093000'),
+      );
+    }
+
+    for (final (label, basis, device, until) in const [
+      ('floating', '', 'Australia/Sydney', '20261004T090000'),
+      ('named zone', sydney, 'Australia/Perth', '20261003T220000Z'),
+    ]) {
+      test('$label keeps 09:00 across Sydney DST through inclusive UNTIL', () {
+        final master = localSeries(basis, rule: 'FREQ=DAILY;UNTIL=$until');
+        final current = projectCalendarOccurrence(
+          master,
+          localTimeZoneId: device,
+        );
+        // The exclusion and completed override leave 3 October open.
+        expect(current.dueAt, DateTime.utc(2026, 10, 2, 23, 30));
+        expect(current.dueIsDateOnly, isFalse);
+        expect(current.reminderAt, DateTime.utc(2026, 10, 2, 22, 45));
+        expect(current.isCompleted, isFalse);
+        expect(current.sourceTodoIndex, 1);
+
+        final last = advanceExcludedOccurrence(
+          current,
+          localTimeZoneId: device,
+        )!;
+        expect(last.pendingRepeatStart, DateTime.utc(2026, 10, 3, 22));
+        expect(last.dueAt, DateTime.utc(2026, 10, 3, 22, 30));
+        expect(last.reminderAt, DateTime.utc(2026, 10, 3, 21, 45));
+        expect(
+          advanceExcludedOccurrence(last, localTimeZoneId: device),
+          isNull,
+        );
+
+        final extra = <String>[];
+        final wire = calendarMasterForWrite(
+          last,
+          localTimeZoneId: device,
+          extraProperties: extra,
+        );
+        expect(extra, ['EXDATE$basis:20261003T090000']);
+        expect(wire.pendingRepeatStart, isNull);
+        expect(wire.dueAt, master.dueAt);
+        expect(wire.reminderAt, master.reminderAt);
+        expect(wire.recurrenceRule, master.recurrenceRule);
+        expect(wire.sourceCalendarData, master.sourceCalendarData);
+      });
+    }
+
+    test('a nonexistent generated start does not consume COUNT', () {
+      final series = localSeries(sydney);
+      final master = series.copyWith(
+        sourceCalendarData: series.sourceCalendarData!
+            .replaceAll('T090000', 'T023000')
+            .replaceFirst('T093000', 'T030000'),
+        dueAt: DateTime.utc(2026, 9, 30, 17),
+        reminderAt: DateTime.utc(2026, 9, 30, 16, 15),
+      );
+      final current = projectCalendarOccurrence(master);
+      expect(current.dueAt, DateTime.utc(2026, 10, 2, 17));
+      // Sydney skips 02:30 on 4 October. The final start is 5 October.
+      final last = advanceExcludedOccurrence(current)!;
+      expect(last.pendingRepeatStart, DateTime.utc(2026, 10, 4, 15, 30));
+      expect(last.dueAt, DateTime.utc(2026, 10, 4, 16));
+      expect(last.reminderAt, DateTime.utc(2026, 10, 4, 15, 15));
+      expect(advanceExcludedOccurrence(last), isNull);
+      final extra = <String>[];
+      calendarMasterForWrite(last, extraProperties: extra);
+      expect(extra, ['EXDATE$sydney:20261003T023000']);
+    });
+
+    test('a repeated local hour uses the first start exactly once', () {
+      final series = localSeries(sydney, rule: 'FREQ=DAILY;COUNT=5');
+      final master = series.copyWith(
+        sourceCalendarData: series.sourceCalendarData!
+            .replaceAll('20261002T090000', '20260403T023000')
+            .replaceAll('20261001T090000', '20260402T023000')
+            .replaceFirst('20261001T093000', '20260402T024500')
+            .replaceFirst('20261001T231000Z', '20260402T154000Z'),
+        dueAt: DateTime.utc(2026, 4, 1, 15, 45),
+        reminderAt: DateTime.utc(2026, 4, 1, 15, 15),
+      );
+      final current = projectCalendarOccurrence(master);
+      expect(current.dueAt, DateTime.utc(2026, 4, 3, 15, 45));
+      // On 5 April, 02:30 occurs first at UTC+11 and then at UTC+10.
+      final repeated = advanceExcludedOccurrence(current)!;
+      expect(repeated.pendingRepeatStart, DateTime.utc(2026, 4, 4, 15, 30));
+      final last = advanceExcludedOccurrence(repeated)!;
+      expect(last.pendingRepeatStart, DateTime.utc(2026, 4, 5, 16, 30));
+      expect(advanceExcludedOccurrence(last), isNull);
+      final extra = <String>[];
+      calendarMasterForWrite(last, extraProperties: extra);
+      expect(extra, [
+        'EXDATE$sydney:20260404T023000',
+        'EXDATE$sydney:20260405T023000',
+      ]);
+    });
+
+    test('mixed or unsupported exception time bases cannot advance', () {
+      const device = 'Australia/Sydney';
+      for (final task in [
+        localSeries('', exclusion: 'EXDATE$sydney:20261001T090000'),
+        localSeries('', overrideId: 'RECURRENCE-ID:20261001T230000Z'),
+        localSeries('', exclusion: 'EXDATE:20261001T090000,20261001T230000Z'),
+        localSeries(sydney, exclusion: 'EXDATE:20261001T090000'),
+        localSeries(sydney, overrideId: 'RECURRENCE-ID:20261002T090000'),
+        localSeries(
+          sydney,
+          exclusion: 'EXDATE;TZID=Australia/Brisbane:20261001T090000',
+        ),
+        localSeries(
+          sydney,
+          overrideId: 'RECURRENCE-ID;TZID=Unknown/Zone:20261002T090000',
+        ),
+        localSeries(';TZID=Unknown/Zone'),
+      ]) {
+        expect(
+          projectCalendarOccurrence(task, localTimeZoneId: device),
+          same(task),
+          reason: task.sourceCalendarData,
+        );
+        expect(
+          () => advanceExcludedOccurrence(task, localTimeZoneId: device),
+          throwsFormatException,
+          reason: task.sourceCalendarData,
+        );
+      }
+    });
+  });
+
   group('Batch 6J UTC timed exceptions', () {
     const done = '''BEGIN:VTODO
 UID:series

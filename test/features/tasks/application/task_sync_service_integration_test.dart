@@ -508,6 +508,138 @@ void main() {
     },
   );
 
+  group('Batch 6K local timed exceptions', () {
+    const sydney = ';TZID=Australia/Sydney';
+    const trigger = 'TRIGGER;RELATED=END:-PT15M';
+    String calendar(String basis) =>
+        'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\n'
+        'UID:series\r\nSUMMARY:Series\r\nSTATUS:NEEDS-ACTION\r\n'
+        'DTSTART$basis:20261002T085932\r\nDUE$basis:20261002T090000\r\n'
+        'RRULE:FREQ=DAILY;COUNT=3\r\nEXDATE$basis:20261002T085932\r\n'
+        'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Alert\r\n'
+        '$trigger\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR\r\n';
+
+    for (final basis in ['', sydney]) {
+      test('offline completion and regrouped exclusions for DTSTART$basis', () async {
+        final fixture = await demoAccount();
+        final remote = fixture.remoteCollection;
+        remote.addTask(objectName: 'series.ics', calendarData: calendar(basis));
+        final repo = harness.taskRepository;
+        // Use the same device clock before and after opening the on-disk copy.
+        final initial = TaskSyncService(
+          taskRepository: repo,
+          credentialStore: harness.credentialStore,
+          calDavService: HttpCalDavDiscoveryService(client: harness.client),
+        );
+        await initial.syncAccount(fixture.account);
+        final task = _singleTask(await repo.loadTasks());
+        final firstDue = basis.isEmpty
+            ? DateTime(2026, 10, 3, 9).toUtc()
+            : DateTime.utc(2026, 10, 2, 23);
+        final lastDue = basis.isEmpty
+            ? DateTime(2026, 10, 4, 9).toUtc()
+            : DateTime.utc(2026, 10, 3, 22);
+        expect(task.dueAt, firstDue);
+        expect(task.reminderAt, firstDue.subtract(const Duration(minutes: 15)));
+        expect(
+          await setTaskCompletion(
+            repo,
+            task,
+            completed: true,
+            now: DateTime.utc(2026, 10, 3, 2),
+          ),
+          isA<Success<Task>>(),
+        );
+        final (reopened, service) = harness.restartFromDisk();
+        final queued = _taskByUid(await reopened.loadTasks(), 'series');
+        expect(
+          queued.pendingRepeatStart,
+          lastDue.subtract(const Duration(seconds: 28)),
+        );
+        expect(queued.dueAt, lastDue);
+        expect(
+          queued.reminderAt,
+          lastDue.subtract(const Duration(minutes: 15)),
+        );
+        final excluded = 'EXDATE$basis:20261002T085932';
+        final grouped = '$excluded,20261003T085932';
+        harness.server.normalizeUpload = (body) => body
+            .replaceFirst('$excluded\r\n', '$grouped\r\n')
+            .replaceFirst('EXDATE$basis:20261003T085932\r\n', '');
+        for (final pushes in [2, 0]) {
+          final sync = await service.syncAccount(fixture.account);
+          final summary = (sync as Success<TaskSyncSummary>).value;
+          expect(summary.hasWarnings, isFalse);
+          expect(summary.pushedChanges, pushes);
+          final series = _taskByUid(await reopened.loadTasks(), 'series');
+          expect(series.dueAt, lastDue);
+          expect(series.pendingRepeatStart, isNull);
+          expect(series.reminderAt, queued.reminderAt);
+          final data = remote.objects['series.ics']!.calendarData;
+          expect(data, contains('DTSTART$basis:20261002T085932'));
+          expect(data, contains('DUE$basis:20261002T090000'));
+          expect(data, contains(trigger));
+          expect(data, contains('RRULE:FREQ=DAILY;COUNT=3'));
+          expect(data, contains(grouped));
+          expect(remote.objects, hasLength(2));
+        }
+      });
+    }
+
+    const fixedZone =
+        'BEGIN:VTIMEZONE\r\nTZID:Australia/Sydney\r\nBEGIN:STANDARD\r\n'
+        'DTSTART:19700101T000000\r\nTZOFFSETFROM:+1000\r\n'
+        'TZOFFSETTO:+1000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\n';
+    for (final variant in ['same zone', 'changed TZID', 'fixed offset']) {
+      test(
+        'competing completion in winter checks the zone ($variant)',
+        () async {
+          final changed = variant != 'same zone';
+          final fixture = await demoAccount();
+          final remote = fixture.remoteCollection;
+          final original = calendar(sydney).replaceAll('202610', '202607');
+          remote.addTask(objectName: 'series.ics', calendarData: original);
+          await harness.syncService.syncAccount(fixture.account);
+          final repo = harness.taskRepository;
+          final task = _singleTask(await repo.loadTasks());
+          await setTaskCompletion(
+            repo,
+            task,
+            completed: true,
+            now: DateTime.utc(2026, 7, 3, 2),
+          );
+          // Sydney, Brisbane and a fixed +10 agree in July only.
+          final other = remote.putObject(
+            objectName: 'series.ics',
+            calendarData: original
+                .replaceFirst(
+                  'EXDATE$sydney:20260702T085932',
+                  'EXDATE$sydney:20260702T085932,20260703T085932',
+                )
+                .replaceAll(
+                  sydney,
+                  variant == 'changed TZID'
+                      ? ';TZID=Australia/Brisbane'
+                      : sydney,
+                )
+                .replaceFirst(
+                  'BEGIN:VTODO',
+                  variant == 'fixed offset'
+                      ? '${fixedZone}BEGIN:VTODO'
+                      : 'BEGIN:VTODO',
+                ),
+          );
+          final sync = await harness.syncService.syncAccount(fixture.account);
+          expect((sync as Success<TaskSyncSummary>).value.hasWarnings, changed);
+          final latest = _taskByUid(await repo.loadTasks(), 'series');
+          expect(latest.dueAt, DateTime.utc(2026, 7, 3, 23));
+          expect(latest.conflictDraft != null, changed);
+          expect(remote.objects['series.ics'], same(other));
+        },
+      );
+    }
+  });
+
   group('Batch 6J UTC timed exceptions', () {
     const dates = 'DTSTART:20270120T235932Z\r\nDUE:20270121T000000Z\r\n';
     const excluded = 'EXDATE:20270120T235932Z';

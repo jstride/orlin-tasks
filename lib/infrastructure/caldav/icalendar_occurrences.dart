@@ -1,9 +1,11 @@
 import 'package:orlin_tasks/features/tasks/domain/recurrence_step.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_duration.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_task_status.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 /// Show the first unexcluded occurrence without altering the source or RRULE.
 /// Only project an exact master schedule, never an already projected row or
@@ -31,6 +33,55 @@ Task? advanceExcludedOccurrence(Task task, {String? localTimeZoneId}) {
     throw _unsupported;
   }
   return view.next;
+}
+
+/// A floating repeat follows the device. Only move a cached occurrence if
+/// it still matches the old calendar and consumes the same starts in both
+/// zones. A user's independent reminder edit must survive the move.
+Task? reprojectFloatingExceptions(
+  Task task, {
+  required String previousZoneId,
+  required String currentZoneId,
+}) {
+  final before = _projection(
+    task,
+    localTimeZoneId: previousZoneId,
+    floatingOnly: true,
+  );
+  if (before == null ||
+      task.dueIsDateOnly ||
+      task.dueAt != before.current.dueAt ||
+      !sameRuleParts(task.recurrenceRule, before.current.recurrenceRule)) {
+    return null;
+  }
+  var moved = task;
+  final pending = task.pendingRepeatStart;
+  if (pending != null) {
+    final from = resolveCalendarZone(previousZoneId);
+    final to = resolveCalendarZone(currentZoneId);
+    if (from == null || to == null) return null;
+    final target = calendarInstant(to, wallClockIn(from, pending));
+    if (target == null) return null;
+    moved = task.copyWith(pendingRepeatStart: target);
+  }
+  final after = _projection(moved, localTimeZoneId: currentZoneId);
+  if (after == null ||
+      before.current.status != after.current.status ||
+      before.consumed.length != after.consumed.length) {
+    return null;
+  }
+  for (var index = 0; index < before.consumed.length; index++) {
+    if (before.consumed[index] != after.consumed[index]) return null;
+  }
+  final reminder = task.reminderAt == before.current.reminderAt
+      ? after.current.reminderAt
+      : task.reminderAt;
+  return moved.copyWith(
+    dueAt: after.current.dueAt,
+    pendingRepeatStart: moved.pendingRepeatStart,
+    reminderAt: reminder,
+    clearReminderAt: reminder == null,
+  );
 }
 
 /// Rebuild only the new exclusions from the last confirmed server copy.
@@ -81,11 +132,7 @@ Task calendarMasterForWrite(
   if (view.consumed.isNotEmpty) {
     if (extraProperties == null) throw _unsupported;
     final seen = extraProperties.toSet();
-    for (final start in view.consumed) {
-      final value = formatFloatingDateTime(start);
-      final line = master.dueIsDateOnly
-          ? 'EXDATE;VALUE=DATE:${value.substring(0, 8)}'
-          : 'EXDATE:${value}Z';
+    for (final line in view.consumed) {
       if (seen.add(line)) extraProperties.add(line);
     }
   }
@@ -119,12 +166,13 @@ typedef _Projection = ({
   Task master,
   Task current,
   Task? next,
-  List<DateTime> consumed,
+  List<String> consumed,
 });
 
 _Projection? _projection(
   Task task, {
   bool findNext = false,
+  bool floatingOnly = false,
   required String? localTimeZoneId,
 }) {
   final data = task.sourceCalendarData;
@@ -136,10 +184,9 @@ _Projection? _projection(
     );
     final skipped = <DateTime>{};
     // Use the source's time basis, even when checking an edited draft.
-    final startLine = source.dtstartLine;
-    final utc =
-        startLine != null && parseDateLine(startLine)?.kind == ICalDateKind.utc;
-    final fields = _fields(source.properties, excluded: skipped, utc: utc);
+    final clock = _OccurrenceClock.forSeries(source, localTimeZoneId);
+    if (floatingOnly && clock.kind != ICalDateKind.floating) return null;
+    final fields = _fields(source.properties, excluded: skipped, clock: clock);
     if (fields['UID']?.value != task.uid ||
         fields.containsKey('RECURRENCE-ID')) {
       return null;
@@ -153,22 +200,29 @@ _Projection? _projection(
         stamp != null && status != TaskStatus.completed) {
       return null;
     }
-    final start = _occurrenceDate(fields['DTSTART'], utc: utc);
-    final due = _occurrenceDate(fields['DUE'], utc: utc);
-    if (due.isBefore(start) || utc && start == due) return null;
-    if (utc &&
-        rule
-            .toUpperCase()
-            .split(';')
-            .any((part) => part.startsWith('UNTIL=') && !part.endsWith('Z'))) {
-      return null;
+    final start = clock.read(fields['DTSTART']);
+    final dueFields = clock.read(fields['DUE']);
+    final first = clock.isDate && start == dueFields
+        ? repairedDailyStart(source, task.uid)
+        : start;
+    final firstInstant = clock.instant(first);
+    final due = clock.instant(dueFields);
+    if (!due.isAfter(firstInstant)) return null;
+    if (!clock.isDate) {
+      for (final part in rule.toUpperCase().split(';')) {
+        if (!part.startsWith('UNTIL=')) continue;
+        final until = part.substring(6);
+        if (until.length != (clock.kind == ICalDateKind.floating ? 15 : 16) ||
+            parseCalendarFields(until) == null) {
+          return null;
+        }
+      }
     }
-    final first = start == due ? repairedDailyStart(source, task.uid) : start;
 
     final completed = <DateTime, DateTime?>{};
     for (final lines in [source.todosBefore, source.todosAfter]) {
       for (final override in _overrides(lines)) {
-        final id = _occurrenceDate(override['RECURRENCE-ID'], utc: utc);
+        final id = clock.read(override['RECURRENCE-ID']);
         final stamp = override['COMPLETED'];
         final state = override['STATUS']?.value.toUpperCase();
         if (override['UID']?.value != task.uid ||
@@ -187,24 +241,23 @@ _Projection? _projection(
     if (trigger != null) {
       final alarm = parseContentLine(trigger);
       if (alarm == null) return null;
-      final offset = parseCalDavDuration(alarm.rawValue);
+      final offset = CalendarDuration.tryParse(alarm.rawValue);
       if (offset != null) {
-        if (utc && !isValidRelativeTrigger(alarm)) return null;
+        if (!clock.isDate && !isValidRelativeTrigger(alarm)) return null;
         final end = alarm.parameter('RELATED')?.toUpperCase() == 'END';
-        final anchor = end ? due : first;
-        reminderAt = (shift) => utc
-            ? anchor.add(shift).add(offset)
-            : dateAlarmInstant(
-                    anchor.add(shift),
-                    alarm,
-                    localTimeZoneId: localTimeZoneId,
-                  ) ??
-                  (throw _unsupported);
+        final anchor = end ? due : firstInstant;
+        reminderAt = (shift) {
+          final at = anchor.add(shift);
+          final reminder = clock.isDate
+              ? dateAlarmInstant(at, alarm, localTimeZoneId: localTimeZoneId)
+              : offset.addTo(at, zone: clock.zone);
+          return reminder ?? (throw _unsupported);
+        };
       } else {
         // An absolute trigger fires only once (RFC 5545 §3.8.6.3).
         // Older all-day rows can already be projected with a bare UTC
         // trigger. Continue recognising them when restoring their master.
-        if (utc &&
+        if (!clock.isDate &&
             (alarm.parameter('RELATED') != null ||
                 alarm.parameter('TZID') != null ||
                 alarm.hasRepeatedParameter('VALUE') ||
@@ -218,7 +271,7 @@ _Projection? _projection(
     final reminder = reminderAt(Duration.zero);
     final master = task.copyWith(
       dueAt: due,
-      dueIsDateOnly: !utc,
+      dueIsDateOnly: clock.isDate,
       recurrenceRule: rule,
       reminderAt: reminder,
       clearReminderAt: reminder == null,
@@ -230,6 +283,7 @@ _Projection? _projection(
     return _locate(
       master,
       first,
+      clock,
       skipped,
       completed,
       reminderAt,
@@ -297,7 +351,7 @@ _dailyDates(SourceCalendarParts source, String uid) {
     excluded: excluded,
     plainDatesOnly: true,
   );
-  final due = _occurrenceDate(fields['DUE']);
+  final due = _OccurrenceClock.date.read(fields['DUE']);
   final first = due.subtract(const Duration(days: 1));
   final rule = fields['RRULE']?.rawValue.toUpperCase();
   if (fields['UID']?.value != uid ||
@@ -317,7 +371,7 @@ _dailyDates(SourceCalendarParts source, String uid) {
   // Validate COUNT, duplicate parts and the next date with the stepper.
   nextRecurrence(start: first, rule: rule);
   return (
-    start: _occurrenceDate(fields['DTSTART']),
+    start: _OccurrenceClock.date.read(fields['DTSTART']),
     due: due,
     first: first,
     excluded: excluded,
@@ -333,17 +387,20 @@ _dailyDates(SourceCalendarParts source, String uid) {
 _Projection _locate(
   Task master,
   DateTime first,
+  _OccurrenceClock clock,
   Set<DateTime> skipped,
   Map<DateTime, DateTime?> completed,
   DateTime? Function(Duration shift) reminderAt, {
   required DateTime? target,
   required bool findNext,
 }) {
-  final consumed = <DateTime>[];
+  final consumed = <String>[];
+  final firstInstant = clock.instant(first);
   var occurrence = (start: first, rule: master.recurrenceRule!);
   Task? current;
   Task display({DateTime? pending}) {
-    final shift = occurrence.start.difference(first);
+    // DUE preserves the exact elapsed duration, including on a DST boundary.
+    final shift = clock.instant(occurrence.start).difference(firstInstant);
     final due = master.dueAt!.add(shift);
     if (due.year > 9999) throw _unsupported;
     return master.copyWith(
@@ -361,23 +418,40 @@ _Projection _locate(
     if (++steps > 4096) throw _unsupported;
     final day = occurrence.start;
     if (!skipped.contains(day)) {
+      final instant = clock.instant(day);
       if (current != null) {
         return (
           master: master,
           current: current,
-          next: display(pending: day),
+          next: display(pending: instant),
           consumed: consumed,
         );
       }
-      if (target != null && day.isBefore(target)) {
-        consumed.add(day);
+      if (target != null && instant.isBefore(target)) {
+        consumed.add(clock.exclusion(day));
       } else {
-        if (target != null && day != target) throw _unsupported;
+        if (target != null && instant != target) throw _unsupported;
         current = display(pending: target);
         if (!findNext) break;
       }
     }
-    final next = nextRecurrence(start: day, rule: occurrence.rule);
+    // Nonexistent local starts do not use up COUNT (RFC 5545 §3.3.10).
+    // Keep the old rule while crossing a gap. The provisional offset is
+    // only used for a UTC UNTIL, never for a displayed occurrence.
+    var cursor = day;
+    ({DateTime start, String rule})? next;
+    while (true) {
+      next = nextRecurrence(
+        start: cursor,
+        rule: occurrence.rule,
+        toUtc: (wall) => clock.zone == null
+            ? wall
+            : importedCalendarInstant(clock.zone!, wall),
+      );
+      if (next == null || clock.tryInstant(next.start) != null) break;
+      if (++steps > 4096) throw _unsupported;
+      cursor = next.start;
+    }
     if (next == null) {
       if (current == null) {
         if (target != null) throw _unsupported;
@@ -394,22 +468,82 @@ _Projection _locate(
   return (master: master, current: current, next: null, consumed: consumed);
 }
 
-DateTime _occurrenceDate(
-  ICalContentLine? field, {
-  bool utc = false,
-  String? value,
-}) {
-  final type = utc ? 'DATE-TIME' : 'DATE';
-  if (field == null ||
-      field.parameter('TZID') != null ||
-      field.parameter('RANGE') != null ||
-      utc && field.hasRepeatedParameter('VALUE') ||
-      (field.parameter('VALUE') ?? type).toUpperCase() != type) {
-    throw _unsupported;
+/// RRULE steps and exception identities are calendar fields. Only convert to
+/// instants when comparing deadlines, pending starts or a UTC UNTIL.
+class _OccurrenceClock {
+  const _OccurrenceClock(this.kind, {this.tzid, this.zone});
+
+  static const date = _OccurrenceClock(ICalDateKind.date);
+
+  factory _OccurrenceClock.forSeries(
+    SourceCalendarParts source,
+    String? device,
+  ) {
+    final line = source.dtstartLine;
+    final start = line == null ? null : parseDateLine(line);
+    if (start == null) throw _unsupported;
+    final id = start.tzid;
+    if (start.kind == ICalDateKind.zoned && id != null) {
+      return _OccurrenceClock(
+        start.kind,
+        tzid: id,
+        zone: source.resolveZone(id) ?? (throw _unsupported),
+      );
+    }
+    if (id != null) throw _unsupported;
+    if (start.kind == ICalDateKind.floating) {
+      final name = device ?? detectDeviceTimeZoneId();
+      if (name == null && DateTime.now().timeZoneOffset != Duration.zero) {
+        throw _unsupported;
+      }
+      return _OccurrenceClock(
+        start.kind,
+        zone: resolveCalendarZone(name ?? 'UTC') ?? (throw _unsupported),
+      );
+    }
+    return _OccurrenceClock(start.kind);
   }
-  final raw = value ?? field.rawValue;
-  if (utc ? !raw.endsWith('Z') : raw.length != 8) throw _unsupported;
-  return parseCalendarFields(raw) ?? (throw _unsupported);
+
+  final ICalDateKind kind;
+  final String? tzid;
+  final tz.Location? zone;
+
+  bool get isDate => kind == ICalDateKind.date;
+
+  DateTime? tryInstant(DateTime fields) =>
+      zone == null ? fields : calendarInstant(zone!, fields);
+
+  DateTime instant(DateTime fields) =>
+      tryInstant(fields) ?? (throw _unsupported);
+
+  DateTime read(ICalContentLine? field, {String? value}) {
+    final type = isDate ? 'DATE' : 'DATE-TIME';
+    if (field == null ||
+        field.parameter('TZID') != tzid ||
+        field.hasRepeatedParameter('TZID') ||
+        field.parameter('RANGE') != null ||
+        field.hasRepeatedParameter('VALUE') ||
+        (field.parameter('VALUE') ?? type).toUpperCase() != type) {
+      throw _unsupported;
+    }
+    final raw = value ?? field.rawValue;
+    if ((raw.length == 8) != isDate ||
+        raw.endsWith('Z') != (kind == ICalDateKind.utc)) {
+      throw _unsupported;
+    }
+    return parseCalendarFields(raw) ?? (throw _unsupported);
+  }
+
+  String exclusion(DateTime fields) {
+    final value = formatFloatingDateTime(fields);
+    return switch (kind) {
+      ICalDateKind.date => 'EXDATE;VALUE=DATE:${value.substring(0, 8)}',
+      ICalDateKind.utc => 'EXDATE:${value}Z',
+      ICalDateKind.floating => 'EXDATE:$value',
+      ICalDateKind.zoned =>
+        'EXDATE;TZID=${encodeICalendarParameter(tzid!)}:$value',
+    };
+  }
 }
 
 DateTime _utcTime(ICalContentLine field) {
@@ -420,7 +554,7 @@ DateTime _utcTime(ICalContentLine field) {
 Map<String, ICalContentLine> _fields(
   List<String> lines, {
   Set<DateTime>? excluded,
-  bool utc = false,
+  _OccurrenceClock clock = _OccurrenceClock.date,
   bool plainDatesOnly = false,
 }) {
   final fields = <String, ICalContentLine>{};
@@ -436,7 +570,7 @@ Map<String, ICalContentLine> _fields(
       case 'EXDATE':
         if (excluded == null) throw _unsupported;
         for (final value in field.rawValue.split(',')) {
-          excluded.add(_occurrenceDate(field, utc: utc, value: value));
+          excluded.add(clock.read(field, value: value));
         }
       case 'RDATE' || 'EXRULE' || 'DURATION':
         throw _unsupported;

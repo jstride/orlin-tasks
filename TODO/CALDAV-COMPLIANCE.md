@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -43,6 +43,7 @@ Batch 6G checks [how a blocked rename recovers after a server correction](#batch
 Batch 6H checks [notes, priority and further server edits during recovery](#batch-6h-recovering-repeat-details).
 Batch 6I checks [undoing all blocked edits](#batch-6i-reverting-blocked-details).
 Batch 6J checks [UTC repeats with exclusions and completed overrides](#batch-6j-utc-timed-exceptions).
+Batch 6K checks [floating and named-zone repeats across daylight saving and travel](#batch-6k-local-timed-exceptions).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -411,7 +412,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [advances the series](../lib/features/tasks/application/task_completion.dart)
       and saves completed history in one local transaction. The
       [reader and writer](../lib/infrastructure/caldav/icalendar_occurrences.dart)
-      preserve all-day and UTC exclusions and completed overrides. See
+      preserve exclusions and completed overrides for all-day, UTC, floating
+      and named-zone repeats with matching time bases. See
       [schedule tests](../test/features/tasks/domain/recurrence_step_test.dart),
       [offline checks](../test/features/tasks/application/task_completion_test.dart)
       and [sync retries](../test/features/tasks/application/task_sync_service_integration_test.dart).
@@ -430,8 +432,9 @@ is valid. RFC links here explain the relevant data model or recommendation.
       during review and retry. [Batch 6I](#batch-6i-reverting-blocked-details)
       clears a fully reverted edit after a fresh read.
       [Batch 6J](#batch-6j-utc-timed-exceptions) covers timed UTC exceptions.
-      H07 remains ambiguous without a server correction. Floating and named-zone
-      exceptions and the Reminders discrepancy still need separate checks.
+      [Batch 6K](#batch-6k-local-timed-exceptions) covers floating and named-zone
+      exceptions locally. H07 remains ambiguous without a server correction.
+      Cross-client differences in Reminders still need separate checks.
 
 ### P2 — Cross-client behaviour
 
@@ -1091,6 +1094,33 @@ database and a local CalDAV server. Leave the live H-series tasks unchanged.
 
 ```powershell
 flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart --name 'Batch 6J'
+```
+
+### Batch 6K local timed exceptions
+
+**R20 local regression tests.** Use the temporary database and local CalDAV
+server in the automated tests. Leave the live H-series tasks unchanged.
+
+- [x] Skip an excluded start and a completed override. Keep the 09:00 start
+      across Sydney's October daylight-saving change, both for a floating
+      series in Sydney and a Sydney series viewed from Perth. Check each
+      form of inclusive `UNTIL` and skip a missing 02:30 without using up
+      an occurrence from `COUNT`. Use only the first 02:30 when the clock
+      goes back in April.
+- [x] Complete offline, reopen the database and sync twice. Verify the
+      deadline, the 15-minute reminder and a single history copy. Preserve
+      the master dates, full rule and original time basis when the server
+      groups the new and existing exclusions.
+- [x] Reopen floating occurrences and queued edits after travelling between
+      Perth and Sydney. Check the pending start and conflict draft. Preserve
+      independent reminder edits and leave unverified schedules alone.
+- [x] Recognise an equivalent competing completion. Keep a conflict when
+      the server changes Sydney to Brisbane or supplies a fixed offset under
+      Sydney's name, even when the displayed winter time is unchanged.
+      Reject mixed time bases and unknown zones during completion.
+
+```powershell
+flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart test/infrastructure/local_database/caldav_description_repair_test.dart --name 'Batch 6K'
 ```
 
 ### Repeat compatibility

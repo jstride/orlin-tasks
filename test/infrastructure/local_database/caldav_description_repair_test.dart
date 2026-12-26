@@ -696,6 +696,77 @@ UPDATE tasks SET recurrence_rule='FREQ=DAILY',
     },
   );
 
+  test(
+    'Batch 6K floating exceptions travel with queued and conflict dates',
+    () {
+      reopen(zone: 'Australia/Perth');
+      const override =
+          'BEGIN:VTODO\r\nUID:item\r\nRECURRENCE-ID:20261003T085932\r\n'
+          'STATUS:COMPLETED\r\nEND:VTODO\r\n';
+      final alarm = display.replaceFirst('-PT15M', '-P1D');
+      final master =
+          'BEGIN:VTODO\r\nUID:item\r\nDTSTART:20261003T085932\r\n'
+          'DUE:20261003T090000\r\nRRULE:FREQ=DAILY;COUNT=4\r\n'
+          'EXDATE:20261003T085932\r\n${alarm}END:VTODO\r\n';
+      final source = _calendar(override + master);
+      for (final (id, status, day, hour, reminder) in [
+        ('projected', 'synced', 4, 1, '2026-10-03T01:00:00.000Z'),
+        ('edited', 'pendingUpdate', 4, 2, '2026-10-03T01:00:00.000Z'),
+        ('custom', 'pendingUpdate', 4, 1, _now),
+        ('queued', 'pendingUpdate', 5, 1, '2026-10-04T01:00:00.000Z'),
+        ('deleted', 'pendingDelete', 5, 1, '2026-10-04T01:00:00.000Z'),
+      ]) {
+        seed(id, source: source, index: 1, status: status, reminder: reminder);
+        setDeadline(id, DateTime.utc(2026, 10, day, hour));
+      }
+      // A stale queued start can still have the right duration. It must
+      // belong to an open occurrence of the cached rule before it can move.
+      seed(
+        'excluded',
+        source: _calendar(
+          master.replaceFirst(
+            'EXDATE:20261003T085932',
+            'EXDATE:20261003T085932,20261005T085932',
+          ),
+        ),
+        status: 'pendingUpdate',
+        reminder: '2026-10-04T01:00:00.000Z',
+      );
+      setDeadline('excluded', DateTime.utc(2026, 10, 5, 1));
+      cache.raw.execute('''
+UPDATE tasks SET recurrence_rule='FREQ=DAILY;COUNT=4';
+UPDATE tasks SET pending_repeat_start='2026-10-05T00:59:32.000Z'
+ WHERE local_id IN ('queued', 'deleted', 'excluded');
+''');
+      final draft = rows()['queued']!;
+      seed('review', source: null, conflict: jsonEncode(draft));
+      seed(
+        'invalid',
+        source: null,
+        conflict: jsonEncode({...draft, 'created_at': 0}),
+      );
+      final before = rows();
+      final expected = rows();
+      // The projected due and its previous-day alarm straddle the Sydney
+      // daylight saving transition. They change by different UTC offsets.
+      expected['projected']!['due_at'] = '2026-10-03T22:00:00.000Z';
+      expected['projected']!['reminder_at'] = '2026-10-02T23:00:00.000Z';
+      expected['custom']!['due_at'] = '2026-10-03T22:00:00.000Z';
+      expected['queued']!['due_at'] = '2026-10-04T22:00:00.000Z';
+      expected['queued']!['pending_repeat_start'] = '2026-10-04T21:59:32.000Z';
+      expected['queued']!['reminder_at'] = '2026-10-03T22:00:00.000Z';
+      expected['review']!['conflict_data'] = jsonEncode(expected['queued']);
+      expect(cache.refreshTimeZone('Australia/Sydney'), isTrue);
+      expect(cache.repairedReminderIds, {'projected', 'custom', 'queued'});
+      expect(rows(), expected);
+      reopen(zone: 'Australia/Sydney');
+      expect(cache.repairedReminderIds, isEmpty);
+      expect(rows(), expected);
+      reopen(zone: 'Australia/Perth');
+      expect(rows(), before);
+    },
+  );
+
   test('a floating START alarm uses nominal days across a DST transition', () {
     reopen(zone: 'Australia/Perth');
     final alarm = display.replaceFirst(';RELATED=END:-PT15M', ':-P1D');

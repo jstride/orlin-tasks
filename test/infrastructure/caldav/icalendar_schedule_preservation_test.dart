@@ -114,7 +114,7 @@ void main() {
         'RRULE:FREQ=DAILY;UNTIL=20261008T090000',
         'EXDATE:20261004T083000',
       ],
-      DateTime(2026, 10, 4, 9).toUtc(),
+      DateTime.utc(2026, 10, 5, 1),
       <String>[],
     ),
     (
@@ -136,7 +136,9 @@ void main() {
         'RRULE:FREQ=DAILY;UNTIL=20261008T160000Z',
         'EXDATE;TZID=Australia/Sydney:20261004T013000',
       ],
-      DateTime.utc(2026, 10, 3, 16, 30),
+      // First open start is 01:30 AEDT on 5 October. The original
+      // 01:30–03:30 interval spans a missing hour, so it lasts one hour.
+      DateTime.utc(2026, 10, 4, 15, 30),
       sydney,
     ),
     (

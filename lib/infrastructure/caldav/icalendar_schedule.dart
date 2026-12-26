@@ -81,12 +81,14 @@ class CalendarSchedule {
               deadline.minute,
               deadline.second,
             );
+      final floatingZone = hasFloatingExceptions(source) ? deviceZone : null;
       final retained = _unchangedDue(
         sourceDue,
         instant,
         task.dueIsDateOnly,
         prior,
         source,
+        floatingZone,
       );
       final pending = task.pendingRepeatStart;
       final zone = retained == null
@@ -105,7 +107,7 @@ class CalendarSchedule {
       final floating =
           !task.dueIsDateOnly &&
           (retained?.kind ?? prior?.kind) == ICalDateKind.floating;
-      final clock = floating ? _localClock(instant) : instant;
+      final clock = floating ? _localClock(instant, floatingZone) : instant;
       String property(String name, DateTime value) {
         if (task.dueIsDateOnly) return '$name;VALUE=DATE:${_day(value)}';
         if (zone != null) {
@@ -121,7 +123,9 @@ class CalendarSchedule {
       if (pending != null) {
         // A completion explicitly moved both dates. Keeping the older
         // DTSTART would increase the duration on every sync.
-        final first = floating ? _localClock(pending) : pending.toUtc();
+        final first = floating
+            ? _localClock(pending, floatingZone)
+            : pending.toUtc();
         if (!repeating || !first.isBefore(clock)) throw _invalid;
         start = property('DTSTART', first);
         if (_excludesStart(_readDate(start), parts, null)) {
@@ -260,6 +264,7 @@ ICalDateLine? _unchangedDue(
   bool dateOnly,
   ICalDateLine? start,
   SourceCalendarParts source,
+  tz.Location? floatingZone,
 ) {
   if (field == null) return null;
   final date = _readDate(field.line);
@@ -275,14 +280,15 @@ ICalDateLine? _unchangedDue(
     return importedCalendarInstant(location, wall) == instant ? date : null;
   }
   final clock = date.kind == ICalDateKind.floating
-      ? _localClock(instant)
+      ? _localClock(instant, floatingZone)
       : instant;
   return wall == clock ? date : null;
 }
 
 String _day(DateTime value) => formatFloatingDateTime(value).substring(0, 8);
 
-DateTime _localClock(DateTime instant) {
+DateTime _localClock(DateTime instant, tz.Location? zone) {
+  if (zone != null) return wallClockIn(zone, instant);
   final local = instant.toLocal();
   return DateTime.utc(
     local.year,
@@ -410,6 +416,15 @@ DateTime _earlierStart(
     return calendarInstant(zone, candidate) ?? (throw _invalid);
   }
   throw _invalid;
+}
+
+/// Use the same device clock as the occurrence projector when restoring
+/// floating masters, even if the host has changed zone since sync began.
+bool hasFloatingExceptions(SourceCalendarParts source) {
+  final start = source.dtstartLine;
+  return start != null &&
+      parseDateLine(start)?.kind == ICalDateKind.floating &&
+      hasOccurrenceReferences(source);
 }
 
 bool hasOccurrenceReferences(SourceCalendarParts source) =>

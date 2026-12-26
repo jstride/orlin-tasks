@@ -977,7 +977,12 @@ INSERT INTO task_move_copies (
     if (row == null) return true;
     if (current == null ||
         !isHistoryDestination(server, current) ||
-        (!savingConflict && !serverHasTaskUpdate(server, current))) {
+        (!savingConflict &&
+            !serverHasTaskUpdate(
+              server,
+              current,
+              localTimeZoneId: database.localTimeZoneId,
+            ))) {
       return false;
     }
     final cached = _taskFromRow(row);
@@ -991,7 +996,11 @@ INSERT INTO task_move_copies (
   }
 
   bool _serverHasUpdate(Task server, Task draft) =>
-      serverHasTaskUpdate(server, draft) ||
+      serverHasTaskUpdate(
+        server,
+        draft,
+        localTimeZoneId: database.localTimeZoneId,
+      ) ||
       RepeatDetailEdit.matchesRetry(server, draft);
 
   /// Called inside the snapshot transaction. Re-read the local row so an edit

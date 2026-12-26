@@ -378,6 +378,7 @@ Task _parseTaskFromCalendarData({
 }) {
   final source = SourceCalendarParts.parse(calendarData);
   final properties = _parseTaskProperties(source);
+  final floatingZone = hasFloatingExceptions(source) ? localTimeZoneId : null;
   final uid = properties['UID']?.value;
   if (uid == null || uid.trim().isEmpty) {
     throw const FormatException('Expected a VTODO with a UID.');
@@ -414,12 +415,17 @@ Task _parseTaskFromCalendarData({
       status:
           calendarTaskStatus(properties['STATUS']?.value) ??
           TaskStatus.needsAction,
-      dueAt: _parseCalDavICalendarDate(properties['DUE'], source: source),
+      dueAt: _parseCalDavICalendarDate(
+        properties['DUE'],
+        source: source,
+        floatingZoneId: floatingZone,
+      ),
       dueIsDateOnly: _isCalDavDateOnly(properties['DUE']),
       reminderAt: _parseCalDavReminderAt(
         properties,
         source: source,
         localTimeZoneId: localTimeZoneId,
+        floatingZoneId: floatingZone,
       ),
       recurrenceRule: properties['RRULE']?.rawValue,
       repeatStartDate:

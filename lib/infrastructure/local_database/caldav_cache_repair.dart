@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_duration.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_task_status.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
@@ -47,6 +48,7 @@ SELECT local_id FROM tasks WHERE due_is_date_only = 1 AND due_at IS NOT NULL
     final rows = db.select(
       '''
 SELECT rowid, local_id, account_id, uid, status, sync_status, reminder_at,
+       collection_id, title, created_at, updated_at, completed_at,
        due_at, due_is_date_only, recurrence_rule, pending_repeat_start,
        source_calendar_data, source_todo_index, conflict_data
 FROM tasks WHERE rowid > ? AND (
@@ -228,8 +230,27 @@ _Times? _recoverTimes(
       return null;
     }
 
+    final hasExclusions = siblings || fields.any((f) => f.name == 'EXDATE');
     var newDue = due as String?;
     if (zoned || floatingTime || missingDue || missingAlarm) {
+      // The displayed occurrence can be later than the source DUE even
+      // before a completion is queued. Keep the usual path for older rows
+      // that still contain the unprojected master.
+      if (hasExclusions &&
+          floatingDue &&
+          floating(start) &&
+          newDue != null &&
+          row['due_is_date_only'] != 1 &&
+          row['recurrence_rule'] != null &&
+          (pending != null ||
+              calDavDueFromSource(source, floatingZoneId: previousZone) !=
+                  DateTime.parse(newDue).toUtc())) {
+        return _moveFloatingException(
+          row,
+          previousZone: previousZone,
+          currentZone: currentZone,
+        );
+      }
       // A queued advance no longer has the dates in the source. Move
       // the pair together only for a verified floating series.
       if (pending != null) {
@@ -295,7 +316,7 @@ _Times? _recoverTimes(
         row,
         start: start?.value,
         deadline: deadline?.value,
-        hasExclusions: siblings || fields.any((f) => f.name == 'EXDATE'),
+        hasExclusions: hasExclusions,
       );
       if (shift == null) return null;
       final previous = calDavReminderFromSource(
@@ -326,6 +347,62 @@ _Times? _recoverTimes(
   } on RangeError {
     return null;
   }
+}
+
+// A conflict draft comes from JSON. Validate it before using the same
+// projector that checks whether a queued occurrence can be uploaded.
+_Times? _moveFloatingException(
+  Map<String, Object?> row, {
+  required String previousZone,
+  required String currentZone,
+}) {
+  String text(String key) {
+    final value = row[key];
+    if (value is String) return value;
+    throw const FormatException('Incomplete cached task.');
+  }
+
+  DateTime? date(String key) =>
+      row[key] == null ? null : DateTime.parse(text(key)).toUtc();
+  final status = TaskStatus.values.asNameMap()[row['status']];
+  final syncStatus = TaskSyncStatus.values.asNameMap()[row['sync_status']];
+  if (status == null || syncStatus == null) return null;
+  final cached = Task(
+    localId: text('local_id'),
+    accountId: text('account_id'),
+    collectionId: text('collection_id'),
+    uid: text('uid'),
+    title: text('title'),
+    status: status,
+    createdAt: DateTime.parse(text('created_at')).toUtc(),
+    updatedAt: DateTime.parse(text('updated_at')).toUtc(),
+    completedAt: date('completed_at'),
+    syncStatus: syncStatus,
+    sourceCalendarData: text('source_calendar_data'),
+    sourceTodoIndex: row['source_todo_index'] as int?,
+    recurrenceRule: text('recurrence_rule'),
+    dueAt: date('due_at'),
+    reminderAt: date('reminder_at'),
+    pendingRepeatStart: date('pending_repeat_start'),
+  );
+  final moved = reprojectFloatingExceptions(
+    cached,
+    previousZoneId: previousZone,
+    currentZoneId: currentZone,
+  );
+  if (moved == null ||
+      (moved.dueAt == cached.dueAt &&
+          moved.pendingRepeatStart == cached.pendingRepeatStart &&
+          moved.reminderAt == cached.reminderAt)) {
+    return null;
+  }
+  return (
+    due: moved.dueAt?.toUtc().toIso8601String(),
+    pending: moved.pendingRepeatStart?.toUtc().toIso8601String(),
+    reminder: moved.reminderAt == cached.reminderAt
+        ? row['reminder_at'] as String?
+        : moved.reminderAt?.toUtc().toIso8601String(),
+  );
 }
 
 // Completing a floating repeat offline records two UTC instants. Validate
