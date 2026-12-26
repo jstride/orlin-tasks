@@ -45,7 +45,9 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       verified locally that Orlin can rename H10 and finish both remaining
       occurrences. [Batch 6F](TODO/CALDAV-COMPLIANCE.md#batch-6f-verifying-a-repaired-repeat)
       checks that a saved rename cannot hide a rejected start correction.
-      R20 stays open for the H07 exclusion and differences between clients.
+      [Batch 6G](TODO/CALDAV-COMPLIANCE.md#batch-6g-recovering-a-blocked-rename)
+      recovers a pending title when the server corrects H07's dates.
+      R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission
 

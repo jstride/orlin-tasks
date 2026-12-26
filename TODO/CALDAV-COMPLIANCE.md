@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -39,6 +39,7 @@ Batch 6C compares [how clients handle a completed first occurrence](#batch-6c-re
 Batch 6D checks [which occurrence Reminders completes](#batch-6d-reminders-completion).
 Batch 6E checks [which returned series Orlin can safely edit](#batch-6e-editing-the-returned-series).
 Batch 6F checks [what the server saved after a rename](#batch-6f-verifying-a-repaired-repeat).
+Batch 6G checks [how a blocked rename recovers after a server correction](#batch-6g-recovering-a-blocked-rename).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -420,8 +421,9 @@ is valid. RFC links here explain the relevant data model or recommendation.
       recorded an excluded deadline as completed on H10.
       [Batch 6E](#batch-6e-editing-the-returned-series) verified that Orlin
       can finish the returned H10 locally. [Batch 6F](#batch-6f-verifying-a-repaired-repeat)
-      covers a server reverting the corrected start. H07 remains ambiguous,
-      and Reminders still needs a separate compatibility check.
+      covers a server reverting the corrected start. [Batch 6G](#batch-6g-recovering-a-blocked-rename)
+      covers a later correction by another client. H07 remains ambiguous
+      without that correction, and Reminders still needs a separate compatibility check.
 
 ### P2 — Cross-client behaviour
 
@@ -992,6 +994,31 @@ simulate that response without changing the live H10 task.
 
 ```powershell
 flutter test --no-pub test/infrastructure/caldav/caldav_task_match_test.dart test/features/tasks/application/task_sync_service_integration_test.dart test/widget_test.dart --name 'Batch 6F'
+```
+
+### Batch 6G Recovering a blocked rename
+
+**R20 local regression tests.** Leave the original H07 unchanged. The test
+server restores the 19 January 2027 start, keeping the 20 January deadline,
+three daily occurrences and the exclusion on 19 January. This makes
+21 January the first open deadline. Orlin cannot infer that correction
+from the equal dates alone.
+
+- [x] Keep the rename locally while the dates are ambiguous, even if
+      the server changes the sort order and ETag.
+- [x] After the correction, save both titles for review across a restart.
+      **Keep server copy** sends no write. **Keep my title** sends one
+      conditional update with the latest dates, notes and priority.
+      Reject a choice made against an outdated copy.
+- [x] If the server already has the new title, clear the blocked change
+      or deferred review without uploading anything.
+- [x] On manual retry, find a correction even if an earlier version
+      cached the new collection token. Keep normal automatic caching.
+- [x] Preserve the whole draft if the user also edited notes, including
+      edits made while the server response was in flight.
+
+```powershell
+flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/widget_test.dart --name 'Batch 6G'
 ```
 
 ### Repeat compatibility

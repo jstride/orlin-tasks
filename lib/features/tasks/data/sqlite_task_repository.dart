@@ -9,6 +9,8 @@ import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_identity.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart'
+    show canReviewRepeatRename, isBlockedRepeatRename;
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
@@ -275,11 +277,12 @@ WHERE t.account_id = m.account_id AND t.collection_id = m.collection_id
   }
 
   @override
-  Future<Result<Set<String>>> saveRemoteSnapshot({
+  Future<Result<TaskSnapshotResult>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   }) async {
     final matchedUpdates = <String>{};
+    final renameReviews = <Task>[];
     try {
       _log.info(
         'Saving remote snapshot to local SQLite cache '
@@ -388,18 +391,33 @@ AND (last_pushed_at_ms IS NULL OR last_pushed_at_ms NOT BETWEEN ? AND ?)
               continue;
             }
             final existingTask = existingTasksByLocalId[task.localId];
+            // A blocked rename never reached PUT, so there was no HTTP
+            // conflict. Save the correction and the draft with the token.
+            final savedDraft = existingTask?.conflictDraft;
+            final draft = savedDraft ?? existingTask;
+            final restored =
+                draft != null && canReviewRepeatRename(task, draft);
+            if (restored && savedDraft == null && task.title != draft.title) {
+              _saveConflict(
+                task.copyWith(syncStatus: TaskSyncStatus.syncConflict),
+                draft,
+              );
+              renameReviews.add(draft);
+              continue;
+            }
             // A previously saved review may now agree, even when the ETag
             // is unchanged. Clear its guard and adopt the fresh copy together.
-            final savedDraft = existingTask?.conflictDraft;
-            if (savedDraft != null &&
+            if (draft != null &&
                 task.syncStatus == TaskSyncStatus.synced &&
-                serverHasTaskUpdate(task, savedDraft)) {
+                ((restored && task.title == draft.title) ||
+                    (savedDraft != null &&
+                        serverHasTaskUpdate(task, savedDraft)))) {
               database.raw.execute(
                 'UPDATE tasks SET conflict_data = NULL WHERE local_id = ?',
                 [task.localId],
               );
               upsertTaskStatement.execute(_taskSqlValues(task));
-              matchedUpdates.add(savedDraft.localId);
+              matchedUpdates.add(draft.localId);
               cachedRemoteTasks += 1;
               continue;
             }
@@ -451,7 +469,12 @@ AND (last_pushed_at_ms IS NULL OR last_pushed_at_ms NOT BETWEEN ? AND ?)
       }
 
       await _emitTasks();
-      return Success(Set.unmodifiable(matchedUpdates));
+      return Success(
+        TaskSnapshotResult(
+          matchedUpdates: Set.unmodifiable(matchedUpdates),
+          renameReviews: List.unmodifiable(renameReviews),
+        ),
+      );
     } on Object catch (error) {
       return Failure(
         AppError(
@@ -861,6 +884,16 @@ INSERT INTO task_move_copies (
       return current.copyWith(
         syncStatus: TaskSyncStatus.synced,
         clearConflictDraft: true,
+      );
+    }
+    if (isBlockedRepeatRename(draft)) {
+      // The draft carries an ambiguous start. Only its title was edited.
+      return current.copyWith(
+        title: draft.title,
+        updatedAt: DateTime.now().toUtc(),
+        syncStatus: TaskSyncStatus.pendingUpdate,
+        clearConflictDraft: true,
+        clearLastSyncedAt: true,
       );
     }
     // Keeping a deletion authorises a retry against the reviewed version.

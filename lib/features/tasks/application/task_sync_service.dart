@@ -186,6 +186,7 @@ class TaskSyncService {
       accountId: account.accountId,
       cachedCollections: cachedCollections,
       refreshedCollections: collections,
+      retryBlockedRenames: userInitiated && pushSummary.rejected.isNotEmpty,
       forceRefreshCollectionIds: {
         for (final warning in pushSummary.warnings) warning.collectionId,
       },
@@ -258,10 +259,23 @@ class TaskSyncService {
 
     // Use the transaction's decision, since an edit may have arrived while
     // REPORT was in flight. A matching update requires no second upload.
-    final matched = (snapshotSave as Success<Set<String>>).value;
-    final warnings = pushSummary.warnings
-        .where((warning) => !matched.contains(warning.localId))
-        .toList(growable: false);
+    final snapshot = (snapshotSave as Success<TaskSnapshotResult>).value;
+    final matched = snapshot.matchedUpdates;
+    final reviews = snapshot.renameReviews;
+    final warnings = [
+      for (final warning in pushSummary.warnings)
+        if (!matched.contains(warning.localId)) warning,
+      for (final draft in reviews)
+        _taskWarning(
+          draft,
+          'The repeat dates changed on the server. Review the title.',
+          action: TaskSyncStatus.pendingUpdate,
+        ),
+    ];
+    final resolvedRejections = {
+      ...matched,
+      for (final draft in reviews) draft.localId,
+    };
     final blockedCount =
         pushSummary.storageBlockedCount -
         pushSummary.blockedTaskIds.where(matched.contains).length;
@@ -287,7 +301,7 @@ class TaskSyncService {
         refreshedTasks: selectiveResult.refreshedTaskCount,
         warnings: warnings,
         rejected: pushSummary.rejected
-            .where((warning) => !matched.contains(warning.localId))
+            .where((warning) => !resolvedRejections.contains(warning.localId))
             .toList(growable: false),
         storageBlockedCount: blockedCount,
         rejectedListName: pushSummary.rejectedListName,
@@ -415,6 +429,7 @@ class TaskSyncService {
     required String accountId,
     required List<TaskCollection> cachedCollections,
     required List<TaskCollection> refreshedCollections,
+    required bool retryBlockedRenames,
     required Set<String> forceRefreshCollectionIds,
     required String username,
     required String password,
@@ -450,6 +465,11 @@ class TaskSyncService {
       ...forceRefreshCollectionIds,
       ...conflictCollectionIds,
       ...reminderReparseCollectionIds,
+      // An earlier build may have saved the token without the correction.
+      // Only an explicit retry should bypass normal collection caching.
+      if (retryBlockedRenames)
+        for (final task in cachedTasks)
+          if (isBlockedRepeatRename(task)) task.collectionId,
     };
 
     for (final collection in refreshedCollections) {
@@ -724,7 +744,7 @@ class TaskSyncService {
       }
       if (pending.writePaused && !userInitiated) {
         rejected.add(
-          _rejectedChange(
+          _taskWarning(
             pending,
             pending.writeRejection?.message ?? TaskSyncSummary.deleteWarning,
           ),
@@ -772,7 +792,7 @@ class TaskSyncService {
         if (error.code == AppErrorCode.writeRejected) {
           // _writeFailure saved the refusal against the exact submitted
           // revision, including a PUT after a successful move.
-          rejected.add(_rejectedChange(task, error.message));
+          rejected.add(_taskWarning(task, error.message));
           continue;
         }
         if (error.code == AppErrorCode.syncConflict) {
@@ -822,7 +842,7 @@ class TaskSyncService {
           if (marked case Failure(error: final markError)) {
             return Failure(markError);
           }
-          rejected.add(_rejectedChange(task, error.message));
+          rejected.add(_taskWarning(task, error.message));
           continue;
         }
         return Failure(error);
@@ -843,8 +863,12 @@ class TaskSyncService {
     );
   }
 
-  TaskSyncWarning _rejectedChange(Task task, String message) => TaskSyncWarning(
-    action: task.syncStatus,
+  TaskSyncWarning _taskWarning(
+    Task task,
+    String message, {
+    TaskSyncStatus? action,
+  }) => TaskSyncWarning(
+    action: action ?? task.syncStatus,
     uid: task.uid,
     localId: task.localId,
     collectionId: task.collectionId,

@@ -2727,6 +2727,9 @@ directly. **Review tasks** offers a chooser when several need attention.
 When both summaries match but a repeat still needs its start corrected,
 explain the proposed start date and unchanged deadlines above the existing
 actions. Use the app's date format and avoid calendar protocol terms.
+When the server corrects a repeat and only the local title changed, label
+the action **Keep my title**. Explain that the server's dates and other
+details will stay in place. Retain **Decide later** and **Keep server copy**.
 
 **Sync icon set** (Material Symbols Outlined, FILL 0, weight **400**). Apply
 the same state colour to the glance, popover status and active account row. Keep

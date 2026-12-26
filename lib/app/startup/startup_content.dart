@@ -18515,6 +18515,7 @@ Future<void> _compareTaskVersions({
   final serverSchedule = ref.read(importedTaskScheduleProvider(server));
   final draftSchedule = ref.read(importedTaskScheduleProvider(draft));
   final repairedStart = ref.read(conflictRepeatStartProvider(server));
+  final titleOnly = ref.read(blockedRepeatRenameProvider(draft));
   final draftFiles = deleting
       ? const <TaskAttachment>[]
       : ref.read(taskAttachmentsProvider(draft));
@@ -18612,6 +18613,9 @@ Future<void> _compareTaskVersions({
                 ? 'The recovered task may differ in details that aren’t shown '
                       'here, such as extra reminders. Keeping your changes '
                       'will replace the server copy on the next sync.'
+                : titleOnly
+                ? 'The repeat dates changed on the server. You can keep your '
+                      'title and use the server’s dates and other details.'
                 : repairedStart != null
                 ? 'The server has the same start and due date. Keeping your '
                       'changes will set the start to '
@@ -18619,7 +18623,7 @@ Future<void> _compareTaskVersions({
                       'and keep the due dates.'
                 : 'Your changes will replace the server copy on the next sync.',
           ),
-          if (showFiles && !deleting)
+          if (showFiles && !deleting && !titleOnly)
             Text(
               restoreCalendar
                   ? 'Keeping your changes uses the files saved on this device.'
@@ -18650,7 +18654,13 @@ Future<void> _compareTaskVersions({
                   foregroundColor: Theme.of(context).colorScheme.onError,
                 )
               : null,
-          child: Text(deleting ? 'Delete task' : 'Keep my changes'),
+          child: Text(
+            deleting
+                ? 'Delete task'
+                : titleOnly
+                ? 'Keep my title'
+                : 'Keep my changes',
+          ),
         ),
       ],
     ),

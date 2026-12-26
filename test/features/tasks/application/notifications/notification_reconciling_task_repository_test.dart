@@ -346,7 +346,7 @@ void main() {
         ],
       );
 
-      expect(snapshot, isA<Success<Set<String>>>());
+      expect(snapshot, isA<Success<TaskSnapshotResult>>());
       final saved = (await repository.loadTasks() as Success<List<Task>>).value;
       for (final series in [january, july]) {
         final task = saved.singleWhere((t) => t.localId == series.localId);
@@ -630,14 +630,14 @@ class _MemoryTaskRepository implements TaskRepository {
   }
 
   @override
-  Future<Result<Set<String>>> saveRemoteSnapshot({
+  Future<Result<TaskSnapshotResult>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   }) async {
     _tasks
       ..clear()
       ..addEntries(tasks.map((task) => MapEntry(task.localId, task)));
-    return const Success(<String>{});
+    return const Success(TaskSnapshotResult());
   }
 
   @override

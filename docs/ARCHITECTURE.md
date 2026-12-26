@@ -1205,6 +1205,16 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   When the user keeps the draft, check for lost calendar details separately.
   Restore the original source only if it retains all server details and
   the server lost data. See [Batch 6F](../TODO/CALDAV-COMPLIANCE.md#batch-6f-verifying-a-repaired-repeat).
+- **Recover a blocked rename.** When the proposed start is itself excluded,
+  leave the dates alone. A title-only edit can recover if the same resource
+  returns a new strong ETag, restores that start and retains the original
+  deadline, finite daily rule and exclusion. Check the current draft inside
+  the snapshot transaction. Adopt matching titles or persist the two versions
+  with the collection token. Report only reviews that the transaction saved.
+  Keeping the local title copies it onto the reviewed server task for a
+  conditional update. Manual retry also checks affected collections whose
+  tokens were saved before this recovery existed.
+  See [Batch 6G](../TODO/CALDAV-COMPLIANCE.md#batch-6g-recovering-a-blocked-rename).
 - **Keep the original time basis.** Unrelated edits preserve floating,
   UTC, date-only and named-zone schedules, including a start excluded by
   `EXDATE`. The reader and writer interpret an imported local time in a

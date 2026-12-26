@@ -7,6 +7,7 @@ import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
 import 'package:orlin_tasks/features/tasks/data/sqlite_task_repository.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
 
@@ -785,7 +786,7 @@ void main() {
     Future<List<Task>> refresh(List<Task> snapshot) async {
       expect(
         await repo.saveRemoteSnapshot(collections: [list], tasks: snapshot),
-        isA<Success<Set<String>>>(),
+        isA<Success<TaskSnapshotResult>>(),
       );
       return (await repo.loadTasks() as Success<List<Task>>).value;
     }

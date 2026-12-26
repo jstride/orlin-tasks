@@ -3329,6 +3329,85 @@ void main() {
     );
   });
 
+  testWidgets('Batch 6G Compare versions keeps only the blocked title', (
+    tester,
+  ) async {
+    final (:database, :account, :lists) = await twoListCache();
+    final repository = SqliteTaskRepository(database: database);
+    final now = DateTime.now();
+    const rule = 'FREQ=DAILY;COUNT=3';
+    String calendar(int start) =>
+        'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\n'
+        'UID:H07\r\nSUMMARY:H07 Exclusion only\r\n'
+        'DTSTART;VALUE=DATE:202701$start\r\nDUE;VALUE=DATE:20270120\r\n'
+        'RRULE:$rule\r\nEXDATE;VALUE=DATE:20270119\r\n'
+        'END:VTODO\r\nEND:VCALENDAR\r\n';
+    final draft = Task(
+      localId: 'h07',
+      accountId: account.accountId,
+      collectionId: lists.first.collectionId,
+      remoteCollectionId: lists.first.collectionId,
+      remoteUri: lists.first.collectionUrl.resolve('h07.ics'),
+      uid: 'H07',
+      etag: '"old"',
+      title: 'H07 Renamed',
+      status: TaskStatus.needsAction,
+      dueAt: DateTime.utc(2027, 1, 20),
+      dueIsDateOnly: true,
+      recurrenceRule: rule,
+      createdAt: now,
+      updatedAt: now,
+      sourceCalendarData: calendar(20),
+      sourceTodoIndex: 0,
+      syncStatus: TaskSyncStatus.syncError,
+    );
+    await repository.updateTask(draft);
+    final server = draft.copyWith(
+      etag: '"new"',
+      title: 'H07 Exclusion only',
+      dueAt: DateTime.utc(2027, 1, 21),
+      dueIsDateOnly: true,
+      sourceCalendarData: calendar(19),
+      syncStatus: TaskSyncStatus.synced,
+    );
+    await repository.saveRemoteSnapshot(collections: lists, tasks: [server]);
+    final stored = (await repository.loadTasks() as Success<List<Task>>).value;
+    expect(stored.single.syncStatus, TaskSyncStatus.syncConflict);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWith((ref) async => database),
+          taskRepositoryProvider.overrideWith((ref) async => repository),
+          taskSyncServiceProvider.overrideWith(
+            (ref) async => _SuccessfulTaskSyncService(),
+          ),
+        ],
+        child: MaterialApp(
+          theme: OrlinTheme.light,
+          home: HomeScreen(account: account),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sync-glance-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review task'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('The repeat dates changed'), findsOneWidget);
+    expect(find.text(draft.title), findsOneWidget);
+    expect(find.text('Keep my changes'), findsNothing);
+    expect(find.text('Keep server copy'), findsOneWidget);
+    expect(find.text('Decide later'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Keep my title'));
+    await tester.pumpAndSettle();
+    final saved = (await repository.loadTasks() as Success<List<Task>>).value;
+    expect(saved.single.title, draft.title);
+    expect(saved.single.dueAt, server.dueAt);
+    expect(saved.single.etag, server.etag);
+    expect(saved.single.conflictDraft, isNull);
+  });
+
   testWidgets('review tasks outside Today and compare both lists for a move', (
     tester,
   ) async {
@@ -16659,7 +16738,7 @@ class _UnusedTaskRepository implements TaskRepository {
       _unused();
 
   @override
-  Future<Result<Set<String>>> saveRemoteSnapshot({
+  Future<Result<TaskSnapshotResult>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   }) => _unused();

@@ -70,7 +70,7 @@ class NotificationReconcilingTaskRepository
   }
 
   @override
-  Future<Result<Set<String>>> saveRemoteSnapshot({
+  Future<Result<TaskSnapshotResult>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   }) async {

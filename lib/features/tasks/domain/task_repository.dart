@@ -2,6 +2,17 @@ import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 
+/// Decisions made against the edits still present when the snapshot commits.
+class TaskSnapshotResult {
+  const TaskSnapshotResult({
+    this.matchedUpdates = const {},
+    this.renameReviews = const [],
+  });
+
+  final Set<String> matchedUpdates;
+  final List<Task> renameReviews;
+}
+
 abstract interface class TaskRepository {
   Stream<List<Task>> watchTasks();
 
@@ -13,8 +24,7 @@ abstract interface class TaskRepository {
 
   Future<Result<List<TaskCollection>>> loadTaskCollections(String accountId);
 
-  /// Returns the local IDs of updates the server had already applied.
-  Future<Result<Set<String>>> saveRemoteSnapshot({
+  Future<Result<TaskSnapshotResult>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   });

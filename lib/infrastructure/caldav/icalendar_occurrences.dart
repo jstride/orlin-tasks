@@ -220,6 +220,44 @@ _Projection? _projection(
 /// deadline only when no exclusion can refer to a remaining start. Use the
 /// same calendar day for pending completions and the eventual upload.
 DateTime repairedDailyStart(SourceCalendarParts source, String uid) {
+  final dates = _dailyDates(source, uid);
+  if (dates.start != dates.due ||
+      !dates.excluded.every((date) => date.isBefore(dates.first))) {
+    throw _unsupported;
+  }
+  return dates.first;
+}
+
+/// The excluded day would be the first start if we moved DTSTART back.
+/// Only accept that change when the server itself has restored the start.
+/// The original master deadline, count and exclusion must still be present.
+bool hasExcludedDailyStart(
+  SourceCalendarParts source,
+  Task task, {
+  required DateTime masterDue,
+  required bool restored,
+}) {
+  final dates = _dailyDates(source, task.uid);
+  return dates.start == (restored ? dates.first : masterDue) &&
+      dates.due == masterDue &&
+      dates.excluded.length == 1 &&
+      dates.excluded.single == dates.first &&
+      sameRuleParts(dates.rule, task.recurrenceRule) &&
+      dates.open &&
+      task.dueIsDateOnly &&
+      task.dueAt ==
+          (restored ? masterDue.add(const Duration(days: 1)) : masterDue);
+}
+
+({
+  DateTime start,
+  DateTime due,
+  DateTime first,
+  Set<DateTime> excluded,
+  String rule,
+  bool open,
+})
+_dailyDates(SourceCalendarParts source, String uid) {
   if (source.todosBefore.isNotEmpty ||
       source.todosAfter.isNotEmpty ||
       source.children.isNotEmpty) {
@@ -236,10 +274,8 @@ DateTime repairedDailyStart(SourceCalendarParts source, String uid) {
   final rule = fields['RRULE']?.rawValue.toUpperCase();
   if (fields['UID']?.value != uid ||
       fields.containsKey('RECURRENCE-ID') ||
-      _day(fields['DTSTART']) != due ||
       first.year < 1 ||
       excluded.isEmpty ||
-      !excluded.every((date) => date.isBefore(first)) ||
       rule == null ||
       rule.length > 256) {
     throw _unsupported;
@@ -252,7 +288,16 @@ DateTime repairedDailyStart(SourceCalendarParts source, String uid) {
   }
   // Validate COUNT, duplicate parts and the next date with the stepper.
   nextRecurrence(start: first, rule: rule);
-  return first;
+  return (
+    start: _day(fields['DTSTART']),
+    due: due,
+    first: first,
+    excluded: excluded,
+    rule: rule,
+    open:
+        calendarTaskStatus(fields['STATUS']?.value) == TaskStatus.needsAction &&
+        !fields.containsKey('COMPLETED'),
+  );
 }
 
 // Both EXDATE and RECURRENCE-ID identify starts. Consume each RRULE step

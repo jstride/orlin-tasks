@@ -1319,13 +1319,13 @@ class _FakeTaskRepository implements TaskRepository {
   }
 
   @override
-  Future<Result<Set<String>>> saveRemoteSnapshot({
+  Future<Result<TaskSnapshotResult>> saveRemoteSnapshot({
     required List<TaskCollection> collections,
     required List<Task> tasks,
   }) async {
     snapshotSaved = true;
     savedRemoteTasks = tasks;
-    return const Success(<String>{});
+    return const Success(TaskSnapshotResult());
   }
 
   @override
