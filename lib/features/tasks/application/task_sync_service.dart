@@ -123,9 +123,9 @@ class TaskSyncService {
     final pushSummary =
         (pushResult as Success<_PushPendingChangesResult>).value;
 
-    if (!refreshRemoteState && pushSummary.warnings.isEmpty) {
-      // (Rejected changes are reported on the summary below; they need no
-      // refresh of the server's state.)
+    if (!refreshRemoteState &&
+        pushSummary.warnings.isEmpty &&
+        pushSummary.revertedRepeatCollections.isEmpty) {
       stopwatch.stop();
       _log.info(
         'Push-only sync completed in ${stopwatch.elapsedMilliseconds}ms '
@@ -189,6 +189,7 @@ class TaskSyncService {
       retryBlockedEdits: userInitiated && pushSummary.rejected.isNotEmpty,
       forceRefreshCollectionIds: {
         for (final warning in pushSummary.warnings) warning.collectionId,
+        ...pushSummary.revertedRepeatCollections,
       },
       username: credentials.username,
       password: credentials.password,
@@ -683,6 +684,7 @@ class TaskSyncService {
     final warnings = <TaskSyncWarning>[];
     final conflicts = <Task>[];
     final rejected = <TaskSyncWarning>[];
+    final revertedRepeatCollections = <String>{};
 
     for (final collection in pendingCollections) {
       if (!userInitiated &&
@@ -842,6 +844,15 @@ class TaskSyncService {
           if (marked case Failure(error: final markError)) {
             return Failure(markError);
           }
+          // A reverted edit still fails local date validation. Verify it
+          // once against a fresh REPORT, even on an automatic push with
+          // an unchanged token. Only the snapshot can clear the rejection.
+          if (error == invalidTaskSchedule &&
+              task.syncStatus == TaskSyncStatus.pendingUpdate &&
+              marked is Success<Task> &&
+              RepeatDetailEdit.blocked(marked.value)?.isReverted == true) {
+            revertedRepeatCollections.add(task.collectionId);
+          }
           rejected.add(_taskWarning(task, error.message));
           continue;
         }
@@ -859,6 +870,7 @@ class TaskSyncService {
         conflicts: conflicts,
         warnings: warnings,
         rejected: rejected,
+        revertedRepeatCollections: revertedRepeatCollections,
       ),
     );
   }
@@ -1144,6 +1156,7 @@ class _PushPendingChangesResult {
     required this.rejectedListName,
     required this.conflicts,
     required this.warnings,
+    required this.revertedRepeatCollections,
     this.rejected = const [],
   });
 
@@ -1153,6 +1166,7 @@ class _PushPendingChangesResult {
   int get storageBlockedCount => blockedLists + blockedTaskIds.length;
   final String? rejectedListName;
   final List<Task> conflicts;
+  final Set<String> revertedRepeatCollections;
   final List<TaskSyncWarning> warnings;
   final List<TaskSyncWarning> rejected;
 }

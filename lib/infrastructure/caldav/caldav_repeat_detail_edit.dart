@@ -19,6 +19,7 @@ class RepeatDetailEdit {
   final bool _priority;
 
   bool get titleOnly => _title && !_notes && !_priority;
+  bool get isReverted => !_title && !_notes && !_priority;
 
   /// A local validation failure never reached PUT. Only this shape can
   /// start a review during an ordinary snapshot refresh.
@@ -34,7 +35,7 @@ class RepeatDetailEdit {
     if (draft.syncStatus != TaskSyncStatus.pendingUpdate) return false;
     final edit = _read(draft, restored: true);
     return edit != null &&
-        edit.canApplyTo(server) &&
+        edit.canReconcileWith(server) &&
         edit.matches(server) &&
         retainsCalendarExtras(draft, server);
   }
@@ -47,10 +48,14 @@ class RepeatDetailEdit {
     final edit = draft.syncStatus == TaskSyncStatus.pendingUpdate
         ? _read(draft, restored: true)
         : blocked(draft);
-    if (edit == null || restoresDraftCalendar(server, draft)) return null;
+    if (edit == null ||
+        edit.isReverted ||
+        restoresDraftCalendar(server, draft)) {
+      return null;
+    }
     // If the visible edits already match but the retry still needs review,
     // resending those fields cannot restore missing calendar details.
-    final canRetry = edit.canApplyTo(server) && !edit.matches(server);
+    final canRetry = edit.canReconcileWith(server) && !edit.matches(server);
     return (
       proposed: canRetry ? edit._applyTo(server) : null,
       titleOnly: edit.titleOnly,
@@ -95,20 +100,22 @@ class RepeatDetailEdit {
       final level = _parseCalDavPriority(fields['PRIORITY']?.value);
       final notes = (draft.description ?? '') != (description ?? '');
       final priority = (draft.priority ?? 0) != (level ?? 0);
-      if (!title && !notes && !priority) return null;
-      return RepeatDetailEdit._(
+      final edit = RepeatDetailEdit._(
         draft,
         masterDue,
         title: title,
         notes: notes,
         priority: priority,
       );
+      // A conditional write against a corrected master must have real edits.
+      // Only a local schedule rejection can be cleared by undoing them all.
+      return restored && edit.isReverted ? null : edit;
     } on FormatException {
       return null;
     }
   }
 
-  bool canApplyTo(Task server) {
+  bool canReconcileWith(Task server) {
     final draft = _draft;
     final etag = _strongEtag(server.etag);
     if ((server.syncStatus != TaskSyncStatus.synced &&
@@ -120,24 +127,36 @@ class RepeatDetailEdit {
         server.remoteCollectionId != draft.collectionId ||
         server.remoteUri != draft.remoteUri ||
         etag == null ||
-        etag == _strongEtag(draft.etag) ||
         server.status != TaskStatus.needsAction ||
         !sameRuleParts(server.recurrenceRule, draft.recurrenceRule)) {
       return false;
     }
+    if (isReverted &&
+        (server.syncStatus != TaskSyncStatus.synced ||
+            server.conflictDraft != null)) {
+      return false;
+    }
+    if (etag == _strongEtag(draft.etag) &&
+        (!isReverted ||
+            server.sourceTodoIndex != draft.sourceTodoIndex ||
+            server.sourceCalendarData != draft.sourceCalendarData)) {
+      return false;
+    }
     try {
+      // With no changes left, we can adopt either the original schedule or
+      // the server's correction. Never manufacture a new start locally.
       return hasExcludedDailyStart(
         _detailMaster(server),
         server,
         masterDue: _masterDue,
-        restored: true,
+        restored: !isReverted || server.dueAt != _masterDue,
       );
     } on FormatException {
       return false;
     }
   }
 
-  /// Compare just the edited fields after verifying the corrected schedule.
+  /// Compare only edited fields after verifying the resource and schedule.
   bool matches(Task server) =>
       (!_title || server.title == _draft.title) &&
       (!_notes || (server.description ?? '') == (_draft.description ?? '')) &&

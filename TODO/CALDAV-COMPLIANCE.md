@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -41,6 +41,7 @@ Batch 6E checks [which returned series Orlin can safely edit](#batch-6e-editing-
 Batch 6F checks [what the server saved after a rename](#batch-6f-verifying-a-repaired-repeat).
 Batch 6G checks [how a blocked rename recovers after a server correction](#batch-6g-recovering-a-blocked-rename).
 Batch 6H checks [notes, priority and further server edits during recovery](#batch-6h-recovering-repeat-details).
+Batch 6I checks [undoing all blocked edits](#batch-6i-reverting-blocked-details).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -425,7 +426,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       covers a server reverting the corrected start. [Batch 6G](#batch-6g-recovering-a-blocked-rename)
       covers a later correction by another client.
       [Batch 6H](#batch-6h-recovering-repeat-details) preserves other edits
-      during review and retry. H07 remains ambiguous
+      during review and retry. [Batch 6I](#batch-6i-reverting-blocked-details)
+      clears a fully reverted edit after a fresh read. H07 remains ambiguous
       without that correction, and Reminders still needs a separate compatibility check.
 
 ### P2 — Cross-client behaviour
@@ -1042,6 +1044,26 @@ Leave H07 on the live server unchanged.
 
 ```powershell
 flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/widget_test.dart --name 'Batch 6H'
+```
+
+### Batch 6I Reverting blocked details
+
+**R20 local regression tests.** Leave the live H07 unchanged. The local
+server reproduces a blocked rename followed by a return to the original
+title. Check that Orlin sends no write during recovery.
+
+- [x] Restart before sync. Both automatic push and manual sync verify the
+      server copy even with an unchanged collection token. A second sync
+      uses the cache again.
+- [x] Accept newer server details with the original dates or the verified
+      correction from 6G. Keep the error if the count changed or the server
+      returned different data with the same ETag.
+- [x] If the read fails, retry after restart without losing the saved task.
+- [x] Keep new notes entered during the read. An outstanding edit still
+      needs a safe schedule before it can be uploaded.
+
+```powershell
+flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart --name 'Batch 6I'
 ```
 
 ### Repeat compatibility

@@ -391,14 +391,17 @@ AND (last_pushed_at_ms IS NULL OR last_pushed_at_ms NOT BETWEEN ? AND ?)
               continue;
             }
             final existingTask = existingTasksByLocalId[task.localId];
-            // A blocked edit never reached PUT, so there was no HTTP
-            // conflict. Save the correction and the draft with the token.
+            // A blocked edit never reached PUT. Recheck the current row in
+            // case the user undid or added edits while REPORT was in flight.
             final savedDraft = existingTask?.conflictDraft;
             final draft = savedDraft ?? existingTask;
             final edit = draft == null ? null : RepeatDetailEdit.blocked(draft);
-            final restored = edit != null && edit.canApplyTo(task);
-            final matches = restored && edit.matches(task);
-            if (draft != null && savedDraft == null && restored && !matches) {
+            final verified =
+                edit != null &&
+                (savedDraft == null || !edit.isReverted) &&
+                edit.canReconcileWith(task);
+            final matches = verified && edit.matches(task);
+            if (draft != null && savedDraft == null && verified && !matches) {
               _saveConflict(
                 task.copyWith(syncStatus: TaskSyncStatus.syncConflict),
                 draft,

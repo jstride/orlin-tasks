@@ -1206,7 +1206,7 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   Restore the original source only if it retains all server details and
   the server lost data. See [Batch 6F](../TODO/CALDAV-COMPLIANCE.md#batch-6f-verifying-a-repaired-repeat).
 - **Recover blocked edits to a repeat.** When the proposed start is itself
-  excluded, leave the dates alone. Recovery requires the same resource,
+  excluded, leave the dates alone. Applying edits requires the same resource,
   a new strong ETag, the restored start and the original deadline, finite
   daily rule and exclusion. Manual retry also checks affected collections
   whose tokens were saved before this recovery existed.
@@ -1222,6 +1222,16 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   before accepting a match. Keep the draft if the correction disappears.
   See [Batch 6G](../TODO/CALDAV-COMPLIANCE.md#batch-6g-recovering-a-blocked-rename)
   and [Batch 6H](../TODO/CALDAV-COMPLIANCE.md#batch-6h-recovering-repeat-details).
+- **Verify an undo before clearing a repeat error.** If the title, notes
+  and priority all match the saved master again, the same date check still
+  blocks the upload. Request a fresh read of the affected collection once,
+  even during an automatic push with an unchanged token. The snapshot
+  transaction checks the latest local draft again and accepts the same
+  resource with either the original schedule or the verified correction.
+  An unchanged strong ETag also requires identical calendar data and the
+  same component index. A failed read leaves the draft available for
+  manual retry. An undo never authorises a write or resolves a stored
+  conflict. See [Batch 6I](../TODO/CALDAV-COMPLIANCE.md#batch-6i-reverting-blocked-details).
 - **Keep the original time basis.** Unrelated edits preserve floating,
   UTC, date-only and named-zone schedules, including a start excluded by
   `EXDATE`. The reader and writer interpret an imported local time in a

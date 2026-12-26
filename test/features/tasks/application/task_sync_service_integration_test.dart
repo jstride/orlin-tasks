@@ -1047,17 +1047,182 @@ void main() {
       );
     });
 
-    group('Batch 6G blocked rename after a server correction', () {
-      String repaired(Task original) => original.sourceCalendarData!
-          .replaceFirst(
-            'DTSTART;VALUE=DATE:20270120',
-            'DTSTART;VALUE=DATE:20270119',
-          )
-          .replaceFirst(
-            'END:VTODO',
-            'DESCRIPTION:New notes\r\nPRIORITY:1\r\nEND:VTODO',
-          );
+    String repaired(Task original) => original.sourceCalendarData!
+        .replaceFirst(
+          'DTSTART;VALUE=DATE:20270120',
+          'DTSTART;VALUE=DATE:20270119',
+        )
+        .replaceFirst(
+          'END:VTODO',
+          'DESCRIPTION:New notes\r\nPRIORITY:1\r\nEND:VTODO',
+        );
 
+    group('Batch 6I reverting blocked details', () {
+      Future<Task> undoRename() async {
+        final original = await blockRename();
+        final repo = harness.taskRepository;
+        final draft = _singleTask(await repo.loadTasks());
+        final saved = await repo.updateTask(
+          draft.copyWith(
+            title: original.title,
+            syncStatus: TaskSyncStatus.pendingUpdate,
+          ),
+        );
+        expect(saved, isA<Success<Task>>());
+        harness.server.requests.clear();
+        return original;
+      }
+
+      void expectReadOnlyRefresh() {
+        final methods = harness.server.requests.map((r) => r.method);
+        expect(methods, contains('REPORT'));
+        expect(methods, everyElement(isIn(['PROPFIND', 'REPORT', 'GET'])));
+      }
+
+      for (final automatic in [true, false]) {
+        test('unchanged token after restart (automatic: $automatic)', () async {
+          final original = await undoRename();
+          final (repo, service) = harness.restartFromDisk();
+          final result = automatic
+              ? await service.pushAccountChanges(fixture.account)
+              : await service.syncAccount(fixture.account);
+          final summary = (result as Success<TaskSyncSummary>).value;
+          expect(summary.hasWarnings, isFalse);
+          expect(summary.pushedChanges, 0);
+          expectReadOnlyRefresh();
+          final restored = _singleTask(await repo.loadTasks());
+          expect(restored.syncStatus, TaskSyncStatus.synced);
+          expect(restored.conflictDraft, isNull);
+          expect(restored.title, original.title);
+          expect(restored.etag, original.etag);
+          expect(restored.sourceCalendarData, original.sourceCalendarData);
+          expect(restored.dueAt, original.dueAt);
+          expect(
+            (await repo.loadPendingSyncTasks() as Success<List<Task>>).value,
+            isEmpty,
+          );
+          harness.server.requests.clear();
+          await sync(service, 0);
+          expect(
+            harness.server.requests.map((r) => r.method),
+            everyElement('PROPFIND'),
+          );
+        });
+      }
+
+      for (final corrected in [true, false]) {
+        test('adopts newer details (corrected: $corrected)', () async {
+          final original = await undoRename();
+          final data = corrected
+              ? repaired(original)
+              : original.sourceCalendarData!;
+          final latest = fixture.remoteCollection.putObject(
+            objectName: 'series.ics',
+            calendarData: data.replaceFirst(original.title, 'Server title'),
+          );
+          await sync(harness.syncService, 0);
+          final current = _singleTask(await harness.taskRepository.loadTasks());
+          expect(current.syncStatus, TaskSyncStatus.synced);
+          expect(current.title, 'Server title');
+          expect(current.etag, latest.etag);
+          expect(current.description, corrected ? 'New notes' : null);
+          expect(current.dueAt, DateTime.utc(2027, 1, corrected ? 21 : 20));
+          expectReadOnlyRefresh();
+        });
+      }
+
+      test('manual retry verifies an undo after REPORT fails', () async {
+        final original = await undoRename();
+        harness.server.fail(
+          method: 'REPORT',
+          path: fixture.remoteCollection.path,
+          statusCode: 503,
+        );
+        final failed = await harness.syncService.pushAccountChanges(
+          fixture.account,
+        );
+        expect(failed, isA<Failure<TaskSyncSummary>>());
+        expectReadOnlyRefresh();
+        harness.server.clearFailures();
+        harness.server.requests.clear();
+        final (repo, service) = harness.restartFromDisk();
+        final draft = _singleTask(await repo.loadTasks());
+        expect(draft.syncStatus, TaskSyncStatus.syncError);
+        expect(draft.sourceCalendarData, original.sourceCalendarData);
+        await sync(service, 0);
+        expectReadOnlyRefresh();
+        expect(
+          _singleTask(await repo.loadTasks()).syncStatus,
+          TaskSyncStatus.synced,
+        );
+      });
+
+      test('keeps the rejection for an unexpected schedule', () async {
+        final original = await undoRename();
+        fixture.remoteCollection.putObject(
+          objectName: 'series.ics',
+          calendarData: repaired(original).replaceFirst('COUNT=3', 'COUNT=4'),
+        );
+        final result = await harness.syncService.syncAccount(fixture.account);
+        expect(
+          (result as Success<TaskSyncSummary>).value.rejected,
+          hasLength(1),
+        );
+        final current = _singleTask(await harness.taskRepository.loadTasks());
+        expect(current.syncStatus, TaskSyncStatus.syncError);
+        expect(current.etag, original.etag);
+        expectReadOnlyRefresh();
+      });
+
+      test('rejects changed data under the same validator', () async {
+        final original = await undoRename();
+        fixture.remoteCollection.objects['series.ics'] = FakeCalDavObject(
+          objectName: 'series.ics',
+          calendarData: original.sourceCalendarData!.replaceFirst(
+            'ORDER:42',
+            'ORDER:43',
+          ),
+          etag: original.etag!,
+        );
+        final result = await harness.syncService.syncAccount(fixture.account);
+        expect(
+          (result as Success<TaskSyncSummary>).value.rejected,
+          hasLength(1),
+        );
+        final current = _singleTask(await harness.taskRepository.loadTasks());
+        expect(current.syncStatus, TaskSyncStatus.syncError);
+        expect(current.sourceCalendarData, original.sourceCalendarData);
+        expectReadOnlyRefresh();
+      });
+
+      test('keeps notes entered while verifying the undo', () async {
+        final original = await undoRename();
+        final repo = harness.taskRepository;
+        final pending = _singleTask(await repo.loadTasks());
+        Future<Result<Task>>? saving;
+        harness.server.beforeRequest = (request) {
+          if (request.method == 'REPORT') {
+            saving = repo.updateTask(pending.copyWith(description: 'New edit'));
+          }
+        };
+        await harness.syncService.syncAccount(fixture.account);
+        harness.server.beforeRequest = null;
+        expect(await saving, isA<Success<Task>>());
+        final current = _singleTask(await repo.loadTasks());
+        expect(current.syncStatus, TaskSyncStatus.pendingUpdate);
+        expect(current.description, 'New edit');
+        expect(current.etag, original.etag);
+        final retry = await harness.syncService.syncAccount(fixture.account);
+        expect(
+          (retry as Success<TaskSyncSummary>).value.rejected,
+          hasLength(1),
+        );
+        expect(_singleTask(await repo.loadTasks()).description, 'New edit');
+        expectReadOnlyRefresh();
+      });
+    });
+
+    group('Batch 6G blocked rename after a server correction', () {
       for (final keepTitle in [false, true]) {
         test(
           'review survives restart and uses the latest ETag (keep title: $keepTitle)',

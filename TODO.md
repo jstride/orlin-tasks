@@ -49,6 +49,8 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       recovers a pending title when the server corrects H07's dates.
       [Batch 6H](TODO/CALDAV-COMPLIANCE.md#batch-6h-recovering-repeat-details)
       also recovers notes and priority while preserving newer server edits.
+      [Batch 6I](TODO/CALDAV-COMPLIANCE.md#batch-6i-reverting-blocked-details)
+      clears the error after all edits are undone and the server copy is verified.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission
