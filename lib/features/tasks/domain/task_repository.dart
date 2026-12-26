@@ -6,11 +6,11 @@ import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 class TaskSnapshotResult {
   const TaskSnapshotResult({
     this.matchedUpdates = const {},
-    this.renameReviews = const [],
+    this.repeatReviews = const [],
   });
 
   final Set<String> matchedUpdates;
-  final List<Task> renameReviews;
+  final List<Task> repeatReviews;
 }
 
 abstract interface class TaskRepository {

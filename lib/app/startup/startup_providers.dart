@@ -12,7 +12,7 @@ import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/attachments/http_attachment_downloader.dart';
 import 'package:orlin_tasks/infrastructure/attachments/system_attachment_saver.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart'
-    show isBlockedRepeatRename;
+    show RepeatDetailEdit;
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_attachments.dart';
@@ -41,9 +41,10 @@ final importedTaskScheduleProvider = Provider.autoDispose
 final conflictRepeatStartProvider = Provider.autoDispose
     .family<DateTime?, Task>((ref, server) => conflictRepeatStart(server));
 
-final blockedRepeatRenameProvider = Provider.autoDispose.family<bool, Task>(
-  (ref, draft) => isBlockedRepeatRename(draft),
-);
+final repeatEditReviewProvider = Provider.autoDispose
+    .family<({Task? proposed, bool titleOnly})?, Task>(
+      (ref, server) => RepeatDetailEdit.review(server),
+    );
 
 final restoresDraftCalendarProvider = Provider.autoDispose.family<bool, Task>((
   ref,

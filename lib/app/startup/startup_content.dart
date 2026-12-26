@@ -18511,14 +18511,16 @@ Future<void> _compareTaskVersions({
   final recovering = draft.syncStatus == TaskSyncStatus.pendingCreate &&
       draft.sourceCalendarData != null;
   final moving = !deleting && draft.collectionId != server.collectionId;
+  final review = ref.read(repeatEditReviewProvider(server));
+  final canKeepLocal = review == null || review.proposed != null;
+  final preview = review?.proposed ?? draft;
   final serverFiles = ref.read(taskAttachmentsProvider(server));
   final serverSchedule = ref.read(importedTaskScheduleProvider(server));
-  final draftSchedule = ref.read(importedTaskScheduleProvider(draft));
+  final draftSchedule = ref.read(importedTaskScheduleProvider(preview));
   final repairedStart = ref.read(conflictRepeatStartProvider(server));
-  final titleOnly = ref.read(blockedRepeatRenameProvider(draft));
   final draftFiles = deleting
       ? const <TaskAttachment>[]
-      : ref.read(taskAttachmentsProvider(draft));
+      : ref.read(taskAttachmentsProvider(preview));
   final showFiles = serverFiles.isNotEmpty || draftFiles.isNotEmpty;
   final differentSchedule = serverSchedule != draftSchedule &&
       server.dueAt == null && draft.dueAt == null &&
@@ -18559,13 +18561,17 @@ Future<void> _compareTaskVersions({
         Text(version.title),
         if (moving)
           Text('List · ${listNames[version.collectionId] ?? 'Unavailable'}'),
-        if (version.description case final notes?) Text(notes),
+        if (version.description case final notes?)
+          Text(notes)
+        else if (review != null && server.description != preview.description)
+          const Text('No notes'),
         Text(status),
         if (version.dueAt != null)
           Text('Due ${_formatTaskDue(version, dateTimeFormatter)}'),
         if (version.reminderAt case final reminder?)
           Text('Reminder ${dateTimeFormatter.formatHumanDateTime(reminder)}'),
-        if (version.priority != null)
+        if (version.priority != null ||
+            (review != null && server.priority != preview.priority))
           Text('Priority ${_priorityLabel(version.priority)}'),
         if (version.recurrenceRule != null)
           Text(_taskRecurrenceText(version, dateTimeFormatter)),
@@ -18602,10 +18608,14 @@ Future<void> _compareTaskVersions({
               'You asked to delete this task before it changed on the server.',
             )
           else
-            versionSummary('Your changes', draft, draftFiles, draftSchedule),
+            versionSummary('Your changes', preview, draftFiles, draftSchedule),
           const SizedBox(height: 16),
           Text(
-            deleting
+            !canKeepLocal
+                ? 'The server copy changed again. Orlin can’t safely apply '
+                      'your edits to this repeat. Choose Decide later to keep '
+                      'them on this device.'
+                : deleting
                 ? 'Deleting will remove the updated task on the next sync.'
                 : moving
                 ? 'Keeping your changes will move this task on the next sync.'
@@ -18613,9 +18623,12 @@ Future<void> _compareTaskVersions({
                 ? 'The recovered task may differ in details that aren’t shown '
                       'here, such as extra reminders. Keeping your changes '
                       'will replace the server copy on the next sync.'
-                : titleOnly
+                : review?.titleOnly == true
                 ? 'The repeat dates changed on the server. You can keep your '
                       'title and use the server’s dates and other details.'
+                : review != null
+                ? 'Keeping your changes uses the server’s repeat dates and '
+                      'keeps any details you didn’t edit.'
                 : repairedStart != null
                 ? 'The server has the same start and due date. Keeping your '
                       'changes will set the start to '
@@ -18623,7 +18636,7 @@ Future<void> _compareTaskVersions({
                       'and keep the due dates.'
                 : 'Your changes will replace the server copy on the next sync.',
           ),
-          if (showFiles && !deleting && !titleOnly)
+          if (showFiles && !deleting && review == null)
             Text(
               restoreCalendar
                   ? 'Keeping your changes uses the files saved on this device.'
@@ -18646,22 +18659,23 @@ Future<void> _compareTaskVersions({
           onPressed: () => Navigator.pop(context, false),
           child: const Text('Keep server copy'),
         ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          style: deleting
-              ? FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                  foregroundColor: Theme.of(context).colorScheme.onError,
-                )
-              : null,
-          child: Text(
-            deleting
-                ? 'Delete task'
-                : titleOnly
-                ? 'Keep my title'
-                : 'Keep my changes',
+        if (canKeepLocal)
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: deleting
+                ? FilledButton.styleFrom(
+                    backgroundColor: Theme.of(context).colorScheme.error,
+                    foregroundColor: Theme.of(context).colorScheme.onError,
+                  )
+                : null,
+            child: Text(
+              deleting
+                  ? 'Delete task'
+                  : review?.titleOnly == true
+                  ? 'Keep my title'
+                  : 'Keep my changes',
+            ),
           ),
-        ),
       ],
     ),
   );

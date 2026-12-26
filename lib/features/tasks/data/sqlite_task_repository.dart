@@ -10,7 +10,7 @@ import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_identity.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_repository.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart'
-    show canReviewRepeatRename, isBlockedRepeatRename;
+    show RepeatDetailEdit;
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
@@ -282,7 +282,7 @@ WHERE t.account_id = m.account_id AND t.collection_id = m.collection_id
     required List<Task> tasks,
   }) async {
     final matchedUpdates = <String>{};
-    final renameReviews = <Task>[];
+    final repeatReviews = <Task>[];
     try {
       _log.info(
         'Saving remote snapshot to local SQLite cache '
@@ -391,27 +391,28 @@ AND (last_pushed_at_ms IS NULL OR last_pushed_at_ms NOT BETWEEN ? AND ?)
               continue;
             }
             final existingTask = existingTasksByLocalId[task.localId];
-            // A blocked rename never reached PUT, so there was no HTTP
+            // A blocked edit never reached PUT, so there was no HTTP
             // conflict. Save the correction and the draft with the token.
             final savedDraft = existingTask?.conflictDraft;
             final draft = savedDraft ?? existingTask;
-            final restored =
-                draft != null && canReviewRepeatRename(task, draft);
-            if (restored && savedDraft == null && task.title != draft.title) {
+            final edit = draft == null ? null : RepeatDetailEdit.blocked(draft);
+            final restored = edit != null && edit.canApplyTo(task);
+            final matches = restored && edit.matches(task);
+            if (draft != null && savedDraft == null && restored && !matches) {
               _saveConflict(
                 task.copyWith(syncStatus: TaskSyncStatus.syncConflict),
                 draft,
               );
-              renameReviews.add(draft);
+              repeatReviews.add(draft);
               continue;
             }
             // A previously saved review may now agree, even when the ETag
             // is unchanged. Clear its guard and adopt the fresh copy together.
             if (draft != null &&
                 task.syncStatus == TaskSyncStatus.synced &&
-                ((restored && task.title == draft.title) ||
+                (matches ||
                     (savedDraft != null &&
-                        serverHasTaskUpdate(task, savedDraft)))) {
+                        _serverHasUpdate(task, savedDraft)))) {
               database.raw.execute(
                 'UPDATE tasks SET conflict_data = NULL WHERE local_id = ?',
                 [task.localId],
@@ -472,7 +473,7 @@ AND (last_pushed_at_ms IS NULL OR last_pushed_at_ms NOT BETWEEN ? AND ?)
       return Success(
         TaskSnapshotResult(
           matchedUpdates: Set.unmodifiable(matchedUpdates),
-          renameReviews: List.unmodifiable(renameReviews),
+          repeatReviews: List.unmodifiable(repeatReviews),
         ),
       );
     } on Object catch (error) {
@@ -886,13 +887,15 @@ INSERT INTO task_move_copies (
         clearConflictDraft: true,
       );
     }
-    if (isBlockedRepeatRename(draft)) {
-      // The draft carries an ambiguous start. Only its title was edited.
-      return current.copyWith(
-        title: draft.title,
+    final review = RepeatDetailEdit.review(current);
+    if (review != null) {
+      final proposed = review.proposed;
+      if (proposed == null) {
+        throw StateError('Cannot safely apply these repeat edits.');
+      }
+      return proposed.copyWith(
         updatedAt: DateTime.now().toUtc(),
         syncStatus: TaskSyncStatus.pendingUpdate,
-        clearConflictDraft: true,
         clearLastSyncedAt: true,
       );
     }
@@ -984,6 +987,10 @@ INSERT INTO task_move_copies (
         server.etag != null;
   }
 
+  bool _serverHasUpdate(Task server, Task draft) =>
+      serverHasTaskUpdate(server, draft) ||
+      RepeatDetailEdit.matchesRetry(server, draft);
+
   /// Called inside the snapshot transaction. Re-read the local row so an edit
   /// made during the REPORT is also retained. Never delete a draft unless both
   /// versions can be committed together.
@@ -1017,7 +1024,7 @@ INSERT INTO task_move_copies (
         submitted.localId,
       ]);
     }
-    if (serverHasTaskUpdate(server, current)) {
+    if (_serverHasUpdate(server, current)) {
       _upsertTask(
         server.copyWith(
           syncStatus: TaskSyncStatus.synced,

@@ -47,6 +47,8 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       checks that a saved rename cannot hide a rejected start correction.
       [Batch 6G](TODO/CALDAV-COMPLIANCE.md#batch-6g-recovering-a-blocked-rename)
       recovers a pending title when the server corrects H07's dates.
+      [Batch 6H](TODO/CALDAV-COMPLIANCE.md#batch-6h-recovering-repeat-details)
+      also recovers notes and priority while preserving newer server edits.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission

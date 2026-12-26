@@ -186,7 +186,7 @@ class TaskSyncService {
       accountId: account.accountId,
       cachedCollections: cachedCollections,
       refreshedCollections: collections,
-      retryBlockedRenames: userInitiated && pushSummary.rejected.isNotEmpty,
+      retryBlockedEdits: userInitiated && pushSummary.rejected.isNotEmpty,
       forceRefreshCollectionIds: {
         for (final warning in pushSummary.warnings) warning.collectionId,
       },
@@ -261,14 +261,14 @@ class TaskSyncService {
     // REPORT was in flight. A matching update requires no second upload.
     final snapshot = (snapshotSave as Success<TaskSnapshotResult>).value;
     final matched = snapshot.matchedUpdates;
-    final reviews = snapshot.renameReviews;
+    final reviews = snapshot.repeatReviews;
     final warnings = [
       for (final warning in pushSummary.warnings)
         if (!matched.contains(warning.localId)) warning,
       for (final draft in reviews)
         _taskWarning(
           draft,
-          'The repeat dates changed on the server. Review the title.',
+          'The repeat dates changed on the server. Review your changes.',
           action: TaskSyncStatus.pendingUpdate,
         ),
     ];
@@ -429,7 +429,7 @@ class TaskSyncService {
     required String accountId,
     required List<TaskCollection> cachedCollections,
     required List<TaskCollection> refreshedCollections,
-    required bool retryBlockedRenames,
+    required bool retryBlockedEdits,
     required Set<String> forceRefreshCollectionIds,
     required String username,
     required String password,
@@ -467,9 +467,9 @@ class TaskSyncService {
       ...reminderReparseCollectionIds,
       // An earlier build may have saved the token without the correction.
       // Only an explicit retry should bypass normal collection caching.
-      if (retryBlockedRenames)
+      if (retryBlockedEdits)
         for (final task in cachedTasks)
-          if (isBlockedRepeatRename(task)) task.collectionId,
+          if (RepeatDetailEdit.blocked(task) != null) task.collectionId,
     };
 
     for (final collection in refreshedCollections) {

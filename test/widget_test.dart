@@ -3329,16 +3329,31 @@ void main() {
     );
   });
 
-  testWidgets('Batch 6G Compare versions keeps only the blocked title', (
-    tester,
-  ) async {
+  Future<void> openTaskReview(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('sync-glance-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review task'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<({
+    SqliteTaskRepository repository,
+    List<TaskCollection> lists,
+    Task draft,
+    Task server,
+  })> showBlockedRepeatReview(
+    WidgetTester tester, {
+    bool editDetails = false,
+  }) async {
     final (:database, :account, :lists) = await twoListCache();
     final repository = SqliteTaskRepository(database: database);
     final now = DateTime.now();
     const rule = 'FREQ=DAILY;COUNT=3';
-    String calendar(int start) =>
+    const originalTitle = 'H07 Exclusion only';
+    final serverTitle = editDetails ? 'Server title' : originalTitle;
+    String calendar(int start, String title) =>
         'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\n'
-        'UID:H07\r\nSUMMARY:H07 Exclusion only\r\n'
+        'UID:H07\r\nSUMMARY:$title\r\n'
         'DTSTART;VALUE=DATE:202701$start\r\nDUE;VALUE=DATE:20270120\r\n'
         'RRULE:$rule\r\nEXDATE;VALUE=DATE:20270119\r\n'
         'END:VTODO\r\nEND:VCALENDAR\r\n';
@@ -3350,24 +3365,28 @@ void main() {
       remoteUri: lists.first.collectionUrl.resolve('h07.ics'),
       uid: 'H07',
       etag: '"old"',
-      title: 'H07 Renamed',
+      title: editDetails ? originalTitle : 'H07 Renamed',
+      description: editDetails ? 'Offline notes' : null,
+      priority: editDetails ? 1 : null,
       status: TaskStatus.needsAction,
       dueAt: DateTime.utc(2027, 1, 20),
       dueIsDateOnly: true,
       recurrenceRule: rule,
       createdAt: now,
       updatedAt: now,
-      sourceCalendarData: calendar(20),
+      sourceCalendarData: calendar(20, originalTitle),
       sourceTodoIndex: 0,
       syncStatus: TaskSyncStatus.syncError,
     );
     await repository.updateTask(draft);
     final server = draft.copyWith(
       etag: '"new"',
-      title: 'H07 Exclusion only',
+      title: serverTitle,
+      clearDescription: true,
+      clearPriority: true,
       dueAt: DateTime.utc(2027, 1, 21),
       dueIsDateOnly: true,
-      sourceCalendarData: calendar(19),
+      sourceCalendarData: calendar(19, serverTitle),
       syncStatus: TaskSyncStatus.synced,
     );
     await repository.saveRemoteSnapshot(collections: lists, tasks: [server]);
@@ -3389,11 +3408,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('sync-glance-button')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Review task'));
-    await tester.pumpAndSettle();
+    await openTaskReview(tester);
+    return (repository: repository, lists: lists, draft: draft, server: server);
+  }
 
+  testWidgets('Batch 6G Compare versions keeps only the blocked title', (
+    tester,
+  ) async {
+    final (:repository, :draft, :server, lists: _) =
+        await showBlockedRepeatReview(tester);
     expect(find.textContaining('The repeat dates changed'), findsOneWidget);
     expect(find.text(draft.title), findsOneWidget);
     expect(find.text('Keep my changes'), findsNothing);
@@ -3406,6 +3429,67 @@ void main() {
     expect(saved.single.dueAt, server.dueAt);
     expect(saved.single.etag, server.etag);
     expect(saved.single.conflictDraft, isNull);
+  });
+
+  testWidgets('Batch 6H previews and keeps blocked notes and priority', (
+    tester,
+  ) async {
+    final (:repository, :draft, :server, lists: _) =
+        await showBlockedRepeatReview(tester, editDetails: true);
+    Finder inDialog(String text) => find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.text(text),
+    );
+    const formatter = AppDateTimeFormatter(AppDateTimePreferences());
+    final due = formatter.dueInstant(server.dueAt!, dateOnly: true);
+    expect(inDialog('Your changes'), findsOneWidget);
+    expect(inDialog(server.title), findsNWidgets(2));
+    expect(inDialog('Due ${formatter.formatHumanDate(due)}'), findsNWidgets(2));
+    expect(inDialog(draft.description!), findsOneWidget);
+    expect(inDialog('Priority High'), findsOneWidget);
+    expect(inDialog('Keep my title'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, 'Keep my changes'));
+    await tester.pumpAndSettle();
+    final saved = (await repository.loadTasks() as Success<List<Task>>).value;
+    expect(saved.single.title, server.title);
+    expect(saved.single.description, draft.description);
+    expect(saved.single.priority, draft.priority);
+    expect(saved.single.dueAt, server.dueAt);
+    expect(saved.single.etag, server.etag);
+    expect(saved.single.conflictDraft, isNull);
+  });
+
+  testWidgets('Batch 6H deferring review rechecks the corrected dates', (
+    tester,
+  ) async {
+    final (:repository, :lists, :draft, :server) =
+        await showBlockedRepeatReview(tester, editDetails: true);
+    expect(find.widgetWithText(FilledButton, 'Keep my changes'), findsOneWidget);
+    await tester.tap(find.text('Decide later'));
+    await tester.pumpAndSettle();
+
+    final revoked = server.copyWith(
+      etag: '"revoked"',
+      title: draft.title,
+      dueAt: draft.dueAt,
+      dueIsDateOnly: true,
+      sourceCalendarData: draft.sourceCalendarData,
+      sourceTodoIndex: draft.sourceTodoIndex,
+    );
+    await repository.saveRemoteSnapshot(collections: lists, tasks: [revoked]);
+    ProviderScope.containerOf(
+      tester.element(find.byType(HomeScreen)),
+      listen: false,
+    ).invalidate(cachedHomeDataProvider(server.accountId));
+    await tester.pumpAndSettle();
+    await openTaskReview(tester);
+    expect(find.text('Keep server copy'), findsOneWidget);
+    expect(find.text('Decide later'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Keep my changes'), findsNothing);
+    expect(find.widgetWithText(FilledButton, 'Keep my title'), findsNothing);
+    final stored = (await repository.loadTasks() as Success<List<Task>>).value;
+    expect(stored.single.etag, revoked.etag);
+    expect(stored.single.conflictDraft?.description, draft.description);
   });
 
   testWidgets('review tasks outside Today and compare both lists for a move', (

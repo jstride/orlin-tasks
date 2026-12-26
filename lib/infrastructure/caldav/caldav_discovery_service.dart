@@ -28,6 +28,7 @@ import 'package:xml/xml.dart';
 part 'caldav_authentication.dart';
 part 'caldav_calendar_homes.dart';
 part 'caldav_move_fallback.dart';
+part 'caldav_repeat_detail_edit.dart';
 part 'icalendar_alarms.dart';
 
 abstract interface class CalDavDiscoveryService {
@@ -443,89 +444,6 @@ Task _parseTaskFromCalendarData({
 String _displayTitle(ICalContentLine? summary) {
   final text = summary?.value.trim();
   return text == null || text.isEmpty ? 'Untitled task' : text;
-}
-
-/// A rejected rename is recoverable without replaying the invalid deadline
-/// only if every other editable field still matches the original master.
-bool isBlockedRepeatRename(Task draft) {
-  final due = draft.dueAt;
-  if (draft.syncStatus != TaskSyncStatus.syncError ||
-      draft.writePaused ||
-      draft.conflictDraft != null ||
-      draft.remoteCollectionId != draft.collectionId ||
-      draft.remoteUri == null ||
-      _strongEtag(draft.etag) == null ||
-      draft.status != TaskStatus.needsAction ||
-      draft.completedAt != null ||
-      draft.pendingRepeatStart != null ||
-      draft.repeatStartDate != null ||
-      draft.reminderAt != null ||
-      draft.recurrenceRule == null ||
-      due == null ||
-      !draft.dueIsDateOnly) {
-    return false;
-  }
-  try {
-    final source = _renameMaster(draft);
-    final fields = _parseTaskProperties(source);
-    return draft.title != _displayTitle(fields['SUMMARY']) &&
-        draft.description ==
-            recoverBetterbirdDescription(fields['DESCRIPTION']?.value) &&
-        draft.priority == _parseCalDavPriority(fields['PRIORITY']?.value) &&
-        hasExcludedDailyStart(source, draft, masterDue: due, restored: false);
-  } on FormatException {
-    return false;
-  }
-}
-
-/// Require fresh evidence for the same resource, including the projected
-/// deadline. A changed validator on the ambiguous schedule proves nothing.
-bool canReviewRepeatRename(Task server, Task draft) {
-  if (draft.syncStatus != TaskSyncStatus.syncError) return false;
-  final etag = _strongEtag(server.etag);
-  if (server.syncStatus != TaskSyncStatus.synced ||
-      server.accountId != draft.accountId ||
-      server.localId != draft.localId ||
-      server.uid != draft.uid ||
-      server.collectionId != draft.collectionId ||
-      server.remoteCollectionId != draft.collectionId ||
-      server.remoteUri != draft.remoteUri ||
-      etag == null ||
-      etag == _strongEtag(draft.etag) ||
-      server.status != TaskStatus.needsAction ||
-      !sameRuleParts(server.recurrenceRule, draft.recurrenceRule) ||
-      !isBlockedRepeatRename(draft)) {
-    return false;
-  }
-  try {
-    return hasExcludedDailyStart(
-      _renameMaster(server),
-      server,
-      masterDue: draft.dueAt!,
-      restored: true,
-    );
-  } on FormatException {
-    return false;
-  }
-}
-
-SourceCalendarParts _renameMaster(Task task) {
-  final source = SourceCalendarParts.identified(
-    task.sourceCalendarData,
-    todoIndex: task.sourceTodoIndex,
-    uid: task.uid,
-  );
-  source.calendarHeader();
-  final seen = <String>{};
-  for (final line in source.properties) {
-    final name = parseContentLine(line)?.name;
-    if (name == null ||
-        (const {'SUMMARY', 'DESCRIPTION', 'PRIORITY'}.contains(name) &&
-            !seen.add(name))) {
-      throw const FormatException('Ambiguous task details.');
-    }
-  }
-  return source;
 }
 
 Map<String, ICalContentLine> _parseTaskProperties(
