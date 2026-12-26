@@ -1,5 +1,6 @@
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_duration.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -150,9 +151,24 @@ class CalendarSchedule {
         start = property('DTSTART', first);
       }
     }
+    final movingStart = advancing || (original != null && start != original);
+    final equalDays =
+        prior?.kind == ICalDateKind.date && prior!.value == sourceDue?.rawValue;
+    if ((movingStart || equalDays) && hasOccurrenceReferences(source)) {
+      // An exceptional series advances by adding exclusions, never by
+      // moving its master. Only repair the original equal dates in place.
+      if (!equalDays ||
+          advancing ||
+          task.pendingRepeatStart != null ||
+          due != sourceDue?.line ||
+          !sameRuleParts(rule, sourceRule)) {
+        throw _invalid;
+      }
+      final first = repairedDailyStart(source, task.uid);
+      if (start != 'DTSTART;VALUE=DATE:${_day(first)}') throw _invalid;
+    }
     String? repairedTrigger;
-    if (advancing || (original != null && start != original)) {
-      if (hasOccurrenceReferences(source)) throw _invalid;
+    if (movingStart) {
       if (_startAlarms(source).isNotEmpty) {
         // Never move an alarm with the start. For an imported zero-length
         // repeat only, the original end is an equivalent alarm anchor.

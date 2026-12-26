@@ -104,6 +104,58 @@ void main() {
     }
   });
 
+  test('Batch 6E H10 recognises only the expected start repair after a lost rename response', () {
+    const exclusion = 'EXDATE;VALUE=DATE:20270119\r\n';
+    Task series(
+      Task task,
+      int start, {
+      String exceptions = exclusion,
+      int count = 2,
+    }) {
+      final rule = 'FREQ=DAILY;COUNT=$count';
+      final summary = task.syncStatus == TaskSyncStatus.synced
+          ? 'H10 Renamed'
+          : 'H10';
+      return task.copyWith(
+        title: 'H10 Renamed',
+        status: TaskStatus.needsAction,
+        clearCompletedAt: true,
+        dueAt: DateTime.utc(2027, 1, 21),
+        dueIsDateOnly: true,
+        recurrenceRule: rule,
+        sourceCalendarData: data.replaceFirst(
+          'SUMMARY:Example\r\n',
+          'SUMMARY:$summary\r\nDTSTART;VALUE=DATE:202701$start\r\n'
+              'DUE;VALUE=DATE:20270121\r\nRRULE:$rule\r\n$exceptions',
+        ),
+      );
+    }
+
+    final pending = series(draft, 21);
+    final repaired = series(server, 20);
+    expect(serverHasTaskUpdate(repaired, pending), isTrue);
+    expect(serverHasTaskUpdate(series(server, 21), series(draft, 20)), isFalse);
+    for (final changed in [
+      series(server, 18),
+      series(server, 20, exceptions: ''),
+      series(
+        server,
+        20,
+        exceptions: '${exclusion}EXDATE;VALUE=DATE:20270121\r\n',
+      ),
+      series(server, 20, exceptions: '${exclusion}DURATION:P1D\r\n'),
+      series(server, 20, count: 3),
+      repaired.copyWith(
+        sourceCalendarData: repaired.sourceCalendarData!.replaceFirst(
+          'DTSTART;VALUE=DATE:',
+          'DTSTART;VALUE=DATE-TIME:',
+        ),
+      ),
+    ]) {
+      expect(serverHasTaskUpdate(changed, pending), isFalse);
+    }
+  });
+
   test('a missing start can be recovered but a competing start needs review', () {
     Task starts(Task task, String date) => task.copyWith(
       sourceCalendarData: data.replaceFirst(

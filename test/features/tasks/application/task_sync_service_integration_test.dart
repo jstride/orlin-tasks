@@ -614,17 +614,8 @@ void main() {
         expect(history.recurrenceRule, isNull);
       }
 
-      // Until Orlin can safely advance this shape, leave both copies intact.
-      final result = await setTaskCompletion(
-        repo,
-        h10,
-        completed: true,
-        now: DateTime.utc(2026, 12, 26, 5),
-      );
-      expect(
-        (result as Failure<Task>).error.code,
-        AppErrorCode.validationFailed,
-      );
+      // Reading the next deadline must leave both resources intact.
+      expect(advanceCalendarTask(h10)?.dueAt, DateTime.utc(2027, 1, 22));
       expect(
         (await repo.loadPendingSyncTasks() as Success<List<Task>>).value,
         isEmpty,
@@ -750,6 +741,205 @@ void main() {
         );
       });
     }
+  });
+
+  group('Batch 6E equal all-day dates after a Reminders edit', () {
+    late _AccountFixture fixture;
+
+    Future<void> sync(TaskSyncService service, int pushes) async {
+      final result = await service.syncAccount(fixture.account);
+      final summary = (result as Success<TaskSyncSummary>).value;
+      expect(summary.hasWarnings, isFalse);
+      expect(summary.pushedChanges, pushes);
+    }
+
+    Future<Task> loadSeries(String id, int day, int count) async {
+      fixture.remoteCollection.addTask(
+        objectName: 'series.ics',
+        calendarData: _vtodo(
+          uid: id,
+          summary: '$id Exclusion only',
+          recurrenceRule: 'FREQ=DAILY;COUNT=$count',
+          customProperties: [
+            'DTSTART;VALUE=DATE:202701$day',
+            'DUE;VALUE=DATE:202701$day',
+            'EXDATE;VALUE=DATE:20270119',
+            'X-APPLE-SORT-ORDER:42',
+          ],
+        ),
+      );
+      await sync(harness.syncService, 0);
+      final series = _taskByUid(await harness.taskRepository.loadTasks(), id);
+      expect(series.dueAt, DateTime.utc(2027, 1, day));
+      expect(
+        series.sourceCalendarData,
+        contains('DTSTART;VALUE=DATE:202701$day'),
+      );
+      return series;
+    }
+
+    setUp(() async {
+      fixture = await demoAccount();
+    });
+
+    for (final rename in [true, false]) {
+      test(
+        'H10 preserves both deadlines and history (rename first: $rename)',
+        () async {
+          final remote = fixture.remoteCollection;
+          remote.addTask(
+            objectName: 'done.ics',
+            calendarData: _vtodo(
+              uid: 'h10-done',
+              summary: 'H10 Exclusion only',
+              status: 'COMPLETED',
+              completedAt: '20261226T040000Z',
+              customProperties: const [
+                'DTSTART;VALUE=DATE:20270120',
+                'DUE;VALUE=DATE:20270120',
+              ],
+            ),
+          );
+          final history = remote.objects['done.ics']!;
+          final repo = harness.taskRepository;
+          var series = await loadSeries('H10', 21, 2);
+          final title = rename ? 'H10 Renamed' : series.title;
+          // Exercise GET verification of the rewritten master after a PUT.
+          harness.server.normalizeUpload = (body) =>
+              body.replaceFirst('FREQ=DAILY;COUNT=2', 'COUNT=2;FREQ=DAILY');
+
+          void checkMaster({required bool advanced}) {
+            expect(remote.objects['done.ics'], same(history));
+            final body = remote.objects['series.ics']!.calendarData;
+            expect(body, contains('SUMMARY:$title\r\n'));
+            expect(body, contains('DTSTART;VALUE=DATE:20270120\r\n'));
+            expect(body, contains('DUE;VALUE=DATE:20270121\r\n'));
+            expect(body, contains('RRULE:COUNT=2;FREQ=DAILY\r\n'));
+            expect(body, contains('X-APPLE-SORT-ORDER:42\r\n'));
+            expect(body, contains('EXDATE;VALUE=DATE:20270119\r\n'));
+            expect('EXDATE;'.allMatches(body), hasLength(advanced ? 2 : 1));
+            if (advanced) {
+              expect(body, contains('EXDATE;VALUE=DATE:20270120\r\n'));
+            }
+          }
+
+          if (rename) {
+            await repo.updateTask(
+              series.copyWith(
+                title: title,
+                syncStatus: TaskSyncStatus.pendingUpdate,
+                clearLastSyncedAt: true,
+              ),
+            );
+            await sync(harness.syncService, 1);
+            await sync(harness.syncService, 0);
+            checkMaster(advanced: false);
+            series = _taskByUid(await repo.loadTasks(), 'H10');
+            expect(series.title, title);
+            expect(series.dueAt, DateTime.utc(2027, 1, 21));
+          }
+          final result = await setTaskCompletion(
+            repo,
+            series,
+            completed: true,
+            now: DateTime.utc(2027, 1, 21, 9),
+          );
+          expect(result, isA<Success<Task>>());
+          final (reopened, service) = harness.restartFromDisk();
+          final pending = _taskByUid(await reopened.loadTasks(), 'H10');
+          expect(pending.pendingRepeatStart, DateTime.utc(2027, 1, 21));
+          expect(pending.dueAt, DateTime.utc(2027, 1, 22));
+          for (final finished in [false, true]) {
+            await sync(service, finished ? 1 : 2);
+            await sync(service, 0);
+            checkMaster(advanced: true);
+            expect(remote.objects, hasLength(3));
+            final rows =
+                (await reopened.loadTasks() as Success<List<Task>>).value;
+            expect(rows, hasLength(3));
+            expect(
+              rows.map((t) => t.syncStatus),
+              everyElement(TaskSyncStatus.synced),
+            );
+            final done = rows.where((t) => t.uid != 'H10');
+            expect(
+              done.every((t) => t.isCompleted && t.recurrenceRule == null),
+              isTrue,
+            );
+            expect(
+              done.map((t) => t.dueAt),
+              unorderedEquals([
+                DateTime.utc(2027, 1, 20),
+                DateTime.utc(2027, 1, 21),
+              ]),
+            );
+            series = rows.singleWhere((t) => t.uid == 'H10');
+            expect(series.dueAt, DateTime.utc(2027, 1, 22));
+            expect(series.isCompleted, finished);
+            expect(series.pendingRepeatStart, isNull);
+            if (!finished) {
+              expect(advanceCalendarTask(series), isNull);
+              final last = await setTaskCompletion(
+                reopened,
+                series,
+                completed: true,
+                now: DateTime.utc(2027, 1, 22, 9),
+              );
+              expect(last, isA<Success<Task>>());
+            }
+          }
+        },
+      );
+    }
+
+    test('H07 cannot move the start onto its exclusion', () async {
+      final task = await loadSeries('H07', 20, 3);
+      final repo = harness.taskRepository;
+      final result = await setTaskCompletion(
+        repo,
+        task,
+        completed: true,
+        now: DateTime.utc(2027, 1, 20, 9),
+      );
+      expect(
+        (result as Failure<Task>).error.code,
+        AppErrorCode.validationFailed,
+      );
+      expect(
+        (await repo.loadPendingSyncTasks() as Success<List<Task>>).value,
+        isEmpty,
+      );
+      await sync(harness.syncService, 0);
+      expect(_singleTask(await repo.loadTasks()).isCompleted, isFalse);
+      expect(
+        harness.server.requests.map((r) => r.method),
+        everyElement(isIn(['PROPFIND', 'REPORT', 'GET'])),
+      );
+    });
+
+    test('H07 keeps a blocked rename locally across a restart', () async {
+      final task = await loadSeries('H07', 20, 3);
+      await harness.taskRepository.updateTask(
+        task.copyWith(
+          title: 'H07 Renamed',
+          syncStatus: TaskSyncStatus.pendingUpdate,
+          clearLastSyncedAt: true,
+        ),
+      );
+      final result = await harness.syncService.syncAccount(fixture.account);
+      final summary = (result as Success<TaskSyncSummary>).value;
+      expect(summary.pushedChanges, 0);
+      expect(summary.rejected.single.message, invalidTaskSchedule.message);
+      final (reopened, _) = harness.restartFromDisk();
+      final draft = _singleTask(await reopened.loadTasks());
+      expect(draft.title, 'H07 Renamed');
+      expect(draft.sourceCalendarData, task.sourceCalendarData);
+      expect(draft.syncStatus, TaskSyncStatus.syncError);
+      expect(
+        harness.server.requests.map((r) => r.method),
+        everyElement(isIn(['PROPFIND', 'REPORT', 'GET'])),
+      );
+    });
   });
 
   test(

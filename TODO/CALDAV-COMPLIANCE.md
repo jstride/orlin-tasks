@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -37,6 +37,7 @@ Batch 6A revisits D02 and D05 with [two focused checks](#batch-6a-recurring-task
 Batch 6B checks [time zones and offline travel](#batch-6b-time-zones).
 Batch 6C compares [how clients handle a completed first occurrence](#batch-6c-reminders-comparison).
 Batch 6D checks [which occurrence Reminders completes](#batch-6d-reminders-completion).
+Batch 6E checks [which returned series Orlin can safely edit](#batch-6e-editing-the-returned-series).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -415,8 +416,10 @@ is valid. RFC links here explain the relevant data model or recommendation.
       verifies H01 locally. Orlin and Betterbird agreed on all four first
       open deadlines. Reminders showed the original deadline for H06–H08.
       [Batch 6D](#batch-6d-reminders-completion) confirmed that Reminders
-      recorded an excluded deadline as completed on H10. Orlin preserves
-      the returned history but cannot yet advance the rewritten H10 safely.
+      recorded an excluded deadline as completed on H10.
+      [Batch 6E](#batch-6e-editing-the-returned-series) verified that Orlin
+      can finish the returned H10 locally. H07 remains ambiguous, and
+      Reminders still needs a separate compatibility check.
 
 ### P2 — Cross-client behaviour
 
@@ -902,8 +905,8 @@ was due on 20 January. Both valid deadlines are still open.
 
 The active tasks retained their UIDs. Both now have equal all-day `DTSTART`
 and `DUE` values. H11 has 22 January and `COUNT=1`. H10 has 21 January,
-`COUNT=2` and the original `EXDATE` for 19 January. The local replay
-confirmed that Orlin refuses another H10 completion without queuing changes.
+`COUNT=2` and the original `EXDATE` for 19 January. Before Batch 6E,
+Orlin refused another H10 completion without queuing changes.
 
 **H07 and H09 are inconclusive.** Neither has a separate completed copy.
 Both starts now match their deadlines. H07's first open deadline moved
@@ -940,14 +943,32 @@ The effect on refresh timing is still unverified.
       Reminders first shows it and the time of any manual refresh.
       Keep this check separate from recurrence testing.
 
-- [ ] **R20 follow-up.** Test a rename and the next completion locally
-      on the returned H10 schedule. Preserve both valid deadlines, the
-      earlier exclusion and the separate history. Check H07 separately
-      because moving its start back one day would hit the excluded date.
-      Leave the device examples untouched.
-
 ```powershell
 flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart --name 'Batch 6D'
+```
+
+### Batch 6E Editing the returned series
+
+**R20 local checks.** These tests use a local CalDAV server and a temporary
+cache. Leave the original H07 and H10 tasks on the devices unchanged.
+
+- [x] Read H10 without uploading a repair. On rename, move the start to
+      20 January 2027 while retaining the 21 January deadline, daily
+      count of two, 19 January exclusion and separate completed copy.
+- [x] Complete 21 January with and without a prior rename. Restart with the
+      change queued, sync twice and check that 22 January is the only open
+      deadline. Keep one completed copy each for 20 and 21 January.
+      Completing 22 January ends the series.
+- [x] Recognise a lost rename response only when the repaired start,
+      deadline, rule and exclusions match what Orlin sent.
+- [x] Refuse an H07 completion without queuing a write or creating history.
+      Moving the start from 20 to 19 January would exclude that occurrence.
+      The intended deadline cannot be inferred from the returned data.
+- [x] Keep an H07 rename locally with a sync error across a restart.
+      Verify that the server received only read requests.
+
+```powershell
+flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/caldav_task_match_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart --name 'Batch 6D|Batch 6E'
 ```
 
 ### Repeat compatibility

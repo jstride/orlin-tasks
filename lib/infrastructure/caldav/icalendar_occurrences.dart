@@ -130,7 +130,7 @@ _Projection? _projection(
       todoIndex: task.sourceTodoIndex,
     );
     final skipped = <DateTime>{};
-    final fields = _fields(source.properties, skipped);
+    final fields = _fields(source.properties, excluded: skipped);
     if (fields['UID']?.value != task.uid ||
         fields.containsKey('RECURRENCE-ID')) {
       return null;
@@ -144,9 +144,10 @@ _Projection? _projection(
         stamp != null && status != TaskStatus.completed) {
       return null;
     }
-    final first = _day(fields['DTSTART']);
+    final start = _day(fields['DTSTART']);
     final due = _day(fields['DUE']);
-    if (!due.isAfter(first)) return null;
+    if (due.isBefore(start)) return null;
+    final first = start == due ? repairedDailyStart(source, task.uid) : start;
 
     final completed = <DateTime, DateTime?>{};
     for (final lines in [source.todosBefore, source.todosAfter]) {
@@ -212,6 +213,46 @@ _Projection? _projection(
   } on RangeError {
     return null;
   }
+}
+
+/// Reminders can advance a counted daily series, set DTSTART equal to DUE
+/// and retain older EXDATEs. Restoring a one-day lead preserves every
+/// deadline only when no exclusion can refer to a remaining start. Use the
+/// same calendar day for pending completions and the eventual upload.
+DateTime repairedDailyStart(SourceCalendarParts source, String uid) {
+  if (source.todosBefore.isNotEmpty ||
+      source.todosAfter.isNotEmpty ||
+      source.children.isNotEmpty) {
+    throw _unsupported;
+  }
+  final excluded = <DateTime>{};
+  final fields = _fields(
+    source.properties,
+    excluded: excluded,
+    plainDatesOnly: true,
+  );
+  final due = _day(fields['DUE']);
+  final first = due.subtract(const Duration(days: 1));
+  final rule = fields['RRULE']?.rawValue.toUpperCase();
+  if (fields['UID']?.value != uid ||
+      fields.containsKey('RECURRENCE-ID') ||
+      _day(fields['DTSTART']) != due ||
+      first.year < 1 ||
+      excluded.isEmpty ||
+      !excluded.every((date) => date.isBefore(first)) ||
+      rule == null ||
+      rule.length > 256) {
+    throw _unsupported;
+  }
+  final parts = rule.split(';')..remove('INTERVAL=1');
+  if (!parts.remove('FREQ=DAILY') ||
+      parts.length != 1 ||
+      !parts.single.startsWith('COUNT=')) {
+    throw _unsupported;
+  }
+  // Validate COUNT, duplicate parts and the next date with the stepper.
+  nextRecurrence(start: first, rule: rule);
+  return first;
 }
 
 // Both EXDATE and RECURRENCE-ID identify starts. Consume each RRULE step
@@ -298,13 +339,19 @@ DateTime _utcTime(ICalContentLine field) {
 }
 
 Map<String, ICalContentLine> _fields(
-  List<String> lines, [
+  List<String> lines, {
   Set<DateTime>? excluded,
-]) {
+  bool plainDatesOnly = false,
+}) {
   final fields = <String, ICalContentLine>{};
   for (final line in lines) {
     final field = parseContentLine(line);
     if (field == null) throw _unsupported;
+    if (plainDatesOnly &&
+        const {'DTSTART', 'DUE', 'EXDATE'}.contains(field.name) &&
+        field.withRawValue('').toUpperCase() != '${field.name};VALUE=DATE:') {
+      throw _unsupported;
+    }
     switch (field.name) {
       case 'EXDATE':
         if (excluded == null) throw _unsupported;

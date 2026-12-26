@@ -1189,6 +1189,16 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   Stop after 4,096 steps. Unsupported selectors, ambiguous overrides
   or unsafe schedule changes cannot silently end a series. The checkbox
   reports a failure if it cannot calculate the next occurrence safely.
+- **Equal all-day dates with earlier exclusions.** For a single daily
+  VTODO with a finite count and interval one, Orlin can use the day
+  before `DUE` as the start when the two dates are equal. Every `EXDATE`
+  must precede that proposed start. The repair requires plain date values,
+  an unchanged rule and deadline, and no overrides, alarms or additional
+  recurrence dates. Projection and upload use the same start. Reading
+  alone leaves the source intact. A rename writes the repair, and a
+  completion also excludes the newly completed start if the series
+  continues. A retry checks the expected repair before accepting the
+  server copy. See [H10 and the H07 collision](../TODO/CALDAV-COMPLIANCE.md#batch-6e-editing-the-returned-series).
 - **Keep the original time basis.** Unrelated edits preserve floating,
   UTC, date-only and named-zone schedules, including a start excluded by
   `EXDATE`. The reader and writer interpret an imported local time in a

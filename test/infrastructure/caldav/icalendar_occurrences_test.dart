@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
 
 const _done = '''BEGIN:VTODO
 UID:series
@@ -59,6 +61,90 @@ Task _series({
 }
 
 void main() {
+  group('Batch 6E all-day repair safeguards', () {
+    const earlier = 'EXDATE;VALUE=DATE:20261215';
+    Task equalDays({
+      String rule = 'FREQ=DAILY;COUNT=2',
+      String extra = earlier,
+      String? trigger,
+      String after = '',
+    }) {
+      final task = _series(
+        rule: rule,
+        extra: extra,
+        trigger: trigger,
+        after: after,
+      );
+      return task.copyWith(
+        sourceCalendarData: task.sourceCalendarData!.replaceFirst(
+          'DTSTART;VALUE=DATE:20261216',
+          'DTSTART;VALUE=DATE:20261217',
+        ),
+      );
+    }
+
+    CalendarSchedule schedule(Task task) => CalendarSchedule.forTask(
+      task,
+      SourceCalendarParts.parse(task.sourceCalendarData),
+      deviceZone: null,
+    );
+
+    test('earlier exclusions and reordered COUNT keep the same deadlines', () {
+      final task = equalDays(
+        extra: 'EXDATE;VALUE=DATE:20261214,20261215',
+        rule: 'COUNT=2;INTERVAL=1;FREQ=DAILY',
+      );
+      expect(projectCalendarOccurrence(task), same(task));
+      expect(schedule(task).start, 'DTSTART;VALUE=DATE:20261216');
+      expect(schedule(task).due, 'DUE;VALUE=DATE:20261217');
+      final next = advanceExcludedOccurrence(task)!;
+      expect(next.dueAt, DateTime.utc(2026, 12, 18));
+      expect(next.sourceCalendarData, task.sourceCalendarData);
+      expect(advanceExcludedOccurrence(next), isNull);
+    });
+
+    test('a repair cannot rebase exceptions, alarms or selectors', () {
+      for (final task in [
+        equalDays(extra: 'EXDATE;VALUE=DATE:20261216'),
+        equalDays(extra: 'EXDATE;VALUE=DATE:20261215,20261218'),
+        equalDays(extra: '$earlier\nEXDATE;VALUE=DATE:20261217'),
+        equalDays(extra: 'EXDATE;VALUE=DATE:20260230'),
+        equalDays(extra: 'EXDATE;VALUE=DATE;VALUE=DATE:20261215'),
+        equalDays(extra: 'EXDATE:20261215T090000Z'),
+        equalDays(extra: '$earlier\nRDATE;VALUE=DATE:20261219'),
+        equalDays(extra: '$earlier\nDURATION:P1D'),
+        equalDays(after: _done),
+        equalDays(trigger: 'TRIGGER:-PT15M'),
+        equalDays(rule: 'FREQ=DAILY;UNTIL=20261218'),
+        equalDays(rule: 'FREQ=DAILY;COUNT=0'),
+        equalDays(rule: 'FREQ=DAILY;COUNT=2;COUNT=3'),
+        equalDays(rule: 'FREQ=DAILY;COUNT=2;BYDAY=WE,TH'),
+        equalDays(rule: 'FREQ=WEEKLY;COUNT=2'),
+      ]) {
+        expect(projectCalendarOccurrence(task), same(task));
+        expect(() => advanceExcludedOccurrence(task), throwsFormatException);
+        expect(() => schedule(task), throwsFormatException);
+      }
+    });
+
+    test('changing or removing the schedule cannot bypass repair checks', () {
+      for (final task in [
+        equalDays(),
+        equalDays(extra: 'EXDATE;VALUE=DATE:20261216'),
+      ]) {
+        for (final edit in [
+          task.copyWith(dueAt: DateTime.utc(2026, 12, 19), dueIsDateOnly: true),
+          task.copyWith(clearDueAt: true),
+          task.copyWith(recurrenceRule: 'FREQ=DAILY;COUNT=3'),
+          task.copyWith(clearRecurrenceRule: true),
+          task.copyWith(pendingRepeatStart: DateTime.utc(2026, 12, 16)),
+        ]) {
+          expect(() => schedule(edit), throwsFormatException);
+        }
+      }
+    });
+  });
+
   test('Betterbird exclusion and completed override skip one start only', () {
     final master = _series(
       before: _done,

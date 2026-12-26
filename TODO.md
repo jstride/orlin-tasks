@@ -40,9 +40,11 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       deadlines. Reminders showed H06–H08 one day earlier and agreed on
       H09. [Batch 6D](TODO/CALDAV-COMPLIANCE.md#batch-6d-reminders-completion)
       confirmed that Reminders recorded H10's excluded deadline as
-      completed. H11 advanced correctly. R20 remains open for safely
-      editing and completing series with equal start and due dates
-      and an earlier exclusion.
+      completed. H11 advanced correctly.
+      [Batch 6E](TODO/CALDAV-COMPLIANCE.md#batch-6e-editing-the-returned-series)
+      verified locally that Orlin can rename H10 and finish both remaining
+      occurrences. R20 stays open for the H07 exclusion and differences
+      between clients.
 
 ## Open: device checks and store submission
 

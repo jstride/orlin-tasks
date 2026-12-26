@@ -112,8 +112,24 @@ bool _retainsExtras(
       task.dueIsDateOnly &&
       task.recurrenceRule != null &&
       (hasOccurrenceReferences(before) || hasOccurrenceReferences(after))) {
-    for (final name in ['DTSTART', 'DUE']) {
-      if (!_sameDate(_single(before, name), _single(after, name))) return false;
+    final due = _single(after, 'DUE');
+    if (!_sameDate(_single(before, 'DUE'), due)) return false;
+    final start = _single(after, 'DTSTART');
+    if (!_sameDate(_single(before, 'DTSTART'), start)) {
+      // A rename may already have repaired equal dates before its response
+      // was lost. Only accept the exact start our writer would have sent.
+      if (!hasOccurrenceReferences(before) || before.dtstartLine == null) {
+        return false;
+      }
+      final expected = CalendarSchedule.forTask(task, before, deviceZone: null);
+      if (start == null ||
+          start.toUpperCase() != expected.start ||
+          due?.toUpperCase() != expected.due?.toUpperCase() ||
+          after.properties.any(
+            (line) => parseContentLine(line)?.name == 'DURATION',
+          )) {
+        return false;
+      }
     }
     if (!allowAddedExceptions &&
         _references(before, const []) != _references(after, const [])) {
