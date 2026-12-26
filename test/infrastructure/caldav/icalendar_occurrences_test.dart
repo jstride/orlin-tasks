@@ -13,8 +13,9 @@ COMPLETED:20261217T030000Z
 END:VTODO''';
 
 Task _series({
+  bool timed = false,
   String rule = 'FREQ=DAILY;COUNT=4',
-  String extra = 'EXDATE;VALUE=DATE:20261216',
+  String? extra,
   String before = '',
   String after = '',
   String? trigger,
@@ -27,10 +28,10 @@ Task _series({
     before,
     'BEGIN:VTODO',
     'UID:series',
-    'DTSTART;VALUE=DATE:20261216',
-    'DUE;VALUE=DATE:20261217',
+    timed ? 'DTSTART:20261216T235941Z' : 'DTSTART;VALUE=DATE:20261216',
+    timed ? 'DUE:20261217T001007Z' : 'DUE;VALUE=DATE:20261217',
     'RRULE:$rule',
-    extra,
+    extra ?? (timed ? 'EXDATE:20261216T235941Z' : 'EXDATE;VALUE=DATE:20261216'),
     if (trigger != null) ...[
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
@@ -50,8 +51,8 @@ Task _series({
     status: TaskStatus.needsAction,
     createdAt: now,
     updatedAt: now,
-    dueAt: now,
-    dueIsDateOnly: true,
+    dueAt: timed ? DateTime.utc(2026, 12, 17, 0, 10, 7) : now,
+    dueIsDateOnly: !timed,
     recurrenceRule: rule,
     reminderAt: reminder,
     syncStatus: TaskSyncStatus.synced,
@@ -61,6 +62,182 @@ Task _series({
 }
 
 void main() {
+  group('Batch 6J UTC timed exceptions', () {
+    const done = '''BEGIN:VTODO
+UID:series
+RECURRENCE-ID:20261216T235941Z
+DUE:20261217T001007Z
+STATUS:COMPLETED
+COMPLETED:20261217T030000Z
+END:VTODO''';
+
+    test('a completed override alone skips its exact UTC start', () {
+      final master = _series(timed: true, extra: '', after: done);
+      final current = projectCalendarOccurrence(master);
+      expect(current.dueAt, DateTime.utc(2026, 12, 18, 0, 10, 7));
+      expect(current.dueIsDateOnly, isFalse);
+      expect(current.isCompleted, isFalse);
+      expect(current.sourceCalendarData, master.sourceCalendarData);
+      expect(calendarMasterForWrite(current).dueAt, master.dueAt);
+    });
+
+    test('combined exclusions preserve duration, END alarm and COUNT', () {
+      final master = _series(
+        timed: true,
+        rule: 'FREQ=DAILY;COUNT=5',
+        before: done,
+        extra:
+            'EXDATE:20261216T235941Z,20261217T235941Z\n'
+            'EXDATE;VALUE=DATE-TIME:20261219T235941Z',
+        trigger: 'TRIGGER;RELATED=END:-PT5M',
+        reminder: DateTime.utc(2026, 12, 17, 0, 5, 7),
+      );
+      final current = projectCalendarOccurrence(
+        master,
+        localTimeZoneId: 'Australia/Perth',
+      );
+      expect(current.sourceTodoIndex, 1);
+      expect(current.dueAt, DateTime.utc(2026, 12, 19, 0, 10, 7));
+      expect(current.reminderAt, DateTime.utc(2026, 12, 19, 0, 5, 7));
+      expect(projectCalendarOccurrence(current), same(current));
+
+      final last = advanceExcludedOccurrence(current)!;
+      expect(last.pendingRepeatStart, DateTime.utc(2026, 12, 20, 23, 59, 41));
+      expect(last.dueAt, DateTime.utc(2026, 12, 21, 0, 10, 7));
+      expect(last.dueIsDateOnly, isFalse);
+      expect(last.reminderAt, DateTime.utc(2026, 12, 21, 0, 5, 7));
+      expect(advanceExcludedOccurrence(last), isNull);
+      final extra = <String>[];
+      final wire = calendarMasterForWrite(last, extraProperties: extra);
+      expect(extra, ['EXDATE:20261218T235941Z']);
+      expect(wire.pendingRepeatStart, isNull);
+      expect(wire.dueAt, master.dueAt);
+      expect(wire.reminderAt, master.reminderAt);
+      expect(wire.recurrenceRule, master.recurrenceRule);
+      expect(wire.sourceCalendarData, master.sourceCalendarData);
+    });
+
+    test('UNTIL includes a start at the exact second, even if due later', () {
+      final last = projectCalendarOccurrence(
+        _series(timed: true, rule: 'FREQ=DAILY;UNTIL=20261217T235941Z'),
+      );
+      expect(last.isCompleted, isFalse);
+      expect(last.dueAt, DateTime.utc(2026, 12, 18, 0, 10, 7));
+      expect(advanceExcludedOccurrence(last), isNull);
+
+      final exhausted = projectCalendarOccurrence(
+        _series(timed: true, rule: 'FREQ=DAILY;UNTIL=20261217T235940Z'),
+      );
+      expect(exhausted.isCompleted, isTrue);
+      expect(exhausted.dueAt, DateTime.utc(2026, 12, 17, 0, 10, 7));
+      expect(calendarMasterForWrite(exhausted).isCompleted, isFalse);
+    });
+
+    test('a one-second change cannot create a new exclusion', () {
+      final current = projectCalendarOccurrence(_series(timed: true));
+      final next = advanceExcludedOccurrence(current)!;
+      for (final task in [
+        current.copyWith(dueAt: DateTime.utc(2026, 12, 18, 0, 10, 8)),
+        next.copyWith(
+          pendingRepeatStart: DateTime.utc(2026, 12, 18, 23, 59, 42),
+        ),
+      ]) {
+        final extra = <String>[];
+        expect(() => advanceExcludedOccurrence(task), throwsFormatException);
+        expect(
+          () => calendarMasterForWrite(task, extraProperties: extra),
+          throwsFormatException,
+        );
+        expect(extra, isEmpty);
+      }
+    });
+
+    test('a rename after final completion accepts calendar precision', () {
+      final original = _series(timed: true, rule: 'FREQ=DAILY;COUNT=2');
+      final cached = original.copyWith(
+        sourceCalendarData: original.sourceCalendarData!.replaceFirst(
+          'RRULE:',
+          'STATUS:COMPLETED\nCOMPLETED:20261218T011501Z\nRRULE:',
+        ),
+        status: TaskStatus.completed,
+        completedAt: DateTime.utc(2026, 12, 18, 1, 15, 1, 951),
+        dueAt: DateTime.utc(2026, 12, 18, 0, 10, 7),
+        title: 'Renamed',
+      );
+      final master = calendarMasterForWrite(cached);
+      expect(master.title, 'Renamed');
+      expect(master.dueAt, original.dueAt);
+      expect(master.isCompleted, isTrue);
+    });
+
+    test('an older all-day absolute alarm keeps the original master', () {
+      final original = _series(
+        trigger: 'TRIGGER:20261216T180000Z',
+        reminder: DateTime.utc(2026, 12, 16, 18),
+      );
+      final cached = original.copyWith(
+        dueAt: DateTime.utc(2026, 12, 18),
+        dueIsDateOnly: true,
+        title: 'Renamed',
+      );
+      expect(calendarMasterForWrite(cached).dueAt, original.dueAt);
+    });
+
+    test('mixed, malformed and unsupported exceptions cannot advance', () {
+      final master = _series(timed: true);
+      Task replace(String from, String to) => master.copyWith(
+        sourceCalendarData: master.sourceCalendarData!.replaceFirst(from, to),
+      );
+      for (final task in [
+        replace('DTSTART:20261216T235941Z', 'DTSTART;VALUE=DATE:20261216'),
+        replace('DTSTART:20261216T235941Z', 'DTSTART:20261216T235941'),
+        replace('DTSTART:', 'DTSTART;TZID=Australia/Perth:'),
+        replace('DTSTART:20261216T235941Z', 'DTSTART:20261217T001007Z'),
+        replace('DTSTART:20261216T235941Z', 'DTSTART:20261217T001008Z'),
+        replace('DUE:20261217T001007Z', 'DUE:20261217T001007'),
+        replace('DUE:', 'DUE;VALUE=DATE:'),
+        replace('EXDATE:', 'EXDATE;TZID=UTC:'),
+        replace('EXDATE:', 'EXDATE;VALUE=DATE:'),
+        _series(timed: true, extra: 'EXDATE:20261216T235941Z,20261217'),
+        _series(timed: true, extra: 'EXDATE:20261216T235941Z,20261217T235941'),
+        _series(timed: true, extra: 'EXDATE:20261216T235941Z,20261217T246001Z'),
+        _series(
+          timed: true,
+          extra: 'EXDATE:20261216T235941Z\nRDATE:20261217T235941Z',
+        ),
+        _series(timed: true, after: _done),
+        _series(timed: true, after: done.replaceFirst('235941Z', '235941')),
+        _series(timed: true, before: done, after: done),
+        _series(
+          timed: true,
+          after: done.replaceFirst('UID:series', 'UID:other'),
+        ),
+        _series(
+          timed: true,
+          after: done.replaceFirst('STATUS:COMPLETED', 'STATUS:NEEDS-ACTION'),
+        ),
+        _series(
+          timed: true,
+          after: done.replaceFirst(
+            'RECURRENCE-ID:',
+            'RECURRENCE-ID;RANGE=THISANDFUTURE:',
+          ),
+        ),
+        _series(timed: true, rule: 'FREQ=DAILY;BYHOUR=23'),
+        _series(timed: true, rule: 'FREQ=DAILY;UNTIL=20261217'),
+        _series(timed: true, rule: 'FREQ=DAILY;UNTIL=20261217T235941'),
+      ]) {
+        final reason = task.sourceCalendarData;
+        expect(projectCalendarOccurrence(task), same(task), reason: reason);
+        expect(
+          () => advanceExcludedOccurrence(task),
+          throwsFormatException,
+          reason: reason,
+        );
+      }
+    });
+  });
+
   group('Batch 6E all-day repair safeguards', () {
     const earlier = 'EXDATE;VALUE=DATE:20261215';
     Task equalDays({

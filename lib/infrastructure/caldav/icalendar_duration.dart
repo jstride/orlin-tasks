@@ -2,6 +2,16 @@ import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+bool isValidRelativeTrigger(ICalContentLine trigger) =>
+    !trigger.hasRepeatedParameter('RELATED') &&
+    !trigger.hasRepeatedParameter('VALUE') &&
+    trigger.parameter('TZID') == null &&
+    (trigger.parameter('VALUE') ?? 'DURATION').toUpperCase() == 'DURATION' &&
+    const {
+      'START',
+      'END',
+    }.contains((trigger.parameter('RELATED') ?? 'START').toUpperCase());
+
 /// On a DATE, the configured zone applies only to the alarm, never to the
 /// calendar fields stored for the task (RFC 5545 §3.8.6.3).
 DateTime? dateAlarmInstant(

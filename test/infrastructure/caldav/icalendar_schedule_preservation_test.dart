@@ -125,7 +125,7 @@ void main() {
         'RRULE:FREQ=DAILY;UNTIL=20261008T160000Z',
         'EXDATE:20261004T155900Z',
       ],
-      DateTime.utc(2026, 10, 4, 16),
+      DateTime.utc(2026, 10, 5, 16),
       <String>[],
     ),
     (

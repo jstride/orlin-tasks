@@ -145,13 +145,18 @@ bool _matchesExceptionMaster(
   required bool restoring,
 }) {
   if (task.pendingRepeatStart != null ||
-      !task.dueIsDateOnly ||
       task.recurrenceRule == null ||
       !(hasOccurrenceReferences(before) || hasOccurrenceReferences(after))) {
     return true;
   }
   final rule = _single(after, 'RRULE');
   final originalStart = _single(before, 'DTSTART');
+  if (!task.dueIsDateOnly &&
+      (task.dueAt == null ||
+          originalStart == null ||
+          parseDateLine(originalStart)?.kind != ICalDateKind.utc)) {
+    return true;
+  }
   final originalDue = _single(before, 'DUE');
   final start = _single(after, 'DTSTART');
   final due = _single(after, 'DUE');
@@ -160,11 +165,12 @@ bool _matchesExceptionMaster(
       after.properties.any(
         (line) => parseContentLine(line)?.name == 'DURATION',
       ) ||
-      !_sameMasterDay(originalDue, due) ||
       (!restoring &&
           _references(before, const []) != _references(after, const []))) {
     return false;
   }
+  if (!task.dueIsDateOnly) return _sameUtcMaster(before, after);
+  if (!_sameMasterDay(originalDue, due)) return false;
   if (!_sameDate(originalStart, originalDue)) {
     return _sameMasterDay(originalStart, start);
   }
@@ -175,6 +181,25 @@ bool _matchesExceptionMaster(
   return due?.toUpperCase() == expected.due?.toUpperCase() &&
       (start?.toUpperCase() == expected.start ||
           restoring && _sameMasterDay(originalStart, start));
+}
+
+// The displayed reminder alone cannot distinguish a fixed alarm from one
+// tied to each occurrence. Retain its trigger along with both UTC anchors.
+bool _sameUtcMaster(SourceCalendarParts original, SourceCalendarParts actual) {
+  for (final name in ['DTSTART', 'DUE']) {
+    final before = _single(original, name);
+    final after = _single(actual, name);
+    if (after == null || !_sameDate(before, after)) return false;
+    final field = parseContentLine(after)!;
+    if (!field.rawValue.endsWith('Z') ||
+        field.hasRepeatedParameter('VALUE') ||
+        (field.parameter('VALUE') ?? 'DATE-TIME').toUpperCase() !=
+            'DATE-TIME' ||
+        field.parameter('TZID') != null) {
+      return false;
+    }
+  }
+  return original.reminderTriggerLine == actual.reminderTriggerLine;
 }
 
 bool _sameMasterDay(String? original, String? actual) {
@@ -333,6 +358,9 @@ bool _sameAdvance(
       _references(original, exclusions) != _references(actual, const [])) {
     return false;
   }
+  if (!draft.dueIsDateOnly && hasOccurrenceReferences(original)) {
+    return _sameUtcMaster(original, actual);
+  }
   final start = _single(actual, 'DTSTART');
   var alarm = actual.reminderTriggerLine;
   if (!_sameDate(expected.start, start)) {
@@ -427,16 +455,19 @@ bool _sameDate(String? left, String? right) {
 }
 
 // RFC 5545 §3.8.5.1 permits several dates on one EXDATE line. Split only
-// plain, valid all-day exclusions for comparison. Preserve multiplicity,
-// parameters and timed or malformed properties. Never rewrite the source.
+// plain, valid all-day or UTC exclusions for comparison. Keep multiplicity
+// and any other parameters. Never rewrite the source.
 Iterable<String> _exclusions(ICalContentLine field) {
-  const prefix = 'EXDATE;VALUE=DATE:';
-  if (field.withRawValue('').toUpperCase() == prefix) {
-    final days = field.rawValue.split(',');
-    if (days.every(
-      (day) => day.length == 8 && parseCalendarFields(day) != null,
+  final prefix = field.withRawValue('').toUpperCase();
+  final utc = prefix == 'EXDATE:' || prefix == 'EXDATE;VALUE=DATE-TIME:';
+  if (utc || prefix == 'EXDATE;VALUE=DATE:') {
+    final values = field.rawValue.split(',');
+    if (values.every(
+      (value) =>
+          (utc ? value.endsWith('Z') : value.length == 8) &&
+          parseCalendarFields(value) != null,
     )) {
-      return days.map((day) => '$prefix$day');
+      return values.map((value) => utc ? 'EXDATE:$value' : '$prefix$value');
     }
   }
   return [field.line];

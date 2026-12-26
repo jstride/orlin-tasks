@@ -51,6 +51,8 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       also recovers notes and priority while preserving newer server edits.
       [Batch 6I](TODO/CALDAV-COMPLIANCE.md#batch-6i-reverting-blocked-details)
       clears the error after all edits are undone and the server copy is verified.
+      [Batch 6J](TODO/CALDAV-COMPLIANCE.md#batch-6j-utc-timed-exceptions)
+      skips excluded and completed UTC occurrences through offline edits and retries.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission

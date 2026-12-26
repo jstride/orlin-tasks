@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -42,6 +42,7 @@ Batch 6F checks [what the server saved after a rename](#batch-6f-verifying-a-rep
 Batch 6G checks [how a blocked rename recovers after a server correction](#batch-6g-recovering-a-blocked-rename).
 Batch 6H checks [notes, priority and further server edits during recovery](#batch-6h-recovering-repeat-details).
 Batch 6I checks [undoing all blocked edits](#batch-6i-reverting-blocked-details).
+Batch 6J checks [UTC repeats with exclusions and completed overrides](#batch-6j-utc-timed-exceptions).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -410,7 +411,7 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [advances the series](../lib/features/tasks/application/task_completion.dart)
       and saves completed history in one local transaction. The
       [reader and writer](../lib/infrastructure/caldav/icalendar_occurrences.dart)
-      preserve all-day exclusions and completed overrides. See
+      preserve all-day and UTC exclusions and completed overrides. See
       [schedule tests](../test/features/tasks/domain/recurrence_step_test.dart),
       [offline checks](../test/features/tasks/application/task_completion_test.dart)
       and [sync retries](../test/features/tasks/application/task_sync_service_integration_test.dart).
@@ -427,8 +428,10 @@ is valid. RFC links here explain the relevant data model or recommendation.
       covers a later correction by another client.
       [Batch 6H](#batch-6h-recovering-repeat-details) preserves other edits
       during review and retry. [Batch 6I](#batch-6i-reverting-blocked-details)
-      clears a fully reverted edit after a fresh read. H07 remains ambiguous
-      without that correction, and Reminders still needs a separate compatibility check.
+      clears a fully reverted edit after a fresh read.
+      [Batch 6J](#batch-6j-utc-timed-exceptions) covers timed UTC exceptions.
+      H07 remains ambiguous without a server correction. Floating and named-zone
+      exceptions and the Reminders discrepancy still need separate checks.
 
 ### P2 — Cross-client behaviour
 
@@ -1064,6 +1067,30 @@ title. Check that Orlin sends no write during recovery.
 
 ```powershell
 flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart --name 'Batch 6I'
+```
+
+### Batch 6J UTC timed exceptions
+
+**R20 local regression tests.** The fixtures run against a temporary SQLite
+database and a local CalDAV server. Leave the live H-series tasks unchanged.
+
+- [x] Count an excluded UTC start and a completed override for that same
+      start once. Compare seconds, including when the deadline falls on
+      the next day. Honour `COUNT` and the inclusive UTC `UNTIL`.
+- [x] Complete offline and reopen the cache. Upload only the new excluded
+      start. Keep the original start, deadline, rule and override. Check
+      relative reminders from both anchors and a fixed UTC reminder.
+- [x] Accept a server that combines the UTC exclusions into one line.
+      Verify the result after a PUT without an ETag and a competing edit.
+      Keep a conflict if the master moves or a relative alarm becomes fixed,
+      even when the next displayed time matches.
+- [x] Complete the last occurrence, sync twice and check history. Reuse
+      an unchanged list when every start has already been excluded.
+- [x] Preserve start-only renames and older all-day alarms. Reject unsafe
+      advances with mixed time bases or ambiguous overrides.
+
+```powershell
+flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart --name 'Batch 6J'
 ```
 
 ### Repeat compatibility

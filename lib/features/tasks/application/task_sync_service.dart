@@ -562,6 +562,9 @@ class TaskSyncService {
 
   bool _hasUnparsedRelativeReminder(Task task) {
     if (task.syncStatus != TaskSyncStatus.synced ||
+        // An exhausted repeat deliberately drops its projected reminder.
+        // The original alarm still belongs to the master.
+        (task.isCompleted && task.recurrenceRule != null) ||
         task.reminderAt != null ||
         task.sourceCalendarData == null) {
       return false;

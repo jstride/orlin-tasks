@@ -508,6 +508,240 @@ void main() {
     },
   );
 
+  group('Batch 6J UTC timed exceptions', () {
+    const dates = 'DTSTART:20270120T235932Z\r\nDUE:20270121T000000Z\r\n';
+    const excluded = 'EXDATE:20270120T235932Z';
+    const grouped = 'EXDATE;VALUE=DATE-TIME:20270120T235932Z,20270121T235932Z';
+    const override =
+        'BEGIN:VTODO\r\nUID:series\r\nRECURRENCE-ID:20270120T235932Z\r\n'
+        'STATUS:COMPLETED\r\nCOMPLETED:20270121T000010Z\r\nEND:VTODO\r\n';
+    String calendar(String trigger) =>
+        'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n$override'
+        'BEGIN:VTODO\r\nUID:series\r\nSUMMARY:Series\r\n'
+        'STATUS:NEEDS-ACTION\r\n$dates'
+        'RRULE:FREQ=DAILY;COUNT=3\r\n$excluded\r\n'
+        'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Alert\r\n'
+        '$trigger\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR\r\n';
+
+    for (final (trigger, alert) in [
+      ('TRIGGER;RELATED=END:-PT15M', DateTime.utc(2027, 1, 21, 23, 45)),
+      ('TRIGGER:-PT1M', DateTime.utc(2027, 1, 21, 23, 58, 32)),
+      (
+        'TRIGGER;VALUE=DATE-TIME:20270119T170000Z',
+        DateTime.utc(2027, 1, 19, 17),
+      ),
+    ]) {
+      test(
+        'offline completion, regrouped PUT and last occurrence with $trigger',
+        () async {
+          final fixture = await demoAccount();
+          final remote = fixture.remoteCollection;
+          remote.addTask(
+            objectName: 'series.ics',
+            calendarData: calendar(trigger),
+          );
+          await harness.syncService.syncAccount(fixture.account);
+          final repo = harness.taskRepository;
+          final task = _singleTask(await repo.loadTasks());
+          expect(task.dueAt, DateTime.utc(2027, 1, 22));
+          expect(task.dueIsDateOnly, isFalse);
+          expect(task.reminderAt, alert);
+          final result = await setTaskCompletion(
+            repo,
+            task,
+            completed: true,
+            now: DateTime.utc(2027, 1, 22, 1),
+          );
+          expect(result, isA<Success<Task>>());
+          final (reopened, service) = harness.restartFromDisk();
+          final queued = _taskByUid(await reopened.loadTasks(), 'series');
+          expect(
+            queued.pendingRepeatStart,
+            DateTime.utc(2027, 1, 22, 23, 59, 32),
+          );
+          expect(queued.dueAt, DateTime.utc(2027, 1, 23));
+          expect(queued.dueIsDateOnly, isFalse);
+          expect(
+            queued.reminderAt,
+            trigger.contains('DATE-TIME')
+                ? alert
+                : alert.add(const Duration(days: 1)),
+          );
+
+          // The server groups plain UTC exclusions and returns no PUT ETag.
+          harness.server.normalizeUpload = (body) => body
+              .replaceFirst('$excluded\r\n', '$grouped\r\n')
+              .replaceFirst('EXDATE:20270121T235932Z\r\n', '');
+          Future<void> verifySync(int pushes) async {
+            final sync = await service.syncAccount(fixture.account);
+            final summary = (sync as Success<TaskSyncSummary>).value;
+            expect(summary.hasWarnings, isFalse);
+            expect(summary.pushedChanges, pushes);
+            final series = _taskByUid(await reopened.loadTasks(), 'series');
+            expect(series.dueAt, queued.dueAt);
+            expect(series.pendingRepeatStart, isNull);
+            expect(series.reminderAt, queued.reminderAt);
+            final data = remote.objects['series.ics']!.calendarData;
+            expect(data, contains(override));
+            expect(data, contains(dates));
+            expect(data, contains(trigger));
+            expect(data, contains('RRULE:FREQ=DAILY;COUNT=3'));
+            expect(data, contains(grouped));
+            expect(remote.objects, hasLength(2));
+          }
+
+          await verifySync(2);
+          await verifySync(0);
+          final last = _taskByUid(await reopened.loadTasks(), 'series');
+          expect(last.isCompleted, isFalse);
+          expect(
+            await setTaskCompletion(
+              reopened,
+              last,
+              completed: true,
+              now: DateTime.utc(2027, 1, 23, 1),
+            ),
+            isA<Success<Task>>(),
+          );
+          await verifySync(1);
+          await verifySync(0);
+          final tasks =
+              (await reopened.loadTasks() as Success<List<Task>>).value;
+          expect(tasks, hasLength(2));
+          expect(tasks.every((task) => task.isCompleted), isTrue);
+          expect(tasks.singleWhere((t) => t.uid != 'series').dueAt, task.dueAt);
+        },
+      );
+    }
+
+    test(
+      'an exhausted series does not keep refreshing its cleared alarm',
+      () async {
+        final fixture = await demoAccount();
+        final original = calendar('TRIGGER;RELATED=END:-PT15M')
+            .replaceFirst('COUNT=3', 'COUNT=1');
+        fixture.remoteCollection.addTask(
+          objectName: 'series.ics',
+          calendarData: original,
+        );
+        await harness.syncService.syncAccount(fixture.account);
+        final task = _singleTask(await harness.taskRepository.loadTasks());
+        expect(task.isCompleted, isTrue);
+        expect(task.reminderAt, isNull);
+        final sync = await harness.syncService.syncAccount(fixture.account);
+        expect((sync as Success<TaskSyncSummary>).value.refreshedLists, 0);
+      },
+    );
+
+    for (final fixed in [false, true]) {
+      test(
+        'a competing UTC completion checks the alarm type (fixed: $fixed)',
+        () async {
+          final fixture = await demoAccount();
+          final remote = fixture.remoteCollection;
+          const trigger = 'TRIGGER;RELATED=END:-PT15M';
+          final original = calendar(trigger);
+          remote.addTask(objectName: 'series.ics', calendarData: original);
+          await harness.syncService.syncAccount(fixture.account);
+          final repo = harness.taskRepository;
+          final task = _singleTask(await repo.loadTasks());
+          await setTaskCompletion(
+            repo,
+            task,
+            completed: true,
+            now: DateTime.utc(2027, 1, 22, 1),
+          );
+          final other = remote.putObject(
+            objectName: 'series.ics',
+            calendarData: original
+                .replaceFirst(excluded, grouped)
+                .replaceFirst(
+                  trigger,
+                  fixed ? 'TRIGGER;VALUE=DATE-TIME:20270122T234500Z' : trigger,
+                ),
+          );
+          final sync = await harness.syncService.syncAccount(fixture.account);
+          expect((sync as Success<TaskSyncSummary>).value.hasWarnings, fixed);
+          final latest = _taskByUid(await repo.loadTasks(), 'series');
+          expect(latest.dueAt, DateTime.utc(2027, 1, 23));
+          expect(latest.reminderAt, DateTime.utc(2027, 1, 22, 23, 45));
+          expect(latest.conflictDraft != null, fixed);
+          expect(remote.objects['series.ics'], same(other));
+        },
+      );
+    }
+
+    test(
+      'a normalised rename of a start-only series needs no deadline',
+      () async {
+        final fixture = await demoAccount();
+        final remote = fixture.remoteCollection;
+        final original = calendar('TRIGGER:-PT1M')
+            .replaceFirst('DUE:20270121T000000Z\r\n', '');
+        remote.addTask(objectName: 'series.ics', calendarData: original);
+        await harness.syncService.syncAccount(fixture.account);
+        final repo = harness.taskRepository;
+        final task = _singleTask(await repo.loadTasks());
+        await repo.updateTask(
+          task.copyWith(
+            title: 'Renamed',
+            syncStatus: TaskSyncStatus.pendingUpdate,
+            clearLastSyncedAt: true,
+          ),
+        );
+        harness.server.normalizeUpload = (body) => body.replaceFirst(
+          excluded,
+          'EXDATE;VALUE=DATE-TIME:20270120T235932Z',
+        );
+        final sync = await harness.syncService.syncAccount(fixture.account);
+        expect((sync as Success<TaskSyncSummary>).value.hasWarnings, isFalse);
+        final saved = _singleTask(await repo.loadTasks());
+        expect(saved.title, 'Renamed');
+        expect(saved.dueAt, isNull);
+        expect(saved.conflictDraft, isNull);
+        expect(saved.syncStatus, TaskSyncStatus.synced);
+      },
+    );
+
+    test(
+      'the same visible deadline cannot confirm a shifted master on rename',
+      () async {
+        final fixture = await demoAccount();
+        final remote = fixture.remoteCollection;
+        final original = calendar('TRIGGER;RELATED=END:-PT15M');
+        remote.addTask(objectName: 'series.ics', calendarData: original);
+        await harness.syncService.syncAccount(fixture.account);
+        final repo = harness.taskRepository;
+        final task = _singleTask(await repo.loadTasks());
+        await repo.updateTask(
+          task.copyWith(
+            title: 'Renamed',
+            syncStatus: TaskSyncStatus.pendingUpdate,
+            clearLastSyncedAt: true,
+          ),
+        );
+        final other = remote.putObject(
+          objectName: 'series.ics',
+          calendarData: original
+              .replaceFirst('SUMMARY:Series', 'SUMMARY:Renamed')
+              .replaceFirst(
+                dates,
+                'DTSTART:20270121T235932Z\r\nDUE:20270122T000000Z\r\n',
+              ),
+        );
+        final sync = await harness.syncService.syncAccount(fixture.account);
+        expect((sync as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
+        final latest = _singleTask(await repo.loadTasks());
+        expect(latest.dueAt, task.dueAt);
+        expect(
+          latest.conflictDraft?.sourceCalendarData,
+          task.sourceCalendarData,
+        );
+        expect(remote.objects.values.single, same(other));
+      },
+    );
+  });
+
   group('Batch 6D Reminders completion', () {
     const titles = {'h10': 'H10 Exclusion only', 'h11': 'H11 Control'};
     late _AccountFixture fixture;

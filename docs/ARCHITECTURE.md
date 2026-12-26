@@ -1160,8 +1160,8 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   change on the destination itself prevents replacement.
 - **Verify the next occurrence.** After a conditional update fails or a PUT
   returns no strong ETag, check the expected start, deadline, time zone,
-  exclusions and overrides for an advanced series. A timed reminder must
-  still repeat at the same offset. If the server schedule differs, retain
+  exclusions and overrides for an advanced series. A relative reminder
+  must still repeat at the same offset. If the server schedule differs, retain
   both versions for review.
   If another client sets the start equal to the deadline, accept the
   equivalent one-second correction only on the same calendar day in the
@@ -1169,7 +1169,7 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   changing the start can exclude the last occurrence. An existing
   deadline-relative alarm or a task without an alarm can also match.
 - **Preserve exceptions.** [Occurrence projection](../lib/infrastructure/caldav/icalendar_occurrences.dart)
-  finds the first open start of supported all-day series with `EXDATE`
+  finds the first open start of supported all-day and UTC series with `EXDATE`
   or completed overrides. An exclusion and a completed `RECURRENCE-ID`
   for one start consume it once. Existing overrides stay in the original
   resource. The writer keeps the master dates and full rule, adding only
@@ -1182,13 +1182,22 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   regardless of order, preserving the spelling and value of each part,
   including extensions ([RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10)).
   [Task matching](../lib/infrastructure/caldav/caldav_task_match.dart)
-  compares plain `EXDATE;VALUE=DATE` lists one date at a time, retaining
-  duplicate counts. Timed exclusions, extra parameters and completed
-  overrides still require an exact match. These comparisons leave the
-  stored calendar data intact.
+  compares plain all-day and UTC `EXDATE` lists one value at a time, retaining
+  duplicate counts. A UTC list can specify `VALUE=DATE-TIME` explicitly.
+  Other parameters and completed overrides still require an exact match.
+  These comparisons leave the stored calendar data intact.
   Stop after 4,096 steps. Unsupported selectors, ambiguous overrides
   or unsafe schedule changes cannot silently end a series. The checkbox
   reports a failure if it cannot calculate the next occurrence safely.
+- **Match UTC exceptions by the original start instant.** For a UTC start
+  and a later UTC deadline, carry the full start through offline completion
+  and restart. Shift the deadline by the same interval as the start, even
+  across midnight. Anchor relative alarms to the occurrence's start or
+  deadline and keep absolute alarms at their original instant. Verify the
+  master and trigger on retry. An exhausted series can retain its source
+  alarm without forcing another download. Floating and named-zone exceptions
+  remain outside this calculation. See
+  [Batch 6J](../TODO/CALDAV-COMPLIANCE.md#batch-6j-utc-timed-exceptions).
 - **Equal all-day dates with earlier exclusions.** For a single daily
   VTODO with a finite count and interval one, Orlin can use the day
   before `DUE` as the start when the two dates are equal. Every `EXDATE`

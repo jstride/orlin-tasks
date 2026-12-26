@@ -82,7 +82,7 @@ DateTime? _parseCalDavReminderAt(
     return absoluteTrigger;
   }
 
-  if (!legacy && !_validRelativeTrigger(trigger)) return null;
+  if (!legacy && !isValidRelativeTrigger(trigger)) return null;
   final end = trigger.parameter('RELATED')?.toUpperCase() == 'END';
   final useDuration = end && properties['DUE'] == null;
   final durationValue = useDuration ? properties['DURATION']?.rawValue : null;
@@ -132,16 +132,6 @@ DateTime? _parseCalDavReminderAt(
   return add(anchor, offset);
 }
 
-bool _validRelativeTrigger(ICalContentLine trigger) =>
-    !trigger.hasRepeatedParameter('RELATED') &&
-    !trigger.hasRepeatedParameter('VALUE') &&
-    trigger.parameter('TZID') == null &&
-    (trigger.parameter('VALUE') ?? 'DURATION').toUpperCase() == 'DURATION' &&
-    const {
-      'START',
-      'END',
-    }.contains((trigger.parameter('RELATED') ?? 'START').toUpperCase());
-
 const _unresolvedAlarm = FormatException('Unresolved task alarm.');
 
 /// A relative alarm belongs to its immediate VTODO, even for an action
@@ -184,7 +174,7 @@ extension _AlarmWriter on HttpCalDavDiscoveryService {
           : trigger;
       final relative = _isRelative(candidate);
       if (relative &&
-          (!_validRelativeTrigger(candidate) ||
+          (!isValidRelativeTrigger(candidate) ||
               parseCalDavDuration(candidate.rawValue) == null)) {
         throw _unresolvedAlarm;
       }
