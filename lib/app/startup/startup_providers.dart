@@ -36,6 +36,9 @@ final importedTaskScheduleProvider = Provider.autoDispose
       (ref, task) => readImportedTaskSchedule(task),
     );
 
+final conflictRepeatStartProvider = Provider.autoDispose
+    .family<DateTime?, Task>((ref, server) => conflictRepeatStart(server));
+
 final restoresDraftCalendarProvider = Provider.autoDispose.family<bool, Task>((
   ref,
   server,

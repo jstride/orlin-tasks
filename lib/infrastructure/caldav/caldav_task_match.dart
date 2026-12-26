@@ -14,6 +14,33 @@ import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 bool serverHasTaskUpdate(Task server, Task draft) =>
     _matchesUpdate(server, draft, checkExtras: true);
 
+/// Explain a hidden start correction only when both copies still support
+/// the same safe repair and the visible task fields already agree.
+DateTime? conflictRepeatStart(Task server) {
+  final draft = server.conflictDraft;
+  if (draft == null ||
+      draft.syncStatus != TaskSyncStatus.pendingUpdate ||
+      draft.pendingRepeatStart != null ||
+      !server.dueIsDateOnly ||
+      server.recurrenceRule == null ||
+      !_matchesUpdate(server, draft, checkExtras: false)) {
+    return null;
+  }
+  try {
+    final before = _source(draft);
+    final after = _source(server);
+    final start = repairedDailyStart(after, server.uid);
+    if (start.add(const Duration(days: 1)) != server.dueAt ||
+        repairedDailyStart(before, draft.uid) != start ||
+        _references(before, const []) != _references(after, const [])) {
+      return null;
+    }
+    return start;
+  } on FormatException {
+    return null;
+  }
+}
+
 /// The comparison dialog must describe the same source (including its
 /// attachments) that "Keep my changes" will use for the next upload.
 bool restoresDraftCalendar(Task server, Task draft) =>
@@ -24,11 +51,23 @@ bool restoresDraftCalendar(Task server, Task draft) =>
 /// Only restore the original calendar on an explicit local choice when
 /// the remote copy lost details and didn't add any of its own. Moves and
 /// ordinary competing edits must still rebase on the newest server source.
-bool serverDroppedCalendarDetails(Task server, Task draft) =>
-    draft.pendingRepeatStart == null &&
-    _matchesUpdate(server, draft, checkExtras: false) &&
-    !retainsCalendarExtras(draft, server) &&
-    retainsCalendarExtras(server, draft, allowAddedExceptions: true);
+bool serverDroppedCalendarDetails(Task server, Task draft) {
+  if (draft.pendingRepeatStart != null ||
+      !_matchesUpdate(server, draft, checkExtras: false)) {
+    return false;
+  }
+  try {
+    final before = _source(draft);
+    final after = _source(server);
+    // Compare the master in the direction of the write, even when checking
+    // for lost details. The cached draft can still have its original start.
+    return _matchesExceptionMaster(before, after, draft, restoring: true) &&
+        !_retainsDetails(before, after, draft) &&
+        _retainsDetails(after, before, server);
+  } on FormatException {
+    return false;
+  }
+}
 
 bool _matchesUpdate(Task server, Task draft, {required bool checkExtras}) {
   final history = draft.syncStatus == TaskSyncStatus.pendingCreate;
@@ -80,19 +119,10 @@ bool _matchesUpdate(Task server, Task draft, {required bool checkExtras}) {
 /// A server may accept a recovery but omit calendar data on every write,
 /// including the conditional update after "Keep my changes". Check fields
 /// outside the editor before accepting a normalised copy or closing a review.
-bool retainsCalendarExtras(
-  Task original,
-  Task server, {
-  bool allowAddedExceptions = false,
-}) {
+bool retainsCalendarExtras(Task original, Task server) {
   if (original.sourceCalendarData == null) return true;
   try {
-    return _retainsExtras(
-      _source(original),
-      _source(server),
-      original,
-      allowAddedExceptions: allowAddedExceptions,
-    );
+    return _retainsExtras(_source(original), _source(server), original);
   } on FormatException {
     return false;
   }
@@ -101,41 +131,67 @@ bool retainsCalendarExtras(
 bool _retainsExtras(
   SourceCalendarParts before,
   SourceCalendarParts after,
+  Task task,
+) =>
+    _matchesExceptionMaster(before, after, task, restoring: false) &&
+    _retainsDetails(before, after, task);
+
+// A projected deadline can match even if the master shifted. For an
+// advance, _sameAdvance checks the master and new exclusions together.
+bool _matchesExceptionMaster(
+  SourceCalendarParts before,
+  SourceCalendarParts after,
   Task task, {
-  bool allowAddedExceptions = false,
+  required bool restoring,
 }) {
-  // A projected date can be identical even if the master shifted or a
-  // future occurrence disappeared. An advance checks its new exclusions
-  // separately in _sameAdvance. Only the reverse check for restoring lost
-  // details permits additional exceptions in the original draft.
-  if (task.pendingRepeatStart == null &&
-      task.dueIsDateOnly &&
-      task.recurrenceRule != null &&
-      (hasOccurrenceReferences(before) || hasOccurrenceReferences(after))) {
-    final due = _single(after, 'DUE');
-    if (!_sameDate(_single(before, 'DUE'), due)) return false;
-    final start = _single(after, 'DTSTART');
-    if (!_sameDate(_single(before, 'DTSTART'), start)) {
-      // A rename may already have repaired equal dates before its response
-      // was lost. Only accept the exact start our writer would have sent.
-      if (!hasOccurrenceReferences(before) || before.dtstartLine == null) {
-        return false;
-      }
-      final expected = CalendarSchedule.forTask(task, before, deviceZone: null);
-      if (start == null ||
-          start.toUpperCase() != expected.start ||
-          due?.toUpperCase() != expected.due?.toUpperCase() ||
-          after.properties.any(
-            (line) => parseContentLine(line)?.name == 'DURATION',
-          )) {
-        return false;
-      }
-    }
-    if (!allowAddedExceptions &&
-        _references(before, const []) != _references(after, const [])) {
-      return false;
-    }
+  if (task.pendingRepeatStart != null ||
+      !task.dueIsDateOnly ||
+      task.recurrenceRule == null ||
+      !(hasOccurrenceReferences(before) || hasOccurrenceReferences(after))) {
+    return true;
   }
+  final rule = _single(after, 'RRULE');
+  final originalStart = _single(before, 'DTSTART');
+  final originalDue = _single(before, 'DUE');
+  final start = _single(after, 'DTSTART');
+  final due = _single(after, 'DUE');
+  if (rule == null ||
+      !sameRuleParts(task.recurrenceRule, parseContentLine(rule)?.rawValue) ||
+      after.properties.any(
+        (line) => parseContentLine(line)?.name == 'DURATION',
+      ) ||
+      !_sameMasterDay(originalDue, due) ||
+      (!restoring &&
+          _references(before, const []) != _references(after, const []))) {
+    return false;
+  }
+  if (!_sameDate(originalStart, originalDue)) {
+    return _sameMasterDay(originalStart, start);
+  }
+  // The queued source has equal dates even after a successful repair.
+  // A reverted start can be retried explicitly but cannot confirm a write.
+  if (!hasOccurrenceReferences(before)) return false;
+  final expected = CalendarSchedule.forTask(task, before, deviceZone: null);
+  return due?.toUpperCase() == expected.due?.toUpperCase() &&
+      (start?.toUpperCase() == expected.start ||
+          restoring && _sameMasterDay(originalStart, start));
+}
+
+bool _sameMasterDay(String? original, String? actual) {
+  if (actual == null || !_sameDate(original, actual)) return false;
+  // Legacy bare dates can acquire VALUE=DATE. The lenient reader also
+  // infers DATE from eight digits even if a conflicting type was supplied.
+  final field = parseContentLine(actual)!;
+  return !field.hasRepeatedParameter('VALUE') &&
+      (field.parameter('VALUE') ?? 'DATE').toUpperCase() == 'DATE' &&
+      field.parameter('TZID') == null;
+}
+
+bool _retainsDetails(
+  SourceCalendarParts before,
+  SourceCalendarParts after,
+  Task task,
+) {
   // A start without a deadline can be the only date in the resource. The
   // editable fields already compare all-day repeat starts, which may have
   // advanced since the cached source was read.

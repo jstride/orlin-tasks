@@ -18514,6 +18514,7 @@ Future<void> _compareTaskVersions({
   final serverFiles = ref.read(taskAttachmentsProvider(server));
   final serverSchedule = ref.read(importedTaskScheduleProvider(server));
   final draftSchedule = ref.read(importedTaskScheduleProvider(draft));
+  final repairedStart = ref.read(conflictRepeatStartProvider(server));
   final draftFiles = deleting
       ? const <TaskAttachment>[]
       : ref.read(taskAttachmentsProvider(draft));
@@ -18611,6 +18612,11 @@ Future<void> _compareTaskVersions({
                 ? 'The recovered task may differ in details that aren’t shown '
                       'here, such as extra reminders. Keeping your changes '
                       'will replace the server copy on the next sync.'
+                : repairedStart != null
+                ? 'The server has the same start and due date. Keeping your '
+                      'changes will set the start to '
+                      '${dateTimeFormatter.formatRepeatDate(repairedStart)} '
+                      'and keep the due dates.'
                 : 'Your changes will replace the server copy on the next sync.',
           ),
           if (showFiles && !deleting)

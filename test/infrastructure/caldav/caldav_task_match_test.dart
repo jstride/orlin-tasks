@@ -104,7 +104,7 @@ void main() {
     }
   });
 
-  test('Batch 6E H10 recognises only the expected start repair after a lost rename response', () {
+  test('Batch 6E and Batch 6F verify the H10 start after a rename', () {
     const exclusion = 'EXDATE;VALUE=DATE:20270119\r\n';
     Task series(
       Task task,
@@ -133,8 +133,50 @@ void main() {
 
     final pending = series(draft, 21);
     final repaired = series(server, 20);
+    final reverted = series(server, 21);
     expect(serverHasTaskUpdate(repaired, pending), isTrue);
-    expect(serverHasTaskUpdate(series(server, 21), series(draft, 20)), isFalse);
+    expect(serverHasTaskUpdate(reverted, pending), isFalse);
+    expect(serverHasTaskUpdate(reverted, series(draft, 20)), isFalse);
+    expect(restoresDraftCalendar(reverted, pending), isFalse);
+    DateTime? proposedStart(Task remote) => conflictRepeatStart(
+      remote.copyWith(
+        syncStatus: TaskSyncStatus.syncConflict,
+        conflictDraft: pending,
+      ),
+    );
+    expect(proposedStart(reverted), DateTime.utc(2027, 1, 20));
+    expect(proposedStart(reverted.copyWith(title: 'Other')), isNull);
+    expect(proposedStart(repaired), isNull);
+    expect(proposedStart(series(server, 21, count: 3)), isNull);
+    expect(
+      proposedStart(series(server, 21, exceptions: 'EXDATE;VALUE=DATE:20270120\r\n')),
+      isNull,
+    );
+
+    // Keeping the draft can restore lost files, but must not overwrite
+    // server additions. Only the actual upload must have the repaired date.
+    const file = 'ATTACH:https://example.invalid/file\r\n';
+    final withFile = series(draft, 21, exceptions: exclusion + file);
+    for (final start in [20, 21]) {
+      expect(restoresDraftCalendar(series(server, start), withFile), isTrue);
+      expect(
+        restoresDraftCalendar(series(server, start, exceptions: ''), pending),
+        isTrue,
+      );
+      final modified = series(
+        server,
+        start,
+        exceptions: '${exclusion}X-SERVER:extra\r\n',
+      );
+      expect(restoresDraftCalendar(modified, withFile), isFalse);
+    }
+    final typed = series(draft, 20);
+    final legacy = typed.copyWith(
+      sourceCalendarData: typed.sourceCalendarData!
+          .replaceFirst('DTSTART;VALUE=DATE:', 'DTSTART:')
+          .replaceFirst('DUE;VALUE=DATE:', 'DUE:'),
+    );
+    expect(serverHasTaskUpdate(repaired, legacy), isTrue);
     for (final changed in [
       series(server, 18),
       series(server, 20, exceptions: ''),
@@ -144,6 +186,7 @@ void main() {
         exceptions: '${exclusion}EXDATE;VALUE=DATE:20270121\r\n',
       ),
       series(server, 20, exceptions: '${exclusion}DURATION:P1D\r\n'),
+      series(server, 20, exceptions: '${exclusion}RRULE:FREQ=DAILY;COUNT=2\r\n'),
       series(server, 20, count: 3),
       repaired.copyWith(
         sourceCalendarData: repaired.sourceCalendarData!.replaceFirst(
@@ -151,8 +194,15 @@ void main() {
           'DTSTART;VALUE=DATE-TIME:',
         ),
       ),
+      repaired.copyWith(
+        sourceCalendarData: repaired.sourceCalendarData!.replaceFirst(
+          'DUE;VALUE=DATE:',
+          'DUE;VALUE=DATE-TIME:',
+        ),
+      ),
     ]) {
       expect(serverHasTaskUpdate(changed, pending), isFalse);
+      expect(retainsCalendarExtras(repaired, changed), isFalse);
     }
   });
 

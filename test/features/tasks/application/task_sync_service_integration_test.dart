@@ -892,6 +892,107 @@ void main() {
       );
     }
 
+    for (final (interrupted, stripped) in [
+      (false, false),
+      (true, false),
+      (true, true),
+    ]) {
+      test(
+        'Batch 6F keeps a reverted H10 start in review '
+        '(lost GET: $interrupted, lost sort order: $stripped)',
+        () async {
+          final task = await loadSeries('H10', 21, 2);
+          final remote = fixture.remoteCollection;
+          await harness.taskRepository.updateTask(
+            task.copyWith(
+              title: 'H10 Renamed',
+              syncStatus: TaskSyncStatus.pendingUpdate,
+              clearLastSyncedAt: true,
+            ),
+          );
+          const repaired = 'DTSTART;VALUE=DATE:20270120';
+          const reverted = 'DTSTART;VALUE=DATE:20270121';
+          const sortOrder = 'X-APPLE-SORT-ORDER:42\r\n';
+          late String submitted;
+          harness.server.normalizeUpload = (body) {
+            submitted = body;
+            final stored = body.replaceFirst(repaired, reverted);
+            return stripped ? stored.replaceFirst(sortOrder, '') : stored;
+          };
+          if (interrupted) {
+            harness.server.fail(
+              method: 'GET',
+              path: task.remoteUri!.path,
+              statusCode: 504,
+            );
+          }
+          final result = await harness.syncService.syncAccount(fixture.account);
+          if (interrupted) {
+            expect(
+              (result as Failure<TaskSyncSummary>).error.code,
+              AppErrorCode.serverUnavailable,
+            );
+          } else {
+            final summary = (result as Success<TaskSyncSummary>).value;
+            expect(summary.hasWarnings, isTrue);
+          }
+          expect(submitted, contains(repaired));
+          final accepted = remote.objects.values.single;
+          expect(accepted.calendarData, contains(reverted));
+          if (stripped) expect(accepted.calendarData, isNot(contains(sortOrder)));
+          harness.server.clearFailures();
+          harness.server.normalizeUpload = null;
+
+          final (reopened, service) = harness.restartFromDisk();
+          for (var i = 0; i < 2; i++) {
+            final retry = await service.syncAccount(fixture.account);
+            expect(retry, isA<Success<TaskSyncSummary>>());
+          }
+          final review = _singleTask(await reopened.loadTasks());
+          expect(review.syncStatus, TaskSyncStatus.syncConflict);
+          expect(review.etag, accepted.etag);
+          expect(review.title, 'H10 Renamed');
+          expect(review.conflictDraft?.title, review.title);
+          expect(review.conflictDraft?.etag, task.etag);
+          expect(
+            review.conflictDraft?.sourceCalendarData,
+            task.sourceCalendarData,
+          );
+          expect(remote.objects.values.single, same(accepted));
+
+          if (interrupted) {
+            await reopened.resolveTaskConflict(review, keepLocal: true);
+            await sync(service, 1);
+          } else {
+            remote.putObject(
+              objectName: 'series.ics',
+              calendarData: submitted.replaceFirst(
+                'FREQ=DAILY;COUNT=2',
+                'COUNT=2;FREQ=DAILY',
+              ),
+            );
+          }
+          await sync(service, 0);
+          final saved = _singleTask(await reopened.loadTasks());
+          expect(saved.syncStatus, TaskSyncStatus.synced);
+          expect(saved.conflictDraft, isNull);
+          expect(saved.sourceCalendarData, contains(repaired));
+          expect(saved.sourceCalendarData, contains(sortOrder));
+          expect(
+            saved.sourceCalendarData,
+            contains('EXDATE;VALUE=DATE:20270119'),
+          );
+          expect(saved.etag, remote.objects.values.single.etag);
+          final puts = harness.server.requests.where((r) => r.method == 'PUT');
+          expect(puts.map((r) => r.headers['if-match']), [
+            task.etag,
+            if (interrupted) task.etag,
+            if (interrupted) accepted.etag,
+          ]);
+        },
+      );
+    }
+
     test('H07 cannot move the start onto its exclusion', () async {
       final task = await loadSeries('H07', 20, 3);
       final repo = harness.taskRepository;

@@ -1197,8 +1197,14 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   recurrence dates. Projection and upload use the same start. Reading
   alone leaves the source intact. A rename writes the repair, and a
   completion also excludes the newly completed start if the series
-  continues. A retry checks the expected repair before accepting the
-  server copy. See [H10 and the H07 collision](../TODO/CALDAV-COMPLIANCE.md#batch-6e-editing-the-returned-series).
+  continues. See [H10 and the H07 collision](../TODO/CALDAV-COMPLIANCE.md#batch-6e-editing-the-returned-series).
+- **Verify the saved repeat.** After a timeout the queued draft still
+  contains the original equal dates. Use the writer's expected start
+  when checking the server copy, even if the server kept the old dates.
+  A matching title and visible deadline alone cannot clear review.
+  When the user keeps the draft, check for lost calendar details separately.
+  Restore the original source only if it retains all server details and
+  the server lost data. See [Batch 6F](../TODO/CALDAV-COMPLIANCE.md#batch-6f-verifying-a-repaired-repeat).
 - **Keep the original time basis.** Unrelated edits preserve floating,
   UTC, date-only and named-zone schedules, including a start excluded by
   `EXDATE`. The reader and writer interpret an imported local time in a

@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -38,6 +38,7 @@ Batch 6B checks [time zones and offline travel](#batch-6b-time-zones).
 Batch 6C compares [how clients handle a completed first occurrence](#batch-6c-reminders-comparison).
 Batch 6D checks [which occurrence Reminders completes](#batch-6d-reminders-completion).
 Batch 6E checks [which returned series Orlin can safely edit](#batch-6e-editing-the-returned-series).
+Batch 6F checks [what the server saved after a rename](#batch-6f-verifying-a-repaired-repeat).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -418,8 +419,9 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [Batch 6D](#batch-6d-reminders-completion) confirmed that Reminders
       recorded an excluded deadline as completed on H10.
       [Batch 6E](#batch-6e-editing-the-returned-series) verified that Orlin
-      can finish the returned H10 locally. H07 remains ambiguous, and
-      Reminders still needs a separate compatibility check.
+      can finish the returned H10 locally. [Batch 6F](#batch-6f-verifying-a-repaired-repeat)
+      covers a server reverting the corrected start. H07 remains ambiguous,
+      and Reminders still needs a separate compatibility check.
 
 ### P2 — Cross-client behaviour
 
@@ -969,6 +971,27 @@ cache. Leave the original H07 and H10 tasks on the devices unchanged.
 
 ```powershell
 flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/caldav_task_match_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart --name 'Batch 6D|Batch 6E'
+```
+
+### Batch 6F Verifying a repaired repeat
+
+**R20 local regression tests.** The test server accepts the H10 rename
+but changes the start back to 21 January 2027, the same day as the first
+deadline. Previously Orlin could mark the edit as synced. These tests
+simulate that response without changing the live H10 task.
+
+- [x] Keep both copies in review through a restart and repeated syncs.
+      Cover an immediate verification GET and a GET timeout followed by a
+      conditional retry with the old ETag.
+- [x] In **Compare versions**, explain that **Keep my changes** sets the
+      start to 20 January while retaining the deadlines.
+- [x] Retry an explicit local choice with the reviewed ETag. Restore a
+      missing sort order and check that new server details take precedence.
+- [x] Clear review without writing again if the server later returns the
+      corrected dates, rule and exclusions. Accept reordered rule parts.
+
+```powershell
+flutter test --no-pub test/infrastructure/caldav/caldav_task_match_test.dart test/features/tasks/application/task_sync_service_integration_test.dart test/widget_test.dart --name 'Batch 6F'
 ```
 
 ### Repeat compatibility

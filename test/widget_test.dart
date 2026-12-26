@@ -3254,6 +3254,81 @@ void main() {
     expect(sync.pushCount, 1);
   });
 
+  testWidgets('Batch 6F Compare versions explains a reverted start repair', (
+    tester,
+  ) async {
+    final (:database, :account, :lists) = await twoListCache();
+    final now = DateTime.now();
+    const rule = 'FREQ=DAILY;COUNT=2';
+    String calendar(String summary) =>
+        'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\n'
+        'UID:H10\r\nSUMMARY:$summary\r\n'
+        'DTSTART;VALUE=DATE:20270121\r\nDUE;VALUE=DATE:20270121\r\n'
+        'RRULE:$rule\r\nEXDATE;VALUE=DATE:20270119\r\n'
+        'END:VTODO\r\nEND:VCALENDAR\r\n';
+    final draft = Task(
+      localId: 'h10',
+      accountId: account.accountId,
+      collectionId: lists.first.collectionId,
+      remoteCollectionId: lists.first.collectionId,
+      remoteUri: lists.first.collectionUrl.resolve('h10.ics'),
+      uid: 'H10',
+      etag: '"old"',
+      title: 'H10 Renamed',
+      status: TaskStatus.needsAction,
+      dueAt: DateTime.utc(2027, 1, 21),
+      dueIsDateOnly: true,
+      recurrenceRule: rule,
+      createdAt: now,
+      updatedAt: now,
+      sourceCalendarData: calendar('H10'),
+      sourceTodoIndex: 0,
+      syncStatus: TaskSyncStatus.pendingUpdate,
+    );
+    final server = draft.copyWith(
+      etag: '"new"',
+      sourceCalendarData: calendar(draft.title),
+      syncStatus: TaskSyncStatus.syncConflict,
+      conflictDraft: draft,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDatabaseProvider.overrideWith((ref) async => database),
+          cachedHomeDataProvider(account.accountId).overrideWith(
+            (ref) async => CachedHomeData(collections: lists, tasks: [server]),
+          ),
+        ],
+        child: MaterialApp(
+          theme: OrlinTheme.light,
+          home: HomeScreen(account: account),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sync-glance-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review task'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Compare versions'), findsOneWidget);
+    final explanation = find.textContaining(
+      'The server has the same start and due date.',
+    );
+    expect(explanation, findsOneWidget);
+    final start = AppDateTimeFormatter(
+      const AppDateTimePreferences(),
+      systemDateFormatter: MaterialLocalizations.of(
+        tester.element(find.byType(HomeScreen)),
+      ).formatShortDate,
+    ).formatRepeatDate(DateTime.utc(2027, 1, 20));
+    expect(tester.widget<Text>(explanation).data, contains(start));
+    expect(
+      find.text('Your changes will replace the server copy on the next sync.'),
+      findsNothing,
+    );
+  });
+
   testWidgets('review tasks outside Today and compare both lists for a move', (
     tester,
   ) async {
