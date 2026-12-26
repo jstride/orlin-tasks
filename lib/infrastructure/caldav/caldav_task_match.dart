@@ -48,7 +48,7 @@ bool _matchesUpdate(Task server, Task draft, {required bool checkExtras}) {
       server.dueAt != draft.dueAt ||
       server.dueIsDateOnly != draft.dueIsDateOnly ||
       server.reminderAt != draft.reminderAt ||
-      server.recurrenceRule != draft.recurrenceRule ||
+      !sameRuleParts(server.recurrenceRule, draft.recurrenceRule) ||
       server.repeatStartDate != draft.repeatStartDate ||
       server.priority != draft.priority) {
     return false;
@@ -141,14 +141,16 @@ bool _retainsExtras(
       }
     }
     for (final line in source.properties) {
-      final name = parseContentLine(line)?.name;
-      if (name != null &&
-          (name.startsWith('X-') ||
-              name == 'ATTACH' ||
-              name == 'EXDATE' ||
-              name == 'EXRULE' ||
-              name == 'RDATE' ||
-              (name == 'DURATION' && task.dueAt == null))) {
+      final field = parseContentLine(line);
+      if (field == null) continue;
+      final name = field.name;
+      if (name == 'EXDATE') {
+        yield* _exclusions(field);
+      } else if (name.startsWith('X-') ||
+          name == 'ATTACH' ||
+          name == 'EXRULE' ||
+          name == 'RDATE' ||
+          (name == 'DURATION' && task.dueAt == null)) {
         yield line;
       }
     }
@@ -352,18 +354,35 @@ bool _sameDate(String? left, String? right) {
       a.value == b.value;
 }
 
+// RFC 5545 §3.8.5.1 permits several dates on one EXDATE line. Split only
+// plain, valid all-day exclusions for comparison. Preserve multiplicity,
+// parameters and timed or malformed properties. Never rewrite the source.
+Iterable<String> _exclusions(ICalContentLine field) {
+  const prefix = 'EXDATE;VALUE=DATE:';
+  if (field.withRawValue('').toUpperCase() == prefix) {
+    final days = field.rawValue.split(',');
+    if (days.every(
+      (day) => day.length == 8 && parseCalendarFields(day) != null,
+    )) {
+      return days.map((day) => '$prefix$day');
+    }
+  }
+  return [field.line];
+}
+
 String _references(SourceCalendarParts source, List<String> added) {
-  final lines = <String>[
-    ...added,
-    for (final line in source.properties)
-      if (const {
-        'EXDATE',
-        'EXRULE',
-        'RDATE',
-        'RECURRENCE-ID',
-      }.contains(parseContentLine(line)?.name))
-        line,
-  ]..sort();
+  final lines = [...added];
+  for (final line in source.properties) {
+    final field = parseContentLine(line);
+    if (field == null) continue;
+    switch (field.name) {
+      case 'EXDATE':
+        lines.addAll(_exclusions(field));
+      case 'EXRULE' || 'RDATE' || 'RECURRENCE-ID':
+        lines.add(line);
+    }
+  }
+  lines.sort();
   // Keep each override intact, even if the master changes position.
   return [...lines, ...source.todosBefore, ...source.todosAfter].join('\n');
 }

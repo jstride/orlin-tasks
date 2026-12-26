@@ -8,6 +8,8 @@ import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 
 void main() {
@@ -295,6 +297,106 @@ void main() {
       dueIsDateOnly: true,
       recurrenceRule: 'FREQ=DAILY;COUNT=3',
     );
+
+    test(
+      'H01 a reordered server rule still matches a retry and queued rename',
+      () async {
+        const reordered = 'COUNT=3;FREQ=DAILY';
+        respond = (request) {
+          if (request.method == 'PUT') return http.Response('', 204);
+          return http.Response.bytes(
+            utf8.encode(
+              requests.first.body.replaceFirst('FREQ=DAILY;COUNT=3', reordered),
+            ),
+            200,
+            headers: {'etag': '"stored"'},
+          );
+        };
+        final server = ((await update(renamed)) as Success<Task>).value;
+        expect(server.recurrenceRule, reordered);
+        expect(serverHasTaskUpdate(server, renamed), isTrue);
+        for (final different in [
+          'COUNT=4;FREQ=DAILY',
+          '$reordered;INTERVAL=2',
+          '$reordered;COUNT=3',
+        ]) {
+          expect(
+            serverHasTaskUpdate(
+              server,
+              renamed.copyWith(recurrenceRule: different),
+            ),
+            isFalse,
+          );
+        }
+
+        final pending = renamed.copyWith(
+          sourceCalendarData: server.sourceCalendarData,
+          sourceTodoIndex: server.sourceTodoIndex,
+          title: 'Second rename',
+          etag: server.etag,
+        );
+        respond = (request) =>
+            http.Response('', 204, headers: {'etag': '"new"'});
+        expect(await update(pending), isA<Success<Task>>());
+        final body = requests.last.body;
+        expect(body, contains('SUMMARY:Second rename'));
+        expect(body, contains(dates));
+        expect(body, contains(completed));
+        expect(body, contains('RRULE:FREQ=DAILY;COUNT=3'));
+      },
+    );
+
+    test('H01 grouped all-day exclusions retain history', () async {
+      final pending = advanceExcludedOccurrence(renamed)!;
+      const next = 'EXDATE;VALUE=DATE:20261217';
+      const grouped = 'EXDATE;VALUE=DATE:20261217,20261216';
+      respond = (request) {
+        if (request.method == 'PUT') return http.Response('', 204);
+        final body = requests.first.body;
+        expect(body, contains('$exclusion\r\n'));
+        expect(body, contains('$next\r\n'));
+        return http.Response.bytes(
+          utf8.encode(
+            body.replaceFirst('$exclusion\r\n', '').replaceFirst(next, grouped),
+          ),
+          200,
+          headers: {'etag': '"stored"'},
+        );
+      };
+      final saved = await update(pending);
+      expect(saved, isA<Success<Task>>());
+      final server = (saved as Success<Task>).value;
+      expect(server.dueAt, DateTime.utc(2026, 12, 19));
+      expect(server.sourceCalendarData, contains(completed));
+      expect(server.sourceCalendarData, contains(grouped));
+      expect(serverHasTaskUpdate(server, pending), isTrue);
+      for (final change in [
+        next,
+        exclusion,
+        '$grouped,20261218',
+        '$grouped,20261217',
+        'EXDATE;VALUE=DATE;X-LOCAL=1:20261217,20261216',
+        'EXDATE;VALUE=DATE:20261217,20260230',
+        'EXDATE:20261217T000000Z,20261216T000000Z',
+      ]) {
+        final changed = server.copyWith(
+          sourceCalendarData: server.sourceCalendarData!.replaceFirst(
+            grouped,
+            change,
+          ),
+          sourceTodoIndex: 0,
+        );
+        expect(serverHasTaskUpdate(changed, pending), isFalse, reason: change);
+      }
+      final missing = server.copyWith(
+        sourceCalendarData: server.sourceCalendarData!.replaceFirst(
+          completed,
+          '',
+        ),
+        sourceTodoIndex: 0,
+      );
+      expect(serverHasTaskUpdate(missing, pending), isFalse);
+    });
 
     for (final (label, from, to) in [
       ('unchanged', dates, dates),

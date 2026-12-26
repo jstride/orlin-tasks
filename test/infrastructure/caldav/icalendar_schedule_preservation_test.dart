@@ -332,6 +332,22 @@ void main() {
     expect(server.requests.map((request) => request.method), ['REPORT']);
   });
 
+  test(
+    'Batch 6C a reordered rule preserves an imported gap start on rename',
+    () async {
+      final task = await seed(gapStart, zone: sydney);
+      final pending = task.copyWith(
+        title: 'Renamed',
+        recurrenceRule: 'COUNT=5;FREQ=DAILY',
+      );
+      expect(await save(pending), isA<Success<Task>>());
+      final data = remote.objects.values.single.calendarData;
+      for (final line in gapStart) {
+        expect(data, contains(line));
+      }
+    },
+  );
+
   test('a change cannot move a start in the missing hour', () async {
     final task = await seed(gapStart, zone: sydney);
     final changed = DateTime.utc(2026, 10, 3, 16);

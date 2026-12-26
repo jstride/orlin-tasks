@@ -1174,6 +1174,14 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   exception set even if the first open deadline matches. Moving the
   original start can change the meaning of a completed override. See
   [RFC 5545 §3.8.5.1](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.1).
+  Upload checks and retries compare [rule parts](../lib/infrastructure/caldav/icalendar_rules.dart)
+  regardless of order, preserving the spelling and value of each part,
+  including extensions ([RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10)).
+  [Task matching](../lib/infrastructure/caldav/caldav_task_match.dart)
+  compares plain `EXDATE;VALUE=DATE` lists one date at a time, retaining
+  duplicate counts. Timed exclusions, extra parameters and completed
+  overrides still require an exact match. These comparisons leave the
+  stored calendar data intact.
   Stop after 4,096 steps. Unsupported selectors, ambiguous overrides
   or unsafe schedule changes cannot silently end a series. The checkbox
   reports a failure if it cannot calculate the next occurrence safely.

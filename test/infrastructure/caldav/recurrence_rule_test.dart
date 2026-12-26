@@ -20,6 +20,15 @@ void main() {
   const utc = ':20261217T090000Z';
   const perth = ';TZID=Australia/Perth:20261217T090000';
 
+  test('Batch 6C compares unordered rule parts without dropping details', () {
+    const rule = 'FREQ=DAILY;COUNT=3;X-CLIENT=A=B';
+    expect(sameRuleParts(rule, 'X-CLIENT=A=B;COUNT=3;FREQ=DAILY'), isTrue);
+    expect(sameRuleParts(rule, 'X-CLIENT=A=b;COUNT=3;FREQ=DAILY'), isFalse);
+    for (final extra in ['count=2', 'UNTIL=20261230', 'BROKEN']) {
+      expect(sameRuleParts('$rule;$extra', '$extra;$rule'), isFalse);
+    }
+  });
+
   test('puts FREQ first and keeps unrelated parts in original order', () {
     const rule =
         r'X-CLIENT=MiX\,A=B;BYDAY=MO,TH;freq=weekly;INTERVAL=2;WKST=SU';

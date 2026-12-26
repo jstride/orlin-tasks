@@ -438,6 +438,39 @@ ICalDateLine? parseDateLine(String line) {
   return ICalDateLine(kind: kind, value: value, tzid: tzid);
 }
 
+/// Servers can reorder RRULE parts (RFC 5545 §3.3.10). Compare every
+/// original part, including extensions. Ambiguous duplicate keys must
+/// never become equivalent just because they were reordered.
+bool sameRuleParts(String? left, String? right) {
+  if (left == right) return true;
+  if (left == null || right == null || left.length != right.length) {
+    return false;
+  }
+  final a = _ruleParts(left);
+  final b = _ruleParts(right);
+  return a != null &&
+      b != null &&
+      a.length == b.length &&
+      a.keys.every((name) => a[name] == b[name]);
+}
+
+Map<String, String>? _ruleParts(String rule) {
+  final parts = <String, String>{};
+  final syntax = RegExp(r'^([A-Za-z0-9-]+)=[^\x00-\x1F\x7F]+$');
+  for (final part in rule.split(';')) {
+    final match = syntax.firstMatch(part);
+    if (match == null) return null;
+    final name = match[1]!.toUpperCase();
+    if (parts.containsKey(name)) return null;
+    parts[name] = part;
+  }
+  if (!parts.containsKey('FREQ') ||
+      (parts.containsKey('UNTIL') && parts.containsKey('COUNT'))) {
+    return null;
+  }
+  return parts;
+}
+
 /// Normalize a RECUR value for the actual DTSTART (RFC 5545 §3.3.10 and
 /// verified erratum 4414). Preserve the order and spelling of unrelated parts.
 ///
@@ -459,21 +492,9 @@ String normalizeRuleUntil(
   };
   const clockParts = {'BYHOUR': 23, 'BYMINUTE': 59, 'BYSECOND': 60};
   const invalid = FormatException('Invalid recurrence rule.');
-  final parts = <String, String>{};
-  final syntax = RegExp(r'^([A-Za-z0-9-]+)=[^\x00-\x1F\x7F]+$');
-  for (final part in rule.split(';')) {
-    final match = syntax.firstMatch(part);
-    if (match == null) throw invalid;
-    final name = match[1]!.toUpperCase();
-    if (parts.containsKey(name)) throw invalid;
-    parts[name] = part;
-  }
-
-  final frequency = parts.remove('FREQ')?.substring(5).toUpperCase();
-  if (!frequencies.contains(frequency) ||
-      (parts.containsKey('UNTIL') && parts.containsKey('COUNT'))) {
-    throw invalid;
-  }
+  final parts = _ruleParts(rule) ?? (throw invalid);
+  final frequency = parts.remove('FREQ')!.substring(5).toUpperCase();
+  if (!frequencies.contains(frequency)) throw invalid;
   if (kind == ICalDateKind.date) {
     parts.removeWhere((name, _) => clockParts.containsKey(name));
   }

@@ -413,6 +413,101 @@ void main() {
   );
 
   test(
+    'H01 renames a Betterbird series and completes just the two remaining days',
+    () async {
+      final fixture = await demoAccount();
+      final remote = fixture.remoteCollection;
+      const dates =
+          'DTSTART;VALUE=DATE:20261224\r\nDUE;VALUE=DATE:20261225\r\n';
+      const override =
+          'BEGIN:VTODO\r\nUID:series\r\nSUMMARY:H01\r\n'
+          'RECURRENCE-ID;VALUE=DATE:20261224\r\n$dates'
+          'STATUS:COMPLETED\r\nCOMPLETED:20261225T050000Z\r\nEND:VTODO\r\n';
+      const reordered = 'COUNT=3;FREQ=DAILY';
+      remote.addTask(
+        objectName: 'series.ics',
+        calendarData:
+            'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n$override'
+            'BEGIN:VTODO\r\nUID:series\r\nSUMMARY:H01\r\n'
+            'STATUS:NEEDS-ACTION\r\n$dates'
+            'RRULE:FREQ=DAILY;COUNT=3\r\nEXDATE;VALUE=DATE:20261224\r\n'
+            'END:VTODO\r\nEND:VCALENDAR\r\n',
+      );
+
+      Future<void> sync(TaskSyncService service, int pushes) async {
+        final result = await service.syncAccount(fixture.account);
+        final summary = (result as Success<TaskSyncSummary>).value;
+        expect(summary.hasWarnings, isFalse);
+        expect(summary.pushedChanges, pushes);
+      }
+
+      void checkMaster(int exclusions) {
+        final data = remote.objects['series.ics']!.calendarData;
+        expect(data, contains(override));
+        final master = data.split(override).last;
+        expect(master, contains('SUMMARY:H01 Renamed\r\n'));
+        expect(master, contains('DTSTART;VALUE=DATE:20261224\r\n'));
+        expect(master, contains('DUE;VALUE=DATE:20261225\r\n'));
+        expect(master, contains('RRULE:$reordered\r\n'));
+        expect(master, contains('EXDATE;VALUE=DATE:20261224\r\n'));
+        expect('EXDATE;'.allMatches(master), hasLength(exclusions));
+        if (exclusions == 2) {
+          expect(master, contains('EXDATE;VALUE=DATE:20261225\r\n'));
+        }
+      }
+
+      await sync(harness.syncService, 0);
+      final repo = harness.taskRepository;
+      final task = _singleTask(await repo.loadTasks());
+      expect(task.dueAt, DateTime.utc(2026, 12, 26));
+      await repo.updateTask(
+        task.copyWith(
+          title: 'H01 Renamed',
+          syncStatus: TaskSyncStatus.pendingUpdate,
+          clearLastSyncedAt: true,
+        ),
+      );
+      // A normalised PUT omits the ETag, forcing verification by GET.
+      harness.server.normalizeUpload = (body) =>
+          body.replaceFirst('FREQ=DAILY;COUNT=3', reordered);
+      await sync(harness.syncService, 1);
+      await sync(harness.syncService, 0);
+      checkMaster(1);
+      final (reopened, service) = harness.restartFromDisk();
+      var series = _singleTask(await reopened.loadTasks());
+      expect(series.title, 'H01 Renamed');
+      expect(series.sourceTodoIndex, 1);
+      expect(series.recurrenceRule, reordered);
+
+      // The 25th stays in the override. The 26th gets one history resource
+      // and the 27th finishes the series in place.
+      for (final day in [26, 27]) {
+        expect(series.isCompleted, isFalse);
+        expect(series.dueAt, DateTime.utc(2026, 12, day));
+        final result = await setTaskCompletion(
+          reopened,
+          series,
+          completed: true,
+          now: DateTime.utc(2026, 12, day, 9),
+        );
+        expect(result, isA<Success<Task>>());
+        await sync(service, day == 26 ? 2 : 1);
+        await sync(service, 0);
+        final tasks = (await reopened.loadTasks() as Success<List<Task>>).value;
+        expect(tasks, hasLength(2));
+        series = tasks.singleWhere((t) => t.uid == 'series');
+        expect(series.dueAt, DateTime.utc(2026, 12, 27));
+        expect(series.isCompleted, day == 27);
+        final history = tasks.singleWhere((t) => t.uid != 'series');
+        expect(history.isCompleted, isTrue);
+        expect(history.dueAt, DateTime.utc(2026, 12, 26));
+        expect(remote.objects, hasLength(2));
+        checkMaster(2);
+      }
+    },
+  );
+
+  test(
     'D02 a competing rename cannot silently move the series anchor',
     () async {
       final fixture = await demoAccount();

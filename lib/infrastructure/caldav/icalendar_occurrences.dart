@@ -93,7 +93,7 @@ Task calendarMasterForWrite(
 bool _sameSchedule(Task task, Task other) =>
     task.dueIsDateOnly == other.dueIsDateOnly &&
     task.dueAt == other.dueAt &&
-    task.recurrenceRule == other.recurrenceRule &&
+    sameRuleParts(task.recurrenceRule, other.recurrenceRule) &&
     task.repeatStartDate == other.repeatStartDate &&
     task.pendingRepeatStart == other.pendingRepeatStart &&
     task.reminderAt == other.reminderAt &&

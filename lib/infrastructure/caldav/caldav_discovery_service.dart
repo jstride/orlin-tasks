@@ -324,19 +324,10 @@ bool _sameEditableFields(Task left, Task right) =>
     left.dueAt == right.dueAt &&
     left.dueIsDateOnly == right.dueIsDateOnly &&
     left.reminderAt == right.reminderAt &&
-    _sameRuleParts(left.recurrenceRule, right.recurrenceRule) &&
+    sameRuleParts(left.recurrenceRule, right.recurrenceRule) &&
     left.repeatStartDate == right.repeatStartDate &&
     left.priority == right.priority &&
     left.completedAt == right.completedAt;
-
-// Servers can reorder rule parts during PUT. Compare every part (including
-// unknown extensions) before accepting the newly fetched validator.
-bool _sameRuleParts(String? left, String? right) {
-  if (left == right) return true;
-  if (left == null || right == null) return false;
-  String ordered(String rule) => (rule.split(';')..sort()).join(';');
-  return ordered(left) == ordered(right);
-}
 
 List<Task> _parseCalDavTasksFromCalendarQuery(_CalDavTaskParseRequest request) {
   final collectionUrl = Uri.parse(request.collectionUrl);

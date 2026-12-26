@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -486,6 +488,70 @@ END:VTODO''', resource: 'completed.ics');
       expect(history.body, isNot(contains('RRULE:')));
     },
   );
+
+  group('Batch 6C Reminders comparison', () {
+    // Betterbird imports one file. CalDAV stores one resource per UID,
+    // including any completed override alongside its master.
+    final fixture = File('test/fixtures/phase6c-recurrence.ics')
+        .readAsStringSync();
+    final components = RegExp(r'BEGIN:VTODO\n.*?\nEND:VTODO', dotAll: true)
+        .allMatches(unfoldContentLines(fixture).join('\n'))
+        .map((match) => match[0]!);
+    for (final (id, excluded, completed) in [
+      ('H06', true, true),
+      ('H07', true, false),
+      ('H08', false, true),
+      ('H09', false, false),
+    ]) {
+      test(
+        '$id keeps the first open deadline through a rename and two syncs',
+        () async {
+          final uid = 'phase6c-${id.toLowerCase()}@orlin.invalid';
+          final series = components
+              .where((todo) => todo.contains('UID:$uid\n'))
+              .toList();
+          expect(series, hasLength(completed ? 2 : 1));
+          final control = !excluded && !completed;
+          void check(Task task) {
+            expect(task.uid, uid);
+            expect(task.isCompleted, isFalse);
+            expect(task.dueIsDateOnly, isTrue);
+            expect(task.dueAt, DateTime.utc(2027, 1, 21));
+            expect(task.recurrenceRule, 'FREQ=DAILY;COUNT=${control ? 2 : 3}');
+          }
+
+          void renamed(Task task) {
+            check(task);
+            expect(task.title, 'Edited');
+          }
+
+          final (:task, :body) = await _editTitle(
+            series.join('\n'),
+            checkSaved: renamed,
+            checkReloaded: renamed,
+          );
+          check(task);
+          expect(task.title, startsWith('$id '));
+          final master = SourceCalendarParts.parse(body).properties;
+          expect(
+            master,
+            contains('DTSTART;VALUE=DATE:${control ? 20270120 : 20270119}'),
+          );
+          expect(
+            master,
+            contains('DUE;VALUE=DATE:${control ? 20270121 : 20270120}'),
+          );
+          expect('EXDATE;'.allMatches(body), hasLength(excluded ? 1 : 0));
+          if (excluded) expect(master, contains('EXDATE;VALUE=DATE:20270119'));
+          expect(
+            'RECURRENCE-ID;'.allMatches(body),
+            hasLength(completed ? 1 : 0),
+          );
+          if (completed) expect(body, contains(series.last));
+        },
+      );
+    }
+  });
 
   group('D02 Betterbird title-only sync', () {
     const schedule = '''DTSTART;VALUE=DATE:20261216

@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -35,6 +35,7 @@ Batch 5C covers R17 and Batch 5D covers zone selection and local alarm
 checks for R18. [Test these together](#phase-5-device-checks).
 Batch 6A revisits D02 and D05 with [two focused checks](#batch-6a-recurring-tasks).
 Batch 6B checks [time zones and offline travel](#batch-6b-time-zones).
+Batch 6C compares [how clients handle a completed first occurrence](#batch-6c-reminders-comparison).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -403,7 +404,11 @@ is valid. RFC links here explain the relevant data model or recommendation.
       and [sync retries](../test/features/tasks/application/task_sync_service_integration_test.dart).
       The [device checks](#repeat-compatibility) confirmed the count limit
       and weekly, monthly and yearly advances. [Batch 6A](#batch-6a-recurring-tasks)
-      covers D02 and D05 locally. Cross-client verification remains open.
+      covers D02 and D05 locally. [Batch 6C](#batch-6c-reminders-comparison)
+      verifies H01 locally. Orlin and Betterbird agreed on all four first
+      open deadlines. Investigate why Reminders showed the original deadline
+      for H06–H08 and whether this affects completion. Preserve the original
+      series and its history.
 
 ### P2 — Cross-client behaviour
 
@@ -787,6 +792,65 @@ Run the focused tests from the repository root with the Flutter SDK.
 ```powershell
 flutter test test/infrastructure/caldav/device_time_zone_test.dart test/infrastructure/caldav/windows_time_zones_test.dart test/infrastructure/caldav/time_zone_fixture_test.dart
 flutter test test/infrastructure/local_database/caldav_description_repair_test.dart test/app/startup/device_time_zone_refresh_test.dart test/app/settings/date_time_preferences_test.dart test/features/tasks/application/caldav_account_isolation_test.dart
+```
+
+### Batch 6C Reminders comparison
+
+**26 December 2026.** After Betterbird completed H01's first occurrence,
+Reminders showed the renamed task due one day earlier than the first open
+deadline in Orlin and Betterbird. Keep [H01](#batch-6a-recurring-tasks)
+intact. Moving the original start would break the link to its history.
+
+- [x] Replay H01 against a [local CalDAV server](../test/features/tasks/application/task_sync_service_integration_test.dart).
+      Rename, sync twice and restart from disk. Only 26 and 27 December
+      remain open. Completing both days preserves the original completed
+      occurrence under the same UID and ends the series after three dates.
+- [x] [Check upload verification and retries](../test/infrastructure/caldav/caldav_etag_test.dart)
+      when a server reorders rule parts or groups all-day exclusions on
+      one line. A different count, lost override or extra exclusion still
+      needs review.
+- [x] [Check all four examples](../test/infrastructure/caldav/icalendar_component_preservation_test.dart)
+      before and after a rename and two syncs in Orlin.
+- [x] Compare the four dates in Orlin and iOS Reminders. All four titles
+      were visible and marked as daily repeats on 26 December 2026.
+- [x] Check the earliest open **Due** date for each title in Betterbird
+      under **Incomplete Tasks**. On 26 December 2026, all four showed
+      **Start** 20 January 2027 and **Due** 21 January 2027, both all-day.
+
+Import [phase6c-recurrence.ics](../test/fixtures/phase6c-recurrence.ics)
+**once** into a disposable CalDAV list through Betterbird. Stay online,
+sync Orlin twice and wait for Reminders to receive the import. Leave all
+four tasks unedited and unchecked. In Betterbird use **Incomplete Tasks**
+and compare the earliest **Due** date for each title. If a title is
+missing, check **All** for future or completed rows.
+
+| Task | Original fixture | Expected first open deadline | Orlin | Betterbird | iOS Reminders |
+| --- | --- | --- | --- | --- | --- |
+| H06 Both | Exclusion and completed override | 21 January 2027 | 21 January | 21 January | 20 January |
+| H07 Exclusion only | Exclusion | 21 January 2027 | 21 January | 21 January | 20 January |
+| H08 Override only | Completed override | 21 January 2027 | 21 January | 21 January | 20 January |
+| H09 Control | Two open dates and no history | 21 January 2027 | 21 January | 21 January | 21 January |
+
+H06–H08 start on 19 January and have three daily deadlines from 20 January.
+The exception refers to the **19 January start**. H09 starts on 20 January.
+All four should have 21 and 22 January left. If a client still shows
+20 January, first check the synced `EXDATE` and `RECURRENCE-ID` against the
+fixture. An importer can change the data before another client reads it.
+
+H07 reproduced the difference with an exclusion alone. In all four cases,
+Reminders displayed the original series deadline. The screenshot does
+not establish how Reminders would handle completion or which client
+changed the data during import.
+
+The synced H08 contained both an exclusion and a completed override for
+19 January, just like H06. This import cannot isolate the effect of an
+override alone. The [original fixture](../test/fixtures/phase6c-recurrence.ics)
+still covers that case in automated tests.
+
+Run the nine focused tests from the repository root.
+
+```powershell
+flutter test --no-pub test/infrastructure/caldav/caldav_etag_test.dart test/infrastructure/caldav/icalendar_component_preservation_test.dart test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/recurrence_rule_test.dart test/infrastructure/caldav/icalendar_schedule_preservation_test.dart --name 'H01|Batch 6C'
 ```
 
 ### Repeat compatibility

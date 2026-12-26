@@ -137,7 +137,9 @@ class CalendarSchedule {
                   task.dueIsDateOnly,
                   source,
                   unchanged:
-                      !advancing && retained != null && rule == sourceRule,
+                      !advancing &&
+                      retained != null &&
+                      sameRuleParts(rule, sourceRule),
                 ) ||
                 _excludesStart(
                   prior,
