@@ -156,7 +156,8 @@ and colons in usernames before sending a request. Passwords retain spaces,
 Unicode and colons. Orlin keeps its existing [Basic](https://www.rfc-editor.org/rfc/rfc7617.html#section-2)
 request over HTTPS. A 401 with a supported [Digest challenge](https://www.rfc-editor.org/rfc/rfc7616.html#section-3.4)
 allows one further attempt at the same URL with the original method, body
-bytes and conditional headers. Both attempts share the request deadline.
+bytes and conditional headers. All attempts share the request deadline,
+including any retry of the initial read after a disconnect.
 Prefer SHA-2 and support MD5 for legacy servers. Nonce counts are scoped to
 the session. Never use a challenge to choose another destination.
 
@@ -784,11 +785,14 @@ recreate a deleted task.
   request is in flight, so a timeout or restart cannot release it.
 - A multi-status response without a storage error leaves a single-task
   PUT or MOVE queued for normal retry. DELETE waits for manual retry.
-- The CalDAV request itself establishes server availability. A 60-second
-  deadline covers response headers and body. HTTP 408, 429, other 5xx and
-  transport failures stop the pass and leave work queued for a later sync.
-  There is no third-party connectivity probe or immediate replay of a
-  timed-out write.
+- The CalDAV request itself establishes server availability without a
+  third-party probe. One 60-second deadline covers all attempts, response
+  headers and body. If the initial PROPFIND or REPORT loses its connection
+  before headers arrive, Orlin retries that read once. This can recover
+  when an idle connection closes between startup and manual sync. The
+  retry excludes cancellations, Digest responses, interrupted bodies,
+  HTTP errors and writes. HTTP 408, 429, 5xx and unresolved transport
+  failures stop the account pass and leave work queued for a later sync.
 - A missing list is **never deleted automatically**. If no known list remains,
   the IDs disagree with the URLs or any check fails, sync keeps the previous
   snapshot. Otherwise an authenticated, same-origin depth-zero PROPFIND must

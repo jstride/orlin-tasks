@@ -90,6 +90,140 @@ void main() {
       );
 
   const collectionType = '<d:resourcetype><d:collection/></d:resourcetype>';
+  test('retries a disconnected PROPFIND after a successful sync read', () async {
+    respond = (request) {
+      if (requests.length == 2) {
+        throw http.ClientException('Connection closed', request.url);
+      }
+      if (request.url == server) {
+        return properties(
+          '/dav/',
+          '<c:calendar-home-set><d:href>/home/</d:href></c:calendar-home-set>',
+        );
+      }
+      return properties(
+        '/home/tasks/',
+        '<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>',
+      );
+    };
+    expect((await isGone(list) as Success<bool>).value, isFalse);
+    expect(
+      await discover(null),
+      isA<Success<CalDavTaskCollectionDiscoveryResult>>(),
+    );
+    expect(requests.map((r) => r.url.path), [
+      '/home/tasks/',
+      '/dav/',
+      '/dav/',
+      '/home/',
+    ]);
+    expect(requests[2].method, 'PROPFIND');
+    expect(requests[2].followRedirects, isFalse);
+    expect(requests[2].headers, requests[1].headers);
+    expect(requests[2].bodyBytes, requests[1].bodyBytes);
+  });
+
+  test('retries a disconnected REPORT once and reads the tasks', () async {
+    respond = (request) {
+      if (requests.length == 1) throw http.ClientException('Connection reset');
+      return properties('/home/tasks/item.ics', '''
+<d:getetag>"v1"</d:getetag><c:calendar-data>BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:item
+SUMMARY:Imported task
+END:VTODO
+END:VCALENDAR</c:calendar-data>''');
+    };
+    final result = await load(list) as Success<List<Task>>;
+    expect(result.value.single.title, 'Imported task');
+    expect(requests.map((r) => r.method), ['REPORT', 'REPORT']);
+    expect(requests.last.bodyBytes, requests.first.bodyBytes);
+  });
+
+  test(
+    'limits transport retries to one read and never repeats a PUT',
+    () async {
+      respond = (_) => throw http.ClientException('Disconnected');
+      final result =
+          await discover(null) as Failure<CalDavTaskCollectionDiscoveryResult>;
+      expect(result.error.code, AppErrorCode.serverUnavailable);
+      expect(await create(list), isA<Failure<Task>>());
+      expect(requests.map((r) => r.method), ['PROPFIND', 'PROPFIND', 'PUT']);
+    },
+  );
+
+  test('does not retry cancellation or an interrupted response body', () async {
+    respond = (request) => throw http.RequestAbortedException(request.url);
+    expect(await isGone(list), isA<Failure<bool>>());
+    expect(requests, hasLength(1));
+    var attempts = 0;
+    service = HttpCalDavDiscoveryService(
+      client: MockClient.streaming((request, _) async {
+        attempts++;
+        return http.StreamedResponse(
+          Stream<List<int>>.error(http.ClientException('Disconnected')),
+          207,
+        );
+      }),
+    );
+    expect(await load(list), isA<Failure<List<Task>>>());
+    expect(attempts, 1);
+  });
+
+  testWidgets('a disconnect after timeout cannot start another read', (
+    tester,
+  ) async {
+    final response = Completer<http.StreamedResponse>();
+    var attempts = 0;
+    service = HttpCalDavDiscoveryService(
+      requestTimeout: const Duration(milliseconds: 40),
+      client: MockClient.streaming((request, _) async {
+        attempts++;
+        return response.future;
+      }),
+    );
+    final result = load(list);
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(
+      (await result as Failure<List<Task>>).error.cause,
+      isA<TimeoutException>(),
+    );
+    response.completeError(http.ClientException('Late disconnect'));
+    await tester.pump();
+    expect(attempts, 1);
+  });
+
+  testWidgets('read retry shares the original deadline and abort signal', (
+    tester,
+  ) async {
+    final attempts = <Completer<http.StreamedResponse>>[];
+    final signals = <Future<void>?>[];
+    service = HttpCalDavDiscoveryService(
+      requestTimeout: const Duration(milliseconds: 40),
+      client: MockClient.streaming((request, _) async {
+        signals.add((request as http.Abortable).abortTrigger);
+        final response = Completer<http.StreamedResponse>();
+        attempts.add(response);
+        return response.future;
+      }),
+    );
+    final result = load(list);
+    await tester.pump(const Duration(milliseconds: 30));
+    attempts.single.completeError(http.ClientException('Disconnected'));
+    await tester.pump();
+    expect(attempts, hasLength(2));
+    expect(signals.last, same(signals.first));
+    await tester.pump(const Duration(milliseconds: 10));
+    expect(
+      (await result as Failure<List<Task>>).error.cause,
+      isA<TimeoutException>(),
+    );
+    attempts.last.completeError(http.ClientException('Late disconnect'));
+    await tester.pump();
+    expect(attempts, hasLength(2));
+  });
+
   test('verifies a list with an authenticated depth-zero PROPFIND', () async {
     respond = (_) => properties('/home/tasks/', collectionType);
     expect((await isGone(list) as Success<bool>).value, isFalse);

@@ -126,6 +126,7 @@ void main() {
         AppErrorCode.serverUnavailable,
       );
       final logs = records.map((record) => record.message).join('\n');
+      expect(logs, contains('PROPFIND retrying read before headers'));
       expect(logs, contains(RegExp(r'PROPFIND failed .*duration=\d+ms')));
       expect(logs, isNot(contains('private-')));
       expect(records.map((record) => record.error), everyElement(isNull));

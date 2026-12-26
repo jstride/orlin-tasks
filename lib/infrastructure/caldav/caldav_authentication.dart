@@ -14,7 +14,7 @@ class _CalDavAuthentication {
     http.Request request,
     Completer<void> abort,
   ) async {
-    Future<http.Response> attempt(String authorization) {
+    Future<http.StreamedResponse> attempt(String authorization) {
       // A sent request is finalised. Rebuild from the original bytes and
       // conditional headers, never from a response, redirect or domain hint.
       final outgoing =
@@ -27,12 +27,29 @@ class _CalDavAuthentication {
             ..headers.addAll(request.headers)
             ..headers['authorization'] = authorization
             ..bodyBytes = request.bodyBytes;
-      return client.send(outgoing).then(http.Response.fromStream);
+      return client.send(outgoing);
     }
 
     final basic = base64Encode(utf8.encode('$_username:$_password'));
-    final response = await attempt('Basic $basic');
-    // Only a definitive 401 can authorise one more attempt. A late 401
+    // A pooled connection can close between two syncs. Retry only the
+    // initial discovery/query read, before headers, under the same deadline.
+    late http.StreamedResponse initial;
+    try {
+      initial = await attempt('Basic $basic');
+    } on http.ClientException catch (error) {
+      if (abort.isCompleted ||
+          error is http.RequestAbortedException ||
+          (request.method != 'PROPFIND' && request.method != 'REPORT')) {
+        rethrow;
+      }
+      HttpCalDavDiscoveryService._log.info(
+        'Remote CalDAV ${request.method} retrying read before headers '
+        'type=${error.runtimeType}',
+      );
+      initial = await attempt('Basic $basic');
+    }
+    final response = await http.Response.fromStream(initial);
+    // Only a definitive 401 can authorise a Digest attempt. A late 401
     // after timeout must not send a second write, even on a non-aborting client.
     if (response.statusCode != 401 || abort.isCompleted) return response;
     final offer = _selectDigest(response.headers['www-authenticate']);
@@ -40,7 +57,8 @@ class _CalDavAuthentication {
 
     final key = (offer.realm, offer.nonce);
     final count = _counts[key] = (_counts[key] ?? 0) + 1;
-    return attempt(offer.authorization(request, _username, _password, count));
+    final digest = offer.authorization(request, _username, _password, count);
+    return http.Response.fromStream(await attempt(digest));
   }
 }
 

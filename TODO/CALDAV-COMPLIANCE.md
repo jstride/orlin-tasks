@@ -359,6 +359,12 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [CalDAV §5.3.2.1](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.2.1).
       [Transport tests][request] cover HTTP 408, 429, transient
       5xx responses, insufficient storage (C20) and stalled requests.
+      A disconnect before the first PROPFIND or REPORT response headers
+      allows one retry within the original deadline. Transport failures
+      never trigger an immediate replay of a write.
+      On 26 December 2026, two Windows launches followed by **Sync now**
+      completed across all three accounts with zero warnings. Neither run
+      needed a retry. The transport tests cover the disconnect itself.
 - [x] **R13 — Keep delete intent through retries.** [Sync tests][sync]
       cover HTTP 405, 507 and 202 across restart and manual retry, including
       server edits that require review. The original conditional DELETE

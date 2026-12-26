@@ -47,6 +47,19 @@ void main() {
     );
   });
 
+  test(
+    'a disconnected Digest exchange never restarts authentication',
+    () async {
+      respond = (_) => requests.length == 1
+          ? challenge(digest)
+          : throw http.ClientException('Connection closed');
+      final result = await validate() as Failure<CalDavDiscoveryResult>;
+      expect(result.error.code, AppErrorCode.serverUnavailable);
+      expect(requests, hasLength(2));
+      expect(requests.last.headers['authorization'], startsWith('Digest '));
+    },
+  );
+
   test('rejects unsafe credentials before setup, trimming or HTTP', () async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
