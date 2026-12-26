@@ -233,12 +233,12 @@ _Times? _recoverTimes(
     final hasExclusions = siblings || fields.any((f) => f.name == 'EXDATE');
     var newDue = due as String?;
     if (zoned || floatingTime || missingDue || missingAlarm) {
-      // The displayed occurrence can be later than the source DUE even
-      // before a completion is queued. Keep the usual path for older rows
-      // that still contain the unprojected master.
-      if (hasExclusions &&
-          floatingDue &&
+      // A queued start can come from RDATE even with no exclusions.
+      // Check it against the series and recalculate the projected deadline.
+      // Keep the usual path for rows still showing the original master.
+      if (floatingDue &&
           floating(start) &&
+          (hasExclusions || fields.any((f) => f.name == 'RDATE')) &&
           newDue != null &&
           row['due_is_date_only'] != 1 &&
           row['recurrence_rule'] != null &&

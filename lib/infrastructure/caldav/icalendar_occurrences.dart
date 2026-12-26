@@ -7,6 +7,19 @@ import 'package:orlin_tasks/infrastructure/caldav/icalendar_task_status.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+/// Only direct VTODO properties count. VTIMEZONE can contain its own RDATEs.
+bool hasOccurrenceReferences(SourceCalendarParts source) =>
+    source.todosBefore.isNotEmpty ||
+    source.todosAfter.isNotEmpty ||
+    source.properties.any(
+      (line) => const {
+        'RECURRENCE-ID',
+        'EXDATE',
+        'RDATE',
+        'EXRULE',
+      }.contains(parseContentLine(line)?.name),
+    );
+
 /// Show the first unexcluded occurrence without altering the source or RRULE.
 /// Only project an exact master schedule, never an already projected row or
 /// an offline edit that has a different schedule.
@@ -98,7 +111,13 @@ Task calendarMasterForWrite(
   );
   if (view == null) {
     if (task.pendingRepeatStart != null &&
-        _exceptionMarker.hasMatch(task.sourceCalendarData ?? '')) {
+        _exceptionMarker.hasMatch(task.sourceCalendarData ?? '') &&
+        hasOccurrenceReferences(
+          SourceCalendarParts.parse(
+            task.sourceCalendarData,
+            todoIndex: task.sourceTodoIndex,
+          ),
+        )) {
       throw _unsupported;
     }
     return task;
@@ -153,11 +172,12 @@ bool _sameSchedule(Task task, Task other) =>
         other.completedAt?.copyWith(millisecond: 0, microsecond: 0);
 
 const _unsupported = FormatException('Unsupported recurrence exceptions.');
+const _maxSteps = 4096;
 
 // Most cached tasks have no exceptions. Also allow the start of a folded
 // property name through this inexpensive check before parsing the resource.
 final _exceptionMarker = RegExp(
-  r'^(?:EXDATE|RECURRENCE-ID|[ER][A-Z-]*\r?\n[ \t])',
+  r'^(?:EXDATE|RDATE|RECURRENCE-ID|[ER][A-Z-]*\r?\n[ \t])',
   multiLine: true,
   caseSensitive: false,
 );
@@ -183,10 +203,16 @@ _Projection? _projection(
       todoIndex: task.sourceTodoIndex,
     );
     final skipped = <DateTime>{};
+    final additions = <DateTime>{};
     // Use the source's time basis, even when checking an edited draft.
     final clock = _OccurrenceClock.forSeries(source, localTimeZoneId);
     if (floatingOnly && clock.kind != ICalDateKind.floating) return null;
-    final fields = _fields(source.properties, excluded: skipped, clock: clock);
+    final fields = _fields(
+      source.properties,
+      excluded: skipped,
+      added: additions,
+      clock: clock,
+    );
     if (fields['UID']?.value != task.uid ||
         fields.containsKey('RECURRENCE-ID')) {
       return null;
@@ -208,6 +234,14 @@ _Projection? _projection(
     final firstInstant = clock.instant(first);
     final due = clock.instant(dueFields);
     if (!due.isAfter(firstInstant)) return null;
+    // Validate every addition before allowing even the first completion.
+    // DTSTART must remain the first start, including across clock changes.
+    final span = due.difference(firstInstant);
+    for (final date in additions) {
+      if (date.isBefore(first) || clock.instant(date).add(span).year > 9999) {
+        return null;
+      }
+    }
     if (!clock.isDate) {
       for (final part in rule.toUpperCase().split(';')) {
         if (!part.startsWith('UNTIL=')) continue;
@@ -235,7 +269,7 @@ _Projection? _projection(
         skipped.add(id);
       }
     }
-    if (skipped.isEmpty) return null;
+    if (skipped.isEmpty && additions.isEmpty) return null;
     final trigger = source.reminderTriggerLine;
     DateTime? Function(Duration shift) reminderAt = (_) => null;
     if (trigger != null) {
@@ -284,6 +318,7 @@ _Projection? _projection(
       master,
       first,
       clock,
+      additions.toList()..sort(),
       skipped,
       completed,
       reminderAt,
@@ -382,12 +417,59 @@ _dailyDates(SourceCalendarParts source, String uid) {
   );
 }
 
-// Both EXDATE and RECURRENCE-ID identify starts. Consume each RRULE step
-// once, even when the server uses both forms for the same occurrence.
+// Merge sorted RDATEs with the rule in calendar order. Only a rule start
+// can advance its cursor or consume COUNT. A start in both sets occurs once.
+Iterable<DateTime> _occurrenceStarts(
+  DateTime first,
+  String rule,
+  _OccurrenceClock clock,
+  List<DateTime> additions,
+) sync* {
+  var index = 0;
+  var steps = 0;
+  ({DateTime start, String rule})? occurrence = (start: first, rule: rule);
+  while (occurrence != null || index < additions.length) {
+    // Bound expansion even for stale pending starts or large exclusion sets.
+    if (++steps > _maxSteps) throw _unsupported;
+    if (occurrence == null ||
+        index < additions.length &&
+            additions[index].isBefore(occurrence.start)) {
+      yield additions[index++];
+      continue;
+    }
+    if (index < additions.length && additions[index] == occurrence.start) {
+      index++;
+    }
+    yield occurrence.start;
+
+    // Nonexistent local starts do not use up COUNT (RFC 5545 §3.3.10).
+    // Keep the old rule while crossing a gap. The provisional offset is
+    // only used for a UTC UNTIL, never for a displayed occurrence.
+    var cursor = occurrence.start;
+    final currentRule = occurrence.rule;
+    while (true) {
+      final next = nextRecurrence(
+        start: cursor,
+        rule: currentRule,
+        toUtc: (wall) => clock.zone == null
+            ? wall
+            : importedCalendarInstant(clock.zone!, wall),
+      );
+      if (next == null || clock.tryInstant(next.start) != null) {
+        occurrence = next;
+        break;
+      }
+      if (++steps > _maxSteps) throw _unsupported;
+      cursor = next.start;
+    }
+  }
+}
+
 _Projection _locate(
   Task master,
   DateTime first,
   _OccurrenceClock clock,
+  List<DateTime> additions,
   Set<DateTime> skipped,
   Map<DateTime, DateTime?> completed,
   DateTime? Function(Duration shift) reminderAt, {
@@ -396,11 +478,9 @@ _Projection _locate(
 }) {
   final consumed = <String>[];
   final firstInstant = clock.instant(first);
-  var occurrence = (start: first, rule: master.recurrenceRule!);
-  Task? current;
-  Task display({DateTime? pending}) {
+  Task display(DateTime day, {DateTime? pending}) {
     // DUE preserves the exact elapsed duration, including on a DST boundary.
-    final shift = clock.instant(occurrence.start).difference(firstInstant);
+    final shift = clock.instant(day).difference(firstInstant);
     final due = master.dueAt!.add(shift);
     if (due.year > 9999) throw _unsupported;
     return master.copyWith(
@@ -411,59 +491,41 @@ _Projection _locate(
     );
   }
 
-  // A corrupt pending start or a very large remote exclusion set must not
-  // cause unbounded expansion on every SQLite read or write.
-  var steps = 0;
-  while (true) {
-    if (++steps > 4096) throw _unsupported;
-    final day = occurrence.start;
-    if (!skipped.contains(day)) {
-      final instant = clock.instant(day);
-      if (current != null) {
-        return (
-          master: master,
-          current: current,
-          next: display(pending: instant),
-          consumed: consumed,
-        );
-      }
-      if (target != null && instant.isBefore(target)) {
-        consumed.add(clock.exclusion(day));
-      } else {
-        if (target != null && instant != target) throw _unsupported;
-        current = display(pending: target);
-        if (!findNext) break;
-      }
-    }
-    // Nonexistent local starts do not use up COUNT (RFC 5545 §3.3.10).
-    // Keep the old rule while crossing a gap. The provisional offset is
-    // only used for a UTC UNTIL, never for a displayed occurrence.
-    var cursor = day;
-    ({DateTime start, String rule})? next;
-    while (true) {
-      next = nextRecurrence(
-        start: cursor,
-        rule: occurrence.rule,
-        toUtc: (wall) => clock.zone == null
-            ? wall
-            : importedCalendarInstant(clock.zone!, wall),
+  Task? current;
+  var last = first;
+  final starts = _occurrenceStarts(
+    first,
+    master.recurrenceRule!,
+    clock,
+    additions,
+  );
+  for (final day in starts) {
+    last = day;
+    if (skipped.contains(day)) continue;
+    final instant = clock.instant(day);
+    if (current != null) {
+      return (
+        master: master,
+        current: current,
+        next: display(day, pending: instant),
+        consumed: consumed,
       );
-      if (next == null || clock.tryInstant(next.start) != null) break;
-      if (++steps > 4096) throw _unsupported;
-      cursor = next.start;
     }
-    if (next == null) {
-      if (current == null) {
-        if (target != null) throw _unsupported;
-        current = display().copyWith(
-          status: TaskStatus.completed,
-          completedAt: completed[day],
-          clearReminderAt: true,
-        );
-      }
-      break;
+    if (target != null && instant.isBefore(target)) {
+      consumed.add(clock.exclusion(day));
+      continue;
     }
-    occurrence = next;
+    if (target != null && instant != target) throw _unsupported;
+    current = display(day, pending: target);
+    if (!findNext) break;
+  }
+  if (current == null) {
+    if (target != null) throw _unsupported;
+    current = display(last).copyWith(
+      status: TaskStatus.completed,
+      completedAt: completed[last],
+      clearReminderAt: true,
+    );
   }
   return (master: master, current: current, next: null, consumed: consumed);
 }
@@ -554,6 +616,7 @@ DateTime _utcTime(ICalContentLine field) {
 Map<String, ICalContentLine> _fields(
   List<String> lines, {
   Set<DateTime>? excluded,
+  Set<DateTime>? added,
   _OccurrenceClock clock = _OccurrenceClock.date,
   bool plainDatesOnly = false,
 }) {
@@ -567,12 +630,18 @@ Map<String, ICalContentLine> _fields(
       throw _unsupported;
     }
     switch (field.name) {
-      case 'EXDATE':
-        if (excluded == null) throw _unsupported;
-        for (final value in field.rawValue.split(',')) {
-          excluded.add(clock.read(field, value: value));
+      case 'EXDATE' || 'RDATE':
+        final isAddition = field.name == 'RDATE';
+        final dates = isAddition ? added : excluded;
+        if (dates == null ||
+            isAddition && clock.isDate && field.parameter('VALUE') == null) {
+          throw _unsupported;
         }
-      case 'RDATE' || 'EXRULE' || 'DURATION':
+        for (final value in field.rawValue.split(',')) {
+          dates.add(clock.read(field, value: value));
+          if (isAddition && dates.length > _maxSteps) throw _unsupported;
+        }
+      case 'EXRULE' || 'DURATION':
         throw _unsupported;
       case 'UID' ||
           'STATUS' ||

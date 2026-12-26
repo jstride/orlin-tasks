@@ -155,6 +155,15 @@ class CalendarSchedule {
         start = property('DTSTART', first);
       }
     }
+    // After travel a floating exception may land in a daylight-saving gap.
+    // Never substitute the cached occurrence's deadline for the master DUE.
+    if (prior?.kind == ICalDateKind.floating &&
+        sourceRule != null &&
+        sourceDue != null &&
+        due != sourceDue.line &&
+        hasOccurrenceReferences(source)) {
+      throw _invalid;
+    }
     final movingStart = advancing || (original != null && start != original);
     final equalDays =
         prior?.kind == ICalDateKind.date && prior!.value == sourceDue?.rawValue;
@@ -426,18 +435,6 @@ bool hasFloatingExceptions(SourceCalendarParts source) {
       parseDateLine(start)?.kind == ICalDateKind.floating &&
       hasOccurrenceReferences(source);
 }
-
-bool hasOccurrenceReferences(SourceCalendarParts source) =>
-    source.todosBefore.isNotEmpty ||
-    source.todosAfter.isNotEmpty ||
-    source.properties.any(
-      (line) => const {
-        'RECURRENCE-ID',
-        'EXDATE',
-        'RDATE',
-        'EXRULE',
-      }.contains(parseContentLine(line)?.name),
-    );
 
 Iterable<ICalContentLine> _startAlarms(SourceCalendarParts source) => source
     .children

@@ -177,7 +177,10 @@ bool _matchesExceptionMaster(
     return false;
   }
   if (!task.dueIsDateOnly) return _sameTimedMaster(before, after);
-  if (!_sameMasterDay(originalDue, due)) return false;
+  if (!_sameMasterDay(originalDue, due) ||
+      before.reminderTriggerLine != after.reminderTriggerLine) {
+    return false;
+  }
   if (!_sameDate(originalStart, originalDue)) {
     return _sameMasterDay(originalStart, start);
   }
@@ -278,12 +281,11 @@ bool _retainsDetails(
       final field = parseContentLine(line);
       if (field == null) continue;
       final name = field.name;
-      if (name == 'EXDATE') {
-        yield* _exclusions(field);
+      if (name == 'EXDATE' || name == 'RDATE') {
+        yield* _recurrenceDates(field);
       } else if (name.startsWith('X-') ||
           name == 'ATTACH' ||
           name == 'EXRULE' ||
-          name == 'RDATE' ||
           (name == 'DURATION' && task.dueAt == null)) {
         yield line;
       }
@@ -423,7 +425,10 @@ bool _sameAdvance(
     // still pass the offset checks below, even when no repair was needed.
     alarm = repaired.repairedTrigger ?? alarm;
   }
-  if (draft.dueIsDateOnly) return true;
+  if (draft.dueIsDateOnly) {
+    return !hasOccurrenceReferences(original) ||
+        original.reminderTriggerLine == actual.reminderTriggerLine;
+  }
   if (draft.reminderAt == null) return alarm == null;
   // An absolute trigger may fire at the expected time once, but will not
   // repeat. A timed advance must retain the offset from each deadline.
@@ -499,16 +504,17 @@ bool _sameDate(String? left, String? right) {
       a.value == b.value;
 }
 
-// RFC 5545 §3.8.5.1 permits several dates on one EXDATE line. Split only
-// valid lists of one type for comparison. Keep the exact TZID, duplicate
-// counts and unrecognised parameters. Never rewrite the source.
-Iterable<String> _exclusions(ICalContentLine field) {
+// Servers may regroup EXDATE and RDATE values (RFC 5545 §§3.8.5.1–2).
+// Compare plain dates individually, retaining the property name, exact TZID
+// and duplicate counts. Keep PERIODs and unrecognised parameters verbatim.
+Iterable<String> _recurrenceDates(ICalContentLine field) {
+  final name = field.name;
   final id = field.parameter('TZID');
   final header = id == null
       ? field.withRawValue('').toUpperCase()
       : '${field.headerWithout('TZID').toUpperCase()}:';
-  final day = id == null && header == 'EXDATE;VALUE=DATE:';
-  final timed = header == 'EXDATE:' || header == 'EXDATE;VALUE=DATE-TIME:';
+  final day = id == null && header == '$name;VALUE=DATE:';
+  final timed = header == '$name:' || header == '$name;VALUE=DATE-TIME:';
   if ((!day && !timed) ||
       field.hasRepeatedParameter('TZID') ||
       id != null && id.trim().isEmpty) {
@@ -525,8 +531,8 @@ Iterable<String> _exclusions(ICalContentLine field) {
     return [field.line];
   }
   final prefix = switch (id) {
-    null => day ? 'EXDATE;VALUE=DATE' : 'EXDATE',
-    _ => 'EXDATE;TZID=${encodeICalendarParameter(id)}',
+    null => day ? '$name;VALUE=DATE' : name,
+    _ => '$name;TZID=${encodeICalendarParameter(id)}',
   };
   return values.map((value) => '$prefix:$value');
 }
@@ -537,9 +543,9 @@ String _references(SourceCalendarParts source, List<String> added) {
     final field = parseContentLine(line);
     if (field == null) continue;
     switch (field.name) {
-      case 'EXDATE':
-        lines.addAll(_exclusions(field));
-      case 'EXRULE' || 'RDATE' || 'RECURRENCE-ID':
+      case 'EXDATE' || 'RDATE':
+        lines.addAll(_recurrenceDates(field));
+      case 'EXRULE' || 'RECURRENCE-ID':
         lines.add(line);
     }
   }

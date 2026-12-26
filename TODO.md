@@ -55,6 +55,8 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       skips excluded and completed UTC occurrences through offline edits and retries.
       [Batch 6K](TODO/CALDAV-COMPLIANCE.md#batch-6k-local-timed-exceptions)
       covers floating and named-zone repeats across daylight saving and travel.
+      [Batch 6L](TODO/CALDAV-COMPLIANCE.md#batch-6l-additional-dates)
+      includes extra dates when completing a repeat and verifies them after sync.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission

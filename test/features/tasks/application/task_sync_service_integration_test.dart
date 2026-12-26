@@ -508,6 +508,125 @@ void main() {
     },
   );
 
+  group('Batch 6L additional dates', () {
+    const added = 'RDATE:20270203T085900Z,20270122T085900Z';
+    const split = 'RDATE:20270122T085900Z\r\nRDATE:20270203T085900Z';
+    const dates = 'DTSTART:20270120T085900Z\r\nDUE:20270120T090000Z';
+    const rule = 'RRULE:FREQ=WEEKLY;COUNT=2';
+    const original =
+        'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\n'
+        'UID:series\r\nSUMMARY:Series\r\nSTATUS:NEEDS-ACTION\r\n'
+        '$dates\r\n$rule\r\n$added\r\n'
+        'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Alert\r\n'
+        'TRIGGER;RELATED=END:-PT15M\r\nEND:VALARM\r\n'
+        'END:VTODO\r\nEND:VCALENDAR\r\n';
+
+    Future<_AccountFixture> loadSeries() async {
+      final fixture = await demoAccount();
+      fixture.remoteCollection.addTask(
+        objectName: 'series.ics',
+        calendarData: original,
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      return fixture;
+    }
+
+    Future<void> complete(SqliteTaskRepository repo, DateTime due) async {
+      final task = _taskByUid(await repo.loadTasks(), 'series');
+      expect(task.dueAt, due);
+      expect(task.reminderAt, due.subtract(const Duration(minutes: 15)));
+      expect(
+        await setTaskCompletion(repo, task, completed: true, now: due),
+        isA<Success<Task>>(),
+      );
+    }
+
+    test('offline completion, regrouped PUT and final extra date', () async {
+      final fixture = await loadSeries();
+      final remote = fixture.remoteCollection;
+      final first = DateTime.utc(2027, 1, 20, 9);
+      final extra = DateTime.utc(2027, 1, 22, 9);
+      final regular = DateTime.utc(2027, 1, 27, 9);
+      final last = DateTime.utc(2027, 2, 3, 9);
+      await complete(harness.taskRepository, first);
+      await complete(harness.taskRepository, extra);
+      final (repo, service) = harness.restartFromDisk();
+      final queued = _taskByUid(await repo.loadTasks(), 'series');
+      expect(queued.pendingRepeatStart, DateTime.utc(2027, 1, 27, 8, 59));
+      expect(queued.dueAt, regular);
+      harness.server.normalizeUpload = (body) =>
+          body.replaceFirst(added, split);
+
+      Future<void> verify(
+        DateTime due,
+        List<DateTime> history,
+        int changes, {
+        bool finished = false,
+      }) async {
+        for (final pushes in [changes, 0]) {
+          final sync = await service.syncAccount(fixture.account);
+          final summary = (sync as Success<TaskSyncSummary>).value;
+          expect(summary.hasWarnings, isFalse);
+          expect(summary.pushedChanges, pushes);
+          final rows = (await repo.loadTasks() as Success<List<Task>>).value;
+          final series = rows.singleWhere((task) => task.uid == 'series');
+          expect(series.dueAt, due);
+          expect(series.isCompleted, finished);
+          expect(series.pendingRepeatStart, isNull);
+          final copies = rows.where((task) => task.uid != 'series');
+          expect(
+            copies.every((t) => t.isCompleted && t.recurrenceRule == null),
+            isTrue,
+          );
+          expect(copies.map((t) => t.dueAt), unorderedEquals(history));
+          expect(remote.objects, hasLength(history.length + 1));
+          final data = remote.objects['series.ics']!.calendarData;
+          expect(data, contains(dates));
+          expect(data, contains(rule));
+          expect(data, contains(split));
+          expect('EXDATE:'.allMatches(data), hasLength(history.length));
+          expect(data, contains('EXDATE:20270120T085900Z'));
+          expect(data, contains('EXDATE:20270122T085900Z'));
+          if (history.contains(regular)) {
+            expect(data, contains('EXDATE:20270127T085900Z'));
+          }
+        }
+      }
+
+      await verify(regular, [first, extra], 3);
+      await complete(repo, regular);
+      await verify(last, [first, extra, regular], 2);
+      await complete(repo, last);
+      await verify(last, [first, extra, regular], 1, finished: true);
+    });
+
+    for (final changed in [false, true]) {
+      test(
+        'competing completion with a missing future date: $changed',
+        () async {
+          final fixture = await loadSeries();
+          final remote = fixture.remoteCollection;
+          final repo = harness.taskRepository;
+          await complete(repo, DateTime.utc(2027, 1, 20, 9));
+          final additions = changed ? 'RDATE:20270122T085900Z' : split;
+          final other = remote.putObject(
+            objectName: 'series.ics',
+            calendarData: original.replaceFirst(
+              added,
+              '$additions\r\nEXDATE:20270120T085900Z',
+            ),
+          );
+          final sync = await harness.syncService.syncAccount(fixture.account);
+          expect((sync as Success<TaskSyncSummary>).value.hasWarnings, changed);
+          final latest = _taskByUid(await repo.loadTasks(), 'series');
+          expect(latest.dueAt, DateTime.utc(2027, 1, 22, 9));
+          expect(latest.conflictDraft != null, changed);
+          expect(remote.objects['series.ics'], same(other));
+        },
+      );
+    }
+  });
+
   group('Batch 6K local timed exceptions', () {
     const sydney = ';TZID=Australia/Sydney';
     const trigger = 'TRIGGER;RELATED=END:-PT15M';

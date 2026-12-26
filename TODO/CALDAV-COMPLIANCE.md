@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), [6L additional dates](#batch-6l-additional-dates), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -44,6 +44,7 @@ Batch 6H checks [notes, priority and further server edits during recovery](#batc
 Batch 6I checks [undoing all blocked edits](#batch-6i-reverting-blocked-details).
 Batch 6J checks [UTC repeats with exclusions and completed overrides](#batch-6j-utc-timed-exceptions).
 Batch 6K checks [floating and named-zone repeats across daylight saving and travel](#batch-6k-local-timed-exceptions).
+Batch 6L checks [extra dates on repeating tasks](#batch-6l-additional-dates).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -433,7 +434,9 @@ is valid. RFC links here explain the relevant data model or recommendation.
       clears a fully reverted edit after a fresh read.
       [Batch 6J](#batch-6j-utc-timed-exceptions) covers timed UTC exceptions.
       [Batch 6K](#batch-6k-local-timed-exceptions) covers floating and named-zone
-      exceptions locally. H07 remains ambiguous without a server correction.
+      exceptions locally. [Batch 6L](#batch-6l-additional-dates) covers
+      additional starts supplied by `RDATE` alongside a supported rule.
+      H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
 ### P2 — Cross-client behaviour
@@ -1121,6 +1124,31 @@ server in the automated tests. Leave the live H-series tasks unchanged.
 
 ```powershell
 flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart test/infrastructure/local_database/caldav_description_repair_test.dart --name 'Batch 6K'
+```
+
+### Batch 6L additional dates
+
+**R20 local regression tests.** These use a temporary database and a local
+CalDAV server. No changes to the live H-series tasks are needed.
+
+- [x] Combine unsorted `RDATE` entries with a weekly rule. Count overlaps
+      once, skip exclusions and completed overrides, and keep extra dates
+      beyond the rule's `COUNT` or `UNTIL`.
+- [x] Complete 20 and 22 January 2027 offline, restart and sync twice.
+      Check the next deadline on 27 January, then the extra date on
+      3 February. Finish the series and verify three history copies and
+      one completed master. Keep the original dates, rule and additions.
+- [x] Accept a server splitting or regrouping plain dates. Require review
+      if a competing edit loses a future date. Reject a fixed alarm that
+      would replace a recurring reminder at the same displayed time.
+- [x] Check floating and named-zone additions across Sydney's spring clock
+      change. Reopen a queued floating start after travel. Protect the
+      original deadline if a previously valid start no longer exists.
+- [x] Block completion for periods, malformed values, mixed time bases and
+      starts before `DTSTART`. Ignore `RDATE` inside a zone definition.
+
+```powershell
+flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart test/infrastructure/local_database/caldav_description_repair_test.dart test/infrastructure/caldav/caldav_task_match_test.dart --name 'Batch 6L'
 ```
 
 ### Repeat compatibility

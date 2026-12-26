@@ -767,6 +767,48 @@ UPDATE tasks SET pending_repeat_start='2026-10-05T00:59:32.000Z'
     },
   );
 
+  test('Batch 6L a queued floating RDATE travels without an EXDATE', () {
+    reopen(zone: 'Australia/Perth');
+    final source = _calendar(
+      'BEGIN:VTODO\r\nUID:item\r\nDTSTART:20261003T083000\r\n'
+      'DUE:20261003T090000\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\n'
+      'RDATE:20261004T014500\r\n${display}END:VTODO\r\n',
+    );
+    // Both rows have the right duration. Only the first queued start
+    // belongs to this series, between the two weekly occurrences.
+    for (final (id, day) in [('added', 3), ('unrelated', 4)]) {
+      seed(
+        id,
+        source: source,
+        status: 'pendingUpdate',
+        reminder: DateTime.utc(2026, 10, day, 18).toIso8601String(),
+      );
+      cache.raw.execute(
+        "UPDATE tasks SET recurrence_rule='FREQ=WEEKLY;COUNT=2', "
+        'pending_repeat_start=?, due_at=? WHERE local_id=?',
+        [
+          DateTime.utc(2026, 10, day, 17, 45).toIso8601String(),
+          DateTime.utc(2026, 10, day, 18, 15).toIso8601String(),
+          id,
+        ],
+      );
+    }
+    seed('review', source: null, conflict: jsonEncode(rows()['added']));
+    final before = rows();
+    final expected = rows();
+    // In Sydney the clocks jump from 02:00 to 03:00. A 01:45 start
+    // with a 30-minute duration now ends at 03:15 local time.
+    expected['added']!['pending_repeat_start'] = '2026-10-03T15:45:00.000Z';
+    expected['added']!['due_at'] = '2026-10-03T16:15:00.000Z';
+    expected['added']!['reminder_at'] = '2026-10-03T16:00:00.000Z';
+    expected['review']!['conflict_data'] = jsonEncode(expected['added']);
+    expect(cache.refreshTimeZone('Australia/Sydney'), isTrue);
+    expect(cache.repairedReminderIds, {'added'});
+    expect(rows(), expected);
+    reopen(zone: 'Australia/Perth');
+    expect(rows(), before);
+  });
+
   test('a floating START alarm uses nominal days across a DST transition', () {
     reopen(zone: 'Australia/Perth');
     final alarm = display.replaceFirst(';RELATED=END:-PT15M', ':-P1D');

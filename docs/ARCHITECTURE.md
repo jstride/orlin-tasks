@@ -1169,7 +1169,7 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   changing the start can exclude the last occurrence. An existing
   deadline-relative alarm or a task without an alarm can also match.
 - **Preserve exceptions.** [Occurrence projection](../lib/infrastructure/caldav/icalendar_occurrences.dart)
-  finds the first open start of supported recurring tasks with `EXDATE`
+  finds the first open start of supported recurring tasks with `RDATE`, `EXDATE`
   or completed overrides. An exclusion and a completed `RECURRENCE-ID`
   for one start consume it once. Existing overrides stay in the original
   resource. The writer keeps the master dates and full rule, adding only
@@ -1182,7 +1182,7 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   regardless of order, preserving the spelling and value of each part,
   including extensions ([RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10)).
   [Task matching](../lib/infrastructure/caldav/caldav_task_match.dart)
-  compares plain `EXDATE` lists one value at a time, retaining duplicate
+  compares plain `EXDATE` and `RDATE` lists one value at a time, retaining duplicate
   counts and the time basis, including the exact `TZID` when present.
   A timed list can specify `VALUE=DATE-TIME` explicitly.
   Other parameters and completed overrides still require an exact match.
@@ -1212,6 +1212,17 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   newly excluded starts. Preserve independent alarm edits. On retry, check
   the original zone and its definition even when two zones currently agree.
   See [Batch 6K](../TODO/CALDAV-COMPLIANCE.md#batch-6k-local-timed-exceptions).
+- **Include additional starts.** For a supported rule with a start and
+  deadline, merge sorted, distinct [`RDATE` values](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.2)
+  with the rule as it advances. Only rule occurrences consume `COUNT`.
+  Extra dates can follow the rule's last occurrence. Apply exclusions and
+  completed overrides to the combined set. Keep the original additions
+  on upload, including an added date that now has an exclusion.
+  Require the same time basis as `DTSTART` and a valid start on or after
+  it. Periods and mixed time bases remain unsupported for completion.
+  If travel makes a floating start invalid, block writes that would
+  replace the master deadline with the cached occurrence's deadline.
+  See [Batch 6L](../TODO/CALDAV-COMPLIANCE.md#batch-6l-additional-dates).
 - **Equal all-day dates with earlier exclusions.** For a single daily
   VTODO with a finite count and interval one, Orlin can use the day
   before `DUE` as the start when the two dates are equal. Every `EXDATE`

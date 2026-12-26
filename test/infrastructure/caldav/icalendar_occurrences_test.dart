@@ -3,6 +3,7 @@ import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 
 const _done = '''BEGIN:VTODO
 UID:series
@@ -62,40 +63,209 @@ Task _series({
 }
 
 void main() {
-  group('Batch 6K floating and named-zone exceptions', () {
-    const sydney = ';TZID=Australia/Sydney';
-    Task localSeries(
-      String basis, {
-      String rule = 'FREQ=DAILY;COUNT=4',
-      String? exclusion,
-      String? overrideId,
-    }) {
-      final task = _series(
-        timed: true,
-        rule: rule,
-        extra: exclusion ?? 'EXDATE$basis:20261001T090000',
-        before:
-            '''BEGIN:VTODO
+  const sydney = ';TZID=Australia/Sydney';
+  Task localSeries(
+    String basis, {
+    String rule = 'FREQ=DAILY;COUNT=4',
+    String? extra,
+    String? overrideId,
+  }) {
+    final task = _series(
+      timed: true,
+      rule: rule,
+      extra: extra ?? 'EXDATE$basis:20261001T090000',
+      before:
+          '''BEGIN:VTODO
 UID:series
 ${overrideId ?? 'RECURRENCE-ID$basis:20261002T090000'}
 STATUS:COMPLETED
 COMPLETED:20261001T231000Z
 END:VTODO''',
-        trigger: 'TRIGGER:-PT15M',
-        reminder: DateTime.utc(2026, 9, 30, 22, 45),
+      trigger: 'TRIGGER:-PT15M',
+      reminder: DateTime.utc(2026, 9, 30, 22, 45),
+    );
+    return task.copyWith(
+      dueAt: DateTime.utc(2026, 9, 30, 23, 30),
+      sourceTodoIndex: task.sourceTodoIndex,
+      sourceCalendarData: task.sourceCalendarData!
+          .replaceFirst(
+            'DTSTART:20261216T235941Z',
+            'DTSTART$basis:20261001T090000',
+          )
+          .replaceFirst('DUE:20261217T001007Z', 'DUE$basis:20261001T093000'),
+    );
+  }
+
+  group('Batch 6L additional occurrence dates', () {
+    test('a floating gap after travel cannot replace the master due', () {
+      final master =
+          localSeries(
+            '',
+            extra: 'EXDATE:20261001T090000\nRDATE:20261004T023000',
+          ).copyWith(
+            dueAt: DateTime.utc(2026, 10, 1, 1, 30),
+            reminderAt: DateTime.utc(2026, 10, 1, 0, 45),
+          );
+      final updated = projectCalendarOccurrence(
+        master,
+        localTimeZoneId: 'Australia/Perth',
+      ).copyWith(title: 'Renamed');
+      expect(updated.dueAt, DateTime.utc(2026, 10, 3, 1, 30));
+      final source = SourceCalendarParts.parse(
+        updated.sourceCalendarData,
+        todoIndex: updated.sourceTodoIndex,
       );
-      return task.copyWith(
-        dueAt: DateTime.utc(2026, 9, 30, 23, 30),
-        sourceTodoIndex: task.sourceTodoIndex,
-        sourceCalendarData: task.sourceCalendarData!
-            .replaceFirst(
-              'DTSTART:20261216T235941Z',
-              'DTSTART$basis:20261001T090000',
-            )
-            .replaceFirst('DUE:20261217T001007Z', 'DUE$basis:20261001T093000'),
+      CalendarSchedule schedule(String zone) => CalendarSchedule.forTask(
+        calendarMasterForWrite(updated, localTimeZoneId: zone),
+        source,
+        deviceZone: resolveCalendarZone(zone),
       );
+      expect(schedule('Australia/Perth').due, 'DUE:20261001T093000');
+      expect(() => schedule('Australia/Sydney'), throwsFormatException);
+    });
+
+    test('a zone observance does not block a plain pending repeat', () {
+      final task =
+          _series(
+            extra: '',
+            before: '''BEGIN:VTIMEZONE
+TZID:Example
+BEGIN:STANDARD
+DTSTART:20260405T030000
+TZOFFSETFROM:+1100
+TZOFFSETTO:+1000
+RDATE:20270404T030000
+END:STANDARD
+END:VTIMEZONE''',
+          ).copyWith(
+            sourceTodoIndex: 0,
+            pendingRepeatStart: DateTime.utc(2026, 12, 17),
+            dueAt: DateTime.utc(2026, 12, 18),
+            dueIsDateOnly: true,
+            recurrenceRule: 'FREQ=DAILY;COUNT=3',
+          );
+      expect(calendarMasterForWrite(task), same(task));
+    });
+
+    test('merges unordered dates once without shifting the weekly rule', () {
+      final master = _series(
+        rule: 'FREQ=WEEKLY;COUNT=3',
+        extra:
+            'RDATE;VALUE=DATE:20261231,20261223,20261220,20261216\n'
+            'RDATE;VALUE=DATE:20261226,20261220,20261221\n'
+            'EXDATE;VALUE=DATE:20261216,20261221',
+        after: _done
+            .replaceAll('20261216', '20261226')
+            .replaceAll('20261217', '20261227'),
+      );
+      var current = projectCalendarOccurrence(master);
+      expect(current.dueAt, DateTime.utc(2026, 12, 21));
+      // The 23rd overlaps the rule. Only the 31st is beyond COUNT.
+      for (final day in [23, 30, 31]) {
+        current = advanceExcludedOccurrence(current)!;
+        expect(current.pendingRepeatStart, DateTime.utc(2026, 12, day));
+        expect(current.dueAt, DateTime.utc(2026, 12, day + 1));
+      }
+      expect(advanceExcludedOccurrence(current), isNull);
+      final extra = <String>[];
+      final wire = calendarMasterForWrite(current, extraProperties: extra);
+      expect(extra, [
+        'EXDATE;VALUE=DATE:20261220',
+        'EXDATE;VALUE=DATE:20261223',
+        'EXDATE;VALUE=DATE:20261230',
+      ]);
+      expect(wire.sourceCalendarData, master.sourceCalendarData);
+      expect(wire.recurrenceRule, master.recurrenceRule);
+      expect(wire.dueAt, master.dueAt);
+    });
+
+    test('UTC additions keep duration and END alarm beyond UNTIL', () {
+      final master = _series(
+        timed: true,
+        rule: 'FREQ=DAILY;UNTIL=20261217T235941Z',
+        extra: 'RDATE;VALUE=DATE-TIME:20261217T120005Z,20261219T020030Z',
+        trigger: 'TRIGGER;RELATED=END:-PT5M',
+        reminder: DateTime.utc(2026, 12, 17, 0, 5, 7),
+      );
+      final added = advanceExcludedOccurrence(master)!;
+      expect(added.pendingRepeatStart, DateTime.utc(2026, 12, 17, 12, 0, 5));
+      expect(added.dueAt, DateTime.utc(2026, 12, 17, 12, 10, 31));
+      expect(added.reminderAt, DateTime.utc(2026, 12, 17, 12, 5, 31));
+      final regular = advanceExcludedOccurrence(added)!;
+      expect(
+        regular.pendingRepeatStart,
+        DateTime.utc(2026, 12, 17, 23, 59, 41),
+      );
+      final extra = <String>[];
+      calendarMasterForWrite(regular, extraProperties: extra);
+      expect(extra, ['EXDATE:20261216T235941Z', 'EXDATE:20261217T120005Z']);
+      final last = advanceExcludedOccurrence(regular)!;
+      expect(last.reminderAt, DateTime.utc(2026, 12, 19, 2, 5, 56));
+      expect(advanceExcludedOccurrence(last), isNull);
+    });
+
+    for (final (label, basis, device) in const [
+      ('floating', '', 'Australia/Sydney'),
+      ('named zone', sydney, 'Australia/Perth'),
+    ]) {
+      test('$label additions keep their time basis after Sydney DST', () {
+        final master = localSeries(
+          basis,
+          rule: 'FREQ=DAILY;COUNT=2',
+          extra:
+              'EXDATE$basis:20261001T090000\n'
+              'RDATE$basis:20261004T104500,20261005T104500',
+        );
+        final current = projectCalendarOccurrence(
+          master,
+          localTimeZoneId: device,
+        );
+        expect(current.dueAt, DateTime.utc(2026, 10, 4, 0, 15));
+        expect(current.reminderAt, DateTime.utc(2026, 10, 3, 23, 30));
+        final last = advanceExcludedOccurrence(
+          current,
+          localTimeZoneId: device,
+        )!;
+        expect(last.pendingRepeatStart, DateTime.utc(2026, 10, 4, 23, 45));
+        final extra = <String>[];
+        calendarMasterForWrite(
+          last,
+          localTimeZoneId: device,
+          extraProperties: extra,
+        );
+        expect(extra, ['EXDATE$basis:20261004T104500']);
+      });
     }
 
+    test('unsafe additions leave the master intact and block advance', () {
+      for (final task in [
+        _series(extra: 'RDATE;VALUE=DATE:20261218,'),
+        _series(extra: 'RDATE;VALUE=DATE:20261232'),
+        _series(extra: 'RDATE;VALUE=DATE:20261218,20261219T090000Z'),
+        _series(extra: 'RDATE;VALUE=DATE:20261215'),
+        _series(timed: true, extra: 'RDATE;VALUE=PERIOD:20261217T235941Z/PT1H'),
+        _series(timed: true, extra: 'RDATE:20261216T235940Z'),
+        localSeries(
+          sydney,
+          extra: 'RDATE;TZID=Australia/Brisbane:20261002T110000',
+        ),
+        localSeries(sydney, extra: 'RDATE$sydney:20261004T023000'),
+      ]) {
+        expect(
+          projectCalendarOccurrence(task),
+          same(task),
+          reason: task.sourceCalendarData,
+        );
+        expect(
+          () => advanceExcludedOccurrence(task),
+          throwsFormatException,
+          reason: task.sourceCalendarData,
+        );
+      }
+    });
+  });
+
+  group('Batch 6K floating and named-zone exceptions', () {
     for (final (label, basis, device, until) in const [
       ('floating', '', 'Australia/Sydney', '20261004T090000'),
       ('named zone', sydney, 'Australia/Perth', '20261003T220000Z'),
@@ -192,14 +362,14 @@ END:VTODO''',
     test('mixed or unsupported exception time bases cannot advance', () {
       const device = 'Australia/Sydney';
       for (final task in [
-        localSeries('', exclusion: 'EXDATE$sydney:20261001T090000'),
+        localSeries('', extra: 'EXDATE$sydney:20261001T090000'),
         localSeries('', overrideId: 'RECURRENCE-ID:20261001T230000Z'),
-        localSeries('', exclusion: 'EXDATE:20261001T090000,20261001T230000Z'),
-        localSeries(sydney, exclusion: 'EXDATE:20261001T090000'),
+        localSeries('', extra: 'EXDATE:20261001T090000,20261001T230000Z'),
+        localSeries(sydney, extra: 'EXDATE:20261001T090000'),
         localSeries(sydney, overrideId: 'RECURRENCE-ID:20261002T090000'),
         localSeries(
           sydney,
-          exclusion: 'EXDATE;TZID=Australia/Brisbane:20261001T090000',
+          extra: 'EXDATE;TZID=Australia/Brisbane:20261001T090000',
         ),
         localSeries(
           sydney,
@@ -362,7 +532,7 @@ END:VTODO''';
         _series(timed: true, extra: 'EXDATE:20261216T235941Z,20261217T246001Z'),
         _series(
           timed: true,
-          extra: 'EXDATE:20261216T235941Z\nRDATE:20261217T235941Z',
+          extra: 'EXDATE:20261216T235941Z\nRDATE:20261217T235941',
         ),
         _series(timed: true, after: _done),
         _series(timed: true, after: done.replaceFirst('235941Z', '235941')),
@@ -721,7 +891,7 @@ END:VTODO''';
         _series(extra: 'EXDATE;VALUE=DATE:20261217'),
         _series(extra: 'EXDATE;VALUE=DATE:20260230'),
         _series(extra: 'EXDATE:20261216T100000Z'),
-        _series(extra: 'EXDATE;VALUE=DATE:20261216\nRDATE;VALUE=DATE:20261217'),
+        _series(extra: 'EXDATE;VALUE=DATE:20261216\nRDATE:20261217'),
         _series(rule: 'FREQ=DAILY;BYHOUR=9'),
         _series(after: _done.replaceFirst('UID:series', 'UID:other')),
         _series(

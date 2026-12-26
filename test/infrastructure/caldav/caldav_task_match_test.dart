@@ -104,6 +104,157 @@ void main() {
     }
   });
 
+  group('Batch 6L RDATE matching', () {
+    Task series(
+      Task task,
+      String dates, {
+      String basis = '',
+      String clock = 'T090000Z',
+    }) => task.copyWith(
+      status: TaskStatus.needsAction,
+      clearCompletedAt: true,
+      dueAt: DateTime.utc(2026, 12, 18, clock.isEmpty ? 0 : 9),
+      dueIsDateOnly: clock.isEmpty,
+      recurrenceRule: 'FREQ=WEEKLY;COUNT=2',
+      sourceCalendarData: data.replaceFirst(
+        'END:VTODO',
+        'DTSTART$basis:20261217$clock\r\nDUE$basis:20261218$clock\r\n'
+            'RRULE:FREQ=WEEKLY;COUNT=2\r\n$dates\r\nEND:VTODO',
+      ),
+    );
+
+    for (final (label, basis, clock) in const [
+      ('date', ';VALUE=DATE', ''),
+      ('UTC', '', 'T090000Z'),
+      ('floating', '', 'T090000'),
+      ('named zone', ';TZID=Etc/UTC', 'T090000'),
+    ]) {
+      test('$label dates can regroup without changing multiplicity', () {
+        final first = '20261220$clock';
+        final last = '20261226$clock';
+        final original = series(
+          draft,
+          'RDATE$basis:$first,$last\r\nRDATE$basis:$first',
+          basis: basis,
+          clock: clock,
+        );
+        final type = clock.isEmpty ? '' : ';VALUE=DATE-TIME';
+        final prefix = 'RDATE$type$basis';
+        for (final (dates, matches) in [
+          ('$prefix:$last,$first,$first', true),
+          ('$prefix:$last,$first', false),
+          ('$prefix:$last,$first,$first,$first', false),
+          ('$prefix:$last,$first\r\nEXDATE$basis:$first', false),
+          ('$prefix:20261227$clock,$first,$first', false),
+          ('$prefix:$first,$first', false),
+          if (basis.startsWith(';TZID='))
+            ('RDATE;TZID=Etc/GMT:$last,$first,$first', false),
+        ]) {
+          final saved = series(server, dates, basis: basis, clock: clock);
+          expect(serverHasTaskUpdate(saved, original), matches, reason: dates);
+          expect(
+            retainsCalendarExtras(original, saved),
+            matches,
+            reason: dates,
+          );
+        }
+      });
+    }
+
+    test(
+      'an advance must keep every future addition and the new exclusion',
+      () {
+        const first = '20261220T090000Z';
+        const last = '20261226T090000Z';
+        const split = 'RDATE:$first\r\nRDATE:$last';
+        const skipped = 'EXDATE:20261217T090000Z';
+        final due = DateTime.utc(2026, 12, 21, 9);
+        final pending = series(draft, split).copyWith(
+          pendingRepeatStart: DateTime.utc(2026, 12, 20, 9),
+          dueAt: due,
+        );
+        Task stored(String dates) => series(server, dates).copyWith(dueAt: due);
+        final sent = stored('$split\r\n$skipped');
+        for (final (dates, matches) in [
+          ('RDATE;VALUE=DATE-TIME:$last,$first\r\n$skipped', true),
+          ('RDATE:$first\r\n$skipped', false),
+          ('RDATE:$first,20261227T090000Z\r\n$skipped', false),
+          (split, false),
+        ]) {
+          final saved = stored(dates);
+          expect(serverHasTaskUpdate(saved, pending), matches, reason: dates);
+          expect(retainsCalendarExtras(sent, saved), matches, reason: dates);
+          expect(sameUploadedSchedule(sent, saved), matches, reason: dates);
+        }
+      },
+    );
+
+    test('a fixed alarm cannot replace a repeating all-day reminder', () {
+      const relative = 'TRIGGER;RELATED=END:-PT15M';
+      const fixed = 'TRIGGER;VALUE=DATE-TIME:20261220T234500Z';
+      Task withAlarm(Task task, String trigger, {bool pending = false}) {
+        final exclusion = pending ? '' : 'EXDATE;VALUE=DATE:20261217\r\n';
+        return series(
+          task,
+          'RDATE;VALUE=DATE:20261220\r\n${exclusion}BEGIN:VALARM\r\n'
+          'ACTION:DISPLAY\r\nDESCRIPTION:Alert\r\n$trigger\r\nEND:VALARM',
+          basis: ';VALUE=DATE',
+          clock: '',
+        ).copyWith(
+          dueAt: DateTime.utc(2026, 12, 21),
+          dueIsDateOnly: true,
+          reminderAt: DateTime.utc(2026, 12, 20, 23, 45),
+          pendingRepeatStart: pending ? DateTime.utc(2026, 12, 20) : null,
+        );
+      }
+
+      final pending = withAlarm(draft, relative, pending: true);
+      final sent = withAlarm(draft, relative);
+      for (final trigger in [relative, fixed]) {
+        final saved = withAlarm(server, trigger);
+        final matches = trigger == relative;
+        expect(
+          serverHasTaskUpdate(saved, pending, localTimeZoneId: 'UTC'),
+          matches,
+        );
+        expect(
+          sameUploadedSchedule(sent, saved, localTimeZoneId: 'UTC'),
+          matches,
+        );
+        expect(retainsCalendarExtras(sent, saved), matches);
+      }
+    });
+
+    test('periods, extensions and mixed lists require an exact match', () {
+      for (final (prefix, first, last) in const [
+        (
+          'RDATE;VALUE=PERIOD',
+          '20261220T090000Z/PT1H',
+          '20261226T090000Z/PT1H',
+        ),
+        ('RDATE;X-KEEP=1', '20261220T090000Z', '20261226T090000Z'),
+        (
+          'RDATE;VALUE=DATE-TIME;VALUE=DATE-TIME',
+          '20261220T090000Z',
+          '20261226T090000Z',
+        ),
+        ('RDATE', '20261220T090000Z', '20261226T090000'),
+        ('RDATE', '20261220T090000Z', '20260230T090000Z'),
+      ]) {
+        final grouped = '$prefix:$first,$last';
+        final original = series(draft, grouped);
+        final split = series(server, '$prefix:$first\r\n$prefix:$last');
+        expect(serverHasTaskUpdate(series(server, grouped), original), isTrue);
+        expect(serverHasTaskUpdate(split, original), isFalse, reason: grouped);
+        expect(
+          retainsCalendarExtras(original, split),
+          isFalse,
+          reason: grouped,
+        );
+      }
+    });
+  });
+
   test('Batch 6E and Batch 6F verify the H10 start after a rename', () {
     const exclusion = 'EXDATE;VALUE=DATE:20270119\r\n';
     Task series(
