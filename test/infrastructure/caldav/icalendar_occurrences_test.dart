@@ -96,6 +96,53 @@ END:VTODO''',
     );
   }
 
+  group('Batch 6M monthly weekday exceptions', () {
+    test('a completed and an excluded third Wednesday both use COUNT', () {
+      final master = _series(
+        rule: 'FREQ=MONTHLY;BYDAY=3WE;COUNT=4',
+        before: _done,
+        extra: 'EXDATE;VALUE=DATE:20270120',
+      );
+      final current = projectCalendarOccurrence(master);
+      expect(current.dueAt, DateTime.utc(2027, 2, 18));
+      expect(current.isCompleted, isFalse);
+      final last = advanceExcludedOccurrence(current)!;
+      expect(last.pendingRepeatStart, DateTime.utc(2027, 3, 17));
+      expect(last.dueAt, DateTime.utc(2027, 3, 18));
+      expect(advanceExcludedOccurrence(last), isNull);
+
+      final extra = <String>[];
+      final wire = calendarMasterForWrite(last, extraProperties: extra);
+      expect(extra, ['EXDATE;VALUE=DATE:20270217']);
+      expect(wire.dueAt, master.dueAt);
+      expect(wire.recurrenceRule, master.recurrenceRule);
+      expect(wire.sourceCalendarData, master.sourceCalendarData);
+    });
+
+    test('an extra UTC start does not shift BYSETPOS or use COUNT', () {
+      final master = _series(
+        timed: true,
+        rule: 'FREQ=MONTHLY;BYDAY=MO,WE;BYSETPOS=-5;COUNT=3',
+        extra:
+            'EXDATE:20261216T235941Z\n'
+            'RDATE:20270119T235941Z',
+      );
+      // Count back five places across all Mondays and Wednesdays together.
+      final current = projectCalendarOccurrence(master);
+      expect(current.dueAt, DateTime.utc(2027, 1, 14, 0, 10, 7));
+      final added = advanceExcludedOccurrence(current)!;
+      expect(added.pendingRepeatStart, DateTime.utc(2027, 1, 19, 23, 59, 41));
+      final last = advanceExcludedOccurrence(added)!;
+      expect(last.pendingRepeatStart, DateTime.utc(2027, 2, 10, 23, 59, 41));
+      expect(last.dueAt, DateTime.utc(2027, 2, 11, 0, 10, 7));
+      expect(advanceExcludedOccurrence(last), isNull);
+
+      final extra = <String>[];
+      calendarMasterForWrite(last, extraProperties: extra);
+      expect(extra, ['EXDATE:20270113T235941Z', 'EXDATE:20270119T235941Z']);
+    });
+  });
+
   group('Batch 6L additional occurrence dates', () {
     test('a floating gap after travel cannot replace the master due', () {
       final master =

@@ -425,6 +425,9 @@ bool _sameAdvance(
     // still pass the offset checks below, even when no repair was needed.
     alarm = repaired.repairedTrigger ?? alarm;
   }
+  if (retainsAbsoluteTrigger(original.reminderTriggerLine, draft.reminderAt)) {
+    return original.reminderTriggerLine == alarm;
+  }
   if (draft.dueIsDateOnly) {
     return !hasOccurrenceReferences(original) ||
         original.reminderTriggerLine == actual.reminderTriggerLine;

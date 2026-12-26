@@ -30,7 +30,11 @@ const _weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
   final count = countText == null ? null : _positive(countText);
   final until = parts.remove('UNTIL');
   final weekStart = _weekday(parts.remove('WKST') ?? 'MO');
-  final days = parts.remove('BYDAY')?.split(',').map(_weekday).toSet();
+  final byDay = parts.remove('BYDAY');
+  final monthly = frequency == 'MONTHLY' && byDay != null
+      ? _MonthlyWeekdays.parse(byDay, parts.remove('BYSETPOS'))
+      : null;
+  final days = monthly == null ? byDay?.split(',').map(_weekday).toSet() : null;
   final monthDay = parts.remove('BYMONTHDAY');
   if (parts.isNotEmpty ||
       (count != null && until != null) ||
@@ -38,6 +42,11 @@ const _weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
     throw _unsupported;
   }
   // Moving an out-of-pattern DTSTART could change the meaning of the series.
+  if (monthly != null &&
+      (monthDay != null ||
+          monthly.dayIn(start.year, start.month) != start.day)) {
+    throw _unsupported;
+  }
   if (days != null) {
     if (frequency != 'DAILY' && frequency != 'WEEKLY') throw _unsupported;
     if (!days.contains(start.weekday)) throw _unsupported;
@@ -58,6 +67,7 @@ const _weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
       start,
       frequency == 'YEARLY' ? interval * 12 : interval,
       lastDay: monthDay == '-1',
+      weekdays: monthly,
     ),
   };
   if (until != null) {
@@ -138,7 +148,53 @@ DateTime _weekly(DateTime start, int interval, Set<int> days, int weekStart) {
   return _addDays(start, delta);
 }
 
-DateTime _monthly(DateTime start, int months, {required bool lastDay}) {
+// A single ordinal (3MO) and a position in a weekday set (MO;BYSETPOS=3)
+// both select at most one start per month. For a set, count in calendar
+// order across all its weekdays, regardless of the order in BYDAY.
+class _MonthlyWeekdays {
+  const _MonthlyWeekdays(this.days, this.position);
+
+  final Set<int> days;
+  final int position;
+
+  factory _MonthlyWeekdays.parse(String byDay, String? bySetPos) {
+    if (bySetPos == null) {
+      final match = RegExp(r'^([+-]?\d{1,2})([A-Z]{2})$').firstMatch(byDay);
+      if (match == null) throw _unsupported;
+      final ordinal = int.parse(match[1]!);
+      if (ordinal == 0 || ordinal.abs() > 5) throw _unsupported;
+      return _MonthlyWeekdays({_weekday(match[2]!)}, ordinal);
+    }
+    if (!RegExp(r'^[+-]?\d{1,3}$').hasMatch(bySetPos)) throw _unsupported;
+    final position = int.parse(bySetPos);
+    if (position == 0 || position.abs() > 31) throw _unsupported;
+    return _MonthlyWeekdays(byDay.split(',').map(_weekday).toSet(), position);
+  }
+
+  int? dayIn(int year, int month) {
+    final last = DateTime.utc(year, month + 1, 0);
+    final step = position > 0 ? 1 : -1;
+    var remaining = position.abs();
+    for (
+      var day = step > 0 ? 1 : last.day;
+      day >= 1 && day <= last.day;
+      day += step
+    ) {
+      final weekday = (last.weekday - 1 + day - last.day) % 7 + 1;
+      if (!days.contains(weekday)) continue;
+      remaining--;
+      if (remaining == 0) return day;
+    }
+    return null;
+  }
+}
+
+DateTime _monthly(
+  DateTime start,
+  int months, {
+  required bool lastDay,
+  required _MonthlyWeekdays? weekdays,
+}) {
   // Skip invalid dates (31 February, 29 February in a non-leap year).
   // Gregorian month lengths repeat within 400 years.
   for (var step = 1; step <= 4800; step++) {
@@ -146,12 +202,20 @@ DateTime _monthly(DateTime start, int months, {required bool lastDay}) {
     final year = start.year + offset ~/ 12;
     if (year > 9999) throw _unsupported;
     final month = offset % 12 + 1;
-    final last = DateTime.utc(year, month + 1, 0).day;
-    if (!lastDay && start.day > last) continue;
+    final int day;
+    if (weekdays != null) {
+      final selected = weekdays.dayIn(year, month);
+      if (selected == null) continue; // For example, no fifth Monday.
+      day = selected;
+    } else {
+      final last = DateTime.utc(year, month + 1, 0).day;
+      day = lastDay ? last : start.day;
+      if (day > last) continue;
+    }
     return DateTime.utc(
       year,
       month,
-      lastDay ? last : start.day,
+      day,
       start.hour,
       start.minute,
       start.second,

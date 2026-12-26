@@ -2,6 +2,20 @@ import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+/// A UTC alarm is independent of the series (RFC 5545 §3.8.6.3). Check
+/// the instant too, since the user may have replaced the alarm offline.
+bool retainsAbsoluteTrigger(String? line, DateTime? reminder) {
+  if (line == null || reminder == null) return false;
+  final trigger = parseContentLine(line);
+  return trigger != null &&
+      trigger.parameter('RELATED') == null &&
+      trigger.parameter('TZID') == null &&
+      !trigger.hasRepeatedParameter('VALUE') &&
+      trigger.parameter('VALUE')?.toUpperCase() == 'DATE-TIME' &&
+      trigger.rawValue.endsWith('Z') &&
+      parseCalendarFields(trigger.rawValue) == reminder.toUtc();
+}
+
 bool isValidRelativeTrigger(ICalContentLine trigger) =>
     !trigger.hasRepeatedParameter('RELATED') &&
     !trigger.hasRepeatedParameter('VALUE') &&

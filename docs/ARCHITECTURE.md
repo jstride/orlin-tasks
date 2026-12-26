@@ -1058,6 +1058,10 @@ read. These rules are covered by `test/infrastructure/caldav/`.
 - **Absolute alarm triggers are UTC.** For a new custom reminder with no
   deadline or a date-only deadline, Orlin writes `TRIGGER;VALUE=DATE-TIME:…Z`
   without a `TZID`. Unrelated edits preserve imported relative triggers.
+  Completing a repeat keeps an unchanged absolute alarm at its original
+  instant, even when the master advances. A repeating offset that happens
+  to match that instant changes future alerts and requires review
+  ([RFC 5545 §3.8.6.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.6.3)).
 - **Validate every retained relative alarm before a write or move.** The
   [alarm writer](../lib/infrastructure/caldav/icalendar_alarms.dart) checks
   each direct alarm against the outgoing start, deadline and duration,
@@ -1113,6 +1117,15 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   the local start time across daylight saving changes. The deadline moves
   by the same elapsed interval and a due-relative reminder keeps its offset.
   See [RFC 5545 §3.8.5.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3).
+- **Complete monthly weekday rules without rewriting the pattern.**
+  Support one signed or unsigned weekday ordinal (`BYDAY=3MO`) or one
+  `BYSETPOS` across plain weekdays (`BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1`).
+  Count matching days in calendar order, from the end for negative
+  positions. Skip months without a match while preserving the interval
+  and remaining count. Require `DTSTART` to match even for the last
+  occurrence. Rules selecting multiple positions or mixing in other
+  selectors stay protected. The picker continues to show **Custom repeat**.
+  See [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10).
 - **Keep one active series.** A simple series retains its UID, source,
   location and ETag. Move its start and deadline together and decrement
   `COUNT` when present. Compare the next start with the inclusive `UNTIL`

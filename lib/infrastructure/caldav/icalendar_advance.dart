@@ -78,7 +78,11 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
   }
   var nextReminder = task.reminderAt?.add(delta);
   final line = schedule.repairedTrigger ?? source.reminderTriggerLine;
-  if (start.kind == ICalDateKind.date && line != null && nextReminder != null) {
+  if (retainsAbsoluteTrigger(line, task.reminderAt)) {
+    nextReminder = task.reminderAt;
+  } else if (start.kind == ICalDateKind.date &&
+      line != null &&
+      nextReminder != null) {
     // For a relative DATE alarm calculate each midnight independently.
     // Keep the usual shift for a reminder the user has since replaced.
     final trigger = parseContentLine(line)!;

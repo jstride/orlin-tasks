@@ -57,6 +57,9 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       covers floating and named-zone repeats across daylight saving and travel.
       [Batch 6L](TODO/CALDAV-COMPLIANCE.md#batch-6l-additional-dates)
       includes extra dates when completing a repeat and verifies them after sync.
+      [Batch 6M](TODO/CALDAV-COMPLIANCE.md#batch-6m-monthly-weekdays)
+      advances imported monthly rules such as the third Monday and keeps
+      fixed alarms at their original time.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission

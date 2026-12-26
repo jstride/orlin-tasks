@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), [6L additional dates](#batch-6l-additional-dates), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), [6L additional dates](#batch-6l-additional-dates), [6M monthly weekdays](#batch-6m-monthly-weekdays), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -45,6 +45,7 @@ Batch 6I checks [undoing all blocked edits](#batch-6i-reverting-blocked-details)
 Batch 6J checks [UTC repeats with exclusions and completed overrides](#batch-6j-utc-timed-exceptions).
 Batch 6K checks [floating and named-zone repeats across daylight saving and travel](#batch-6k-local-timed-exceptions).
 Batch 6L checks [extra dates on repeating tasks](#batch-6l-additional-dates).
+Batch 6M checks [monthly repeats such as the third Monday](#batch-6m-monthly-weekdays).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -436,6 +437,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [Batch 6K](#batch-6k-local-timed-exceptions) covers floating and named-zone
       exceptions locally. [Batch 6L](#batch-6l-additional-dates) covers
       additional starts supplied by `RDATE` alongside a supported rule.
+      [Batch 6M](#batch-6m-monthly-weekdays) covers monthly rules that
+      choose one weekday by position and preserves one-time UTC alarms.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -1151,6 +1154,39 @@ CalDAV server. No changes to the live H-series tasks are needed.
 flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart test/infrastructure/local_database/caldav_description_repair_test.dart test/infrastructure/caldav/caldav_task_match_test.dart --name 'Batch 6L'
 ```
 
+### Batch 6M monthly weekdays
+
+**H12 · 27 December 2026, Windows and Betterbird.** The third-Monday
+series started on 18 January 2027 and was due on 19 January. Orlin kept
+**Custom repeat** through the notes edit. After one completion, two syncs
+and a restart, Orlin showed the completed 19 January copy and one active
+task due 16 February. Betterbird showed a 15 February start, a 16 February
+deadline and two occurrences remaining. Both clients retained the notes.
+
+**R20 local regression tests.** The sync tests use a temporary database
+and a local CalDAV server. The existing H-series tasks can stay as they are.
+
+- [x] Complete a third-Monday series offline with `BYDAY=3MO` and with
+      `BYDAY=MO;BYSETPOS=3`. Restart before sync. For starts on 18 January,
+      15 February and 15 March 2027, check that each deadline stays one day
+      later. After three completions expect two history copies and a
+      completed master. A second sync should make no writes.
+- [x] Check the last weekday across a weekend and a missing fifth Thursday
+      with a three-month interval. Keep the inclusive end date and count
+      only starts the rule generates. Honour exclusions, completed
+      overrides and extra dates.
+- [x] Keep a fixed UTC alarm at the original instant and a relative alert
+      15 minutes before the new deadline. Verify both after a server
+      reorders the rule. Require review if a competing change turns a
+      one-time alert into a repeating alert with the same displayed time.
+- [x] Refuse a mismatched start or unsupported combination of selectors.
+      Leave the active task, queue and server copy untouched.
+
+```powershell
+flutter test --no-pub test/features/tasks/domain/recurrence_step_test.dart
+flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart --name 'Batch 6M'
+```
+
 ### Repeat compatibility
 
 On 17 December 2026, Betterbird's **Incomplete Tasks** filter showed all 12
@@ -1365,7 +1401,7 @@ Use disposable tasks for the following checks on the updated build.
       Sync again and restart. Expect two tasks with no additional copies
       or review prompts. The automated tests check the raw UIDs, paths
       and revision times.
-- [ ] In Betterbird, create a disposable task that repeats on the third
+- [x] In Betterbird, create a disposable task that repeats on the third
       Monday of each month. In Orlin, open Repeat, keep **Custom repeat**
       and save. Edit only the notes. After sync, check that Betterbird
       still shows the third Monday. Select a different repeat in Orlin
@@ -1373,6 +1409,11 @@ Use disposable tasks for the following checks on the updated build.
       and reopen it. Check that **Custom repeat** is still selected after
       restart. The automated recovery tests cover list removal without
       needing to delete a real list.
+      For [6M](#batch-6m-monthly-weekdays), use a start on the third Monday
+      and a deadline the following day. Complete once in Orlin, sync twice
+      and check the next start in Betterbird. For a start on 18 January
+      2027 the next start should be 15 February, due 16 February. Verify
+      one active series in Orlin and one completed copy after restart.
 - [x] Compare D01–D03 across clients by first incomplete deadline and
       check the separate completed copies in Orlin and Reminders.
 - [ ] Restart Orlin and verify the D01–D03 dates and history remain

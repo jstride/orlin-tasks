@@ -508,6 +508,181 @@ void main() {
     },
   );
 
+  group('Batch 6M monthly weekdays', () {
+    Future<_AccountFixture> importMonthly(
+      String selector, {
+      String? trigger,
+    }) async {
+      final fixture = await demoAccount();
+      final dates = trigger == null
+          ? 'DTSTART;VALUE=DATE:20270118\r\nDUE;VALUE=DATE:20270119'
+          : 'DTSTART:20270118T085900Z\r\nDUE:20270118T090000Z';
+      final alarm = trigger == null
+          ? ''
+          : 'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Original\r\n'
+                '$trigger\r\nX-KEEP:yes\r\nEND:VALARM\r\n';
+      fixture.remoteCollection.addTask(
+        objectName: 'series.ics',
+        calendarData:
+            'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\n'
+            'UID:series\r\nSUMMARY:Series\r\nSTATUS:NEEDS-ACTION\r\n'
+            '$dates\r\nRRULE:FREQ=MONTHLY;$selector;COUNT=3\r\n$alarm'
+            'END:VTODO\r\nEND:VCALENDAR\r\n',
+      );
+      await harness.syncService.syncAccount(fixture.account);
+      return fixture;
+    }
+
+    for (final selector in ['BYDAY=3MO', 'BYDAY=MO;BYSETPOS=3']) {
+      test('offline third Monday through final sync with $selector', () async {
+        final fixture = await importMonthly(selector);
+        final remote = fixture.remoteCollection;
+        final deadlines = [
+          DateTime.utc(2027, 1, 19),
+          DateTime.utc(2027, 2, 16),
+          DateTime.utc(2027, 3, 16),
+        ];
+        var repo = harness.taskRepository;
+        var service = harness.syncService;
+        for (final (index, due) in deadlines.indexed) {
+          final series = _taskByUid(await repo.loadTasks(), 'series');
+          expect(series.dueAt, due);
+          expect(series.isCompleted, isFalse);
+          expect(
+            await setTaskCompletion(repo, series, completed: true, now: due),
+            isA<Success<Task>>(),
+          );
+          if (index == 0) {
+            (repo, service) = harness.restartFromDisk();
+            final queued = _taskByUid(await repo.loadTasks(), 'series');
+            expect(queued.pendingRepeatStart, DateTime.utc(2027, 2, 15));
+          }
+          final finished = index == deadlines.length - 1;
+          final current = finished ? index : index + 1;
+          for (final pushes in [finished ? 1 : 2, 0]) {
+            final result = await service.syncAccount(fixture.account);
+            final summary = (result as Success<TaskSyncSummary>).value;
+            expect(summary.hasWarnings, isFalse);
+            expect(summary.pushedChanges, pushes);
+            final rows = (await repo.loadTasks() as Success<List<Task>>).value;
+            final saved = rows.singleWhere((task) => task.uid == 'series');
+            expect(saved.isCompleted, finished);
+            expect(saved.dueAt, deadlines[current]);
+            expect(saved.dueIsDateOnly, isTrue);
+            expect(saved.pendingRepeatStart, isNull);
+            final history = rows.where((task) => task.uid != 'series');
+            expect(
+              history.every((t) => t.isCompleted && t.recurrenceRule == null),
+              isTrue,
+            );
+            expect(
+              history.map((task) => task.dueAt),
+              unorderedEquals(deadlines.take(current)),
+            );
+            expect(remote.objects, hasLength(current + 1));
+            final body = remote.objects['series.ics']!.calendarData;
+            final start = current == 1 ? '20270215' : '20270315';
+            expect(body, contains('DTSTART;VALUE=DATE:$start\r\n'));
+            expect(
+              body,
+              contains('RRULE:FREQ=MONTHLY;$selector;COUNT=${3 - current}\r\n'),
+            );
+          }
+        }
+      });
+    }
+
+    const relative = 'TRIGGER;RELATED=END:-PT15M';
+    const fixed = 'TRIGGER;VALUE=DATE-TIME:20270118T084500Z';
+    for (final trigger in [relative, fixed]) {
+      test(
+        'third Monday keeps the original alarm on read-back: $trigger',
+        () async {
+          final fixture = await importMonthly('BYDAY=3MO', trigger: trigger);
+          final repo = harness.taskRepository;
+          final task = _singleTask(await repo.loadTasks());
+          expect(task.reminderAt, DateTime.utc(2027, 1, 18, 8, 45));
+          expect(
+            await setTaskCompletion(
+              repo,
+              task,
+              completed: true,
+              now: task.dueAt!,
+            ),
+            isA<Success<Task>>(),
+          );
+          final expected = trigger == fixed
+              ? task.reminderAt
+              : DateTime.utc(2027, 2, 15, 8, 45);
+          expect(
+            _taskByUid(await repo.loadTasks(), 'series').reminderAt,
+            expected,
+          );
+          // Reordering forces verification via GET without changing the rule.
+          harness.server.normalizeUpload = (body) =>
+              body.replaceFirst('BYDAY=3MO;COUNT=2', 'COUNT=2;BYDAY=3MO');
+          final result = await harness.syncService.syncAccount(fixture.account);
+          expect(
+            (result as Success<TaskSyncSummary>).value.hasWarnings,
+            isFalse,
+          );
+          final saved = _taskByUid(await repo.loadTasks(), 'series');
+          expect(saved.dueAt, DateTime.utc(2027, 2, 15, 9));
+          expect(saved.reminderAt, expected);
+          expect(saved.pendingRepeatStart, isNull);
+          final body =
+              fixture.remoteCollection.objects['series.ics']!.calendarData;
+          expect(body, contains('COUNT=2;BYDAY=3MO'));
+          expect(
+            body,
+            contains('DESCRIPTION:Original\r\n$trigger\r\nX-KEEP:yes'),
+          );
+        },
+      );
+    }
+
+    test('a competing change from fixed to repeating needs review even at the same time', () async {
+      const future = 'TRIGGER;VALUE=DATE-TIME:20270215T084500Z';
+      final fixture = await importMonthly('BYDAY=3MO', trigger: future);
+      final repo = harness.taskRepository;
+      final task = _singleTask(await repo.loadTasks());
+      expect(
+        await setTaskCompletion(repo, task, completed: true, now: task.dueAt!),
+        isA<Success<Task>>(),
+      );
+      final remote = fixture.remoteCollection;
+      final competing = remote.putObject(
+        objectName: 'series.ics',
+        calendarData: remote.objects['series.ics']!.calendarData
+            .replaceAll('20270118T', '20270215T')
+            .replaceFirst('COUNT=3', 'COUNT=2')
+            .replaceFirst(future, relative),
+      );
+      final sync = await harness.syncService.syncAccount(fixture.account);
+      expect((sync as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
+      final latest = _taskByUid(await repo.loadTasks(), 'series');
+      expect(latest.reminderAt, DateTime.utc(2027, 2, 15, 8, 45));
+      expect(latest.conflictDraft!.reminderAt, latest.reminderAt);
+      expect(remote.objects['series.ics'], same(competing));
+    });
+
+    test('a mismatched weekday leaves the master and queue alone', () async {
+      final fixture = await importMonthly('BYDAY=2MO');
+      final remote = fixture.remoteCollection;
+      final before = remote.objects['series.ics'];
+      final repo = harness.taskRepository;
+      final task = _singleTask(await repo.loadTasks());
+      expect(
+        await setTaskCompletion(repo, task, completed: true, now: task.dueAt!),
+        isA<Failure<Task>>(),
+      );
+      final result = await harness.syncService.syncAccount(fixture.account);
+      expect((result as Success<TaskSyncSummary>).value.pushedChanges, 0);
+      expect(remote.objects['series.ics'], same(before));
+      expect(_singleTask(await repo.loadTasks()).isCompleted, isFalse);
+    });
+  });
+
   group('Batch 6L additional dates', () {
     const added = 'RDATE:20270203T085900Z,20270122T085900Z';
     const split = 'RDATE:20270122T085900Z\r\nRDATE:20270203T085900Z';

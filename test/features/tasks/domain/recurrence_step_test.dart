@@ -69,6 +69,65 @@ void main() {
     );
   });
 
+  test('third Monday follows the month interval and keeps the wall time', () {
+    for (final rule in [
+      'byday=3mo;freq=monthly;interval=2',
+      'FREQ=MONTHLY;BYDAY=MO;BYSETPOS=3;INTERVAL=2',
+    ]) {
+      final next = nextRecurrence(
+        start: DateTime.utc(2026, 12, 21, 9, 30, 45),
+        rule: rule,
+      )!;
+      expect(next.start, DateTime.utc(2027, 2, 15, 9, 30, 45));
+      expect(next.rule, rule);
+    }
+  });
+
+  test('signed weekdays count from the start or end of the month', () {
+    expect(
+      nextRecurrence(
+        start: DateTime.utc(2026, 12, 8),
+        rule: 'FREQ=MONTHLY;BYDAY=+2TU',
+      )!.start,
+      DateTime.utc(2027, 1, 12),
+    );
+    const rule = 'FREQ=MONTHLY;BYDAY=-1FR;UNTIL=20270129';
+    final last = nextRecurrence(start: DateTime.utc(2026, 12, 25), rule: rule)!;
+    expect(last.start, DateTime.utc(2027, 1, 29));
+    expect(nextRecurrence(start: last.start, rule: last.rule), isNull);
+  });
+
+  test('missing fifth Thursdays skip whole intervals without using COUNT', () {
+    // March and June have four Thursdays. April is outside the interval.
+    final next = nextRecurrence(
+      start: DateTime.utc(2026, 12, 31),
+      rule: 'FREQ=MONTHLY;INTERVAL=3;BYDAY=5TH;COUNT=2',
+    )!;
+    expect(next.start, DateTime.utc(2027, 9, 30));
+    expect(next.rule, 'FREQ=MONTHLY;INTERVAL=3;BYDAY=5TH;COUNT=1');
+    expect(nextRecurrence(start: next.start, rule: next.rule), isNull);
+  });
+
+  test('monthly BYSETPOS selects from all matching days in date order', () {
+    const rule = 'FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1';
+    var start = DateTime.utc(2026, 12, 31);
+    for (final lastWeekday in [
+      DateTime.utc(2027, 1, 29),
+      DateTime.utc(2027, 2, 26),
+      DateTime.utc(2027, 3, 31),
+    ]) {
+      start = nextRecurrence(start: start, rule: rule)!.start;
+      expect(start, lastWeekday);
+    }
+    expect(
+      nextRecurrence(
+        start: DateTime.utc(2026, 12, 8),
+        rule: 'FREQ=MONTHLY;BYDAY=TU,MO;BYSETPOS=3',
+      )!.start,
+      DateTime.utc(2027, 1, 11),
+    );
+  });
+
   test('leap years preserve the clock and skip the 2100 exception', () {
     final next = nextRecurrence(
       start: DateTime.utc(2096, 2, 29, 13, 24, 45),
@@ -116,7 +175,20 @@ void main() {
       'FREQ=DAILY;UNTIL=20261218Z',
       'FREQ=WEEKLY;WKST=XX',
       'FREQ=WEEKLY;BYDAY=MO',
-      'FREQ=MONTHLY;BYDAY=3TH',
+      'FREQ=MONTHLY;BYDAY=2TH',
+      'FREQ=MONTHLY;BYDAY=TH;BYSETPOS=-1;COUNT=1',
+      'FREQ=MONTHLY;BYDAY=TH',
+      'FREQ=MONTHLY;BYDAY=0TH',
+      'FREQ=MONTHLY;BYDAY=6TH',
+      'FREQ=MONTHLY;BYDAY=3TH,4TH',
+      'FREQ=MONTHLY;BYDAY=3TH;BYMONTHDAY=17',
+      'FREQ=MONTHLY;BYDAY=3TH;BYSETPOS=1',
+      'FREQ=MONTHLY;BYSETPOS=1',
+      'FREQ=MONTHLY;BYDAY=TH;BYSETPOS=0',
+      'FREQ=MONTHLY;BYDAY=TH;BYSETPOS=3,-1',
+      'FREQ=MONTHLY;BYDAY=TH,3FR;BYSETPOS=3',
+      'FREQ=WEEKLY;BYDAY=TH;BYSETPOS=1',
+      'FREQ=YEARLY;BYDAY=3TH',
       'FREQ=MONTHLY;BYMONTHDAY=-1',
       'FREQ=YEARLY;BYSETPOS=1',
       'FREQ=DAILY;INTERVAL=2147483647',
