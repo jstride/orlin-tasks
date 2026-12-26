@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -36,6 +36,7 @@ checks for R18. [Test these together](#phase-5-device-checks).
 Batch 6A revisits D02 and D05 with [two focused checks](#batch-6a-recurring-tasks).
 Batch 6B checks [time zones and offline travel](#batch-6b-time-zones).
 Batch 6C compares [how clients handle a completed first occurrence](#batch-6c-reminders-comparison).
+Batch 6D checks [which occurrence Reminders completes](#batch-6d-reminders-completion).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -412,9 +413,10 @@ is valid. RFC links here explain the relevant data model or recommendation.
       and weekly, monthly and yearly advances. [Batch 6A](#batch-6a-recurring-tasks)
       covers D02 and D05 locally. [Batch 6C](#batch-6c-reminders-comparison)
       verifies H01 locally. Orlin and Betterbird agreed on all four first
-      open deadlines. Investigate why Reminders showed the original deadline
-      for H06–H08 and whether this affects completion. Preserve the original
-      series and its history.
+      open deadlines. Reminders showed the original deadline for H06–H08.
+      [Batch 6D](#batch-6d-reminders-completion) confirmed that Reminders
+      recorded an excluded deadline as completed on H10. Orlin preserves
+      the returned history but cannot yet advance the rewritten H10 safely.
 
 ### P2 — Cross-client behaviour
 
@@ -857,6 +859,95 @@ Run the nine focused tests from the repository root.
 
 ```powershell
 flutter test --no-pub test/infrastructure/caldav/caldav_etag_test.dart test/infrastructure/caldav/icalendar_component_preservation_test.dart test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/recurrence_rule_test.dart test/infrastructure/caldav/icalendar_schedule_preservation_test.dart --name 'H01|Batch 6C'
+```
+
+### Batch 6D Reminders completion
+
+Does Reminders complete the first valid deadline when it displays a date
+that the series excludes? Use [phase6d-completion.ics](../test/fixtures/phase6d-completion.ics).
+H10 and H11 copy H07 and H09 with fresh UIDs. Both have exactly two open
+deadlines, **21 and 22 January 2027**. Leave H01 and H06–H09 untouched.
+
+- [x] Run [five local sync tests](../test/features/tasks/application/task_sync_service_integration_test.dart).
+      Replay the dates, counts and exclusions observed on the device, plus
+      four alternatives covering separate history, completed overrides and
+      mismatched deadlines. Verify two syncs and a disk restart without
+      writing back to the server.
+- [x] **Before completing anything**, import the file **once** through
+      Betterbird into a disposable CalDAV list. Sync Orlin and wait for both
+      tasks in Reminders. Capture both dates in Reminders and compare Orlin
+      with Betterbird → **Incomplete Tasks**. Use the earliest **Due** date.
+      **26 December 2026.** Orlin and Betterbird both showed 21 January
+      2027 for H10 and H11. A read-only check of Orlin's cache confirmed
+      both original UIDs, dates and repeat counts. Only H10 had an
+      `EXDATE` for 19 January. Neither had a completed override or conflict.
+      Reminders again showed the earlier date only for the excluded series.
+- [x] In **iOS Reminders only**, tick **H11 Control** once, then **H10
+      Exclusion only** once. Leave the next occurrences unchecked. Use
+      **Show Completed** and capture both the completed and open rows.
+- [x] Compare the completed deadlines in Reminders with the synced history
+      in Orlin. Check the first open deadline in all three clients. On
+      26 December 2026, all three agreed on the open dates below.
+
+| Task | Original start / due | Repeat and exception | Reminders before | Completed due / next due after sync |
+| --- | --- | --- | --- | --- |
+| H10 Exclusion only | 19 / 20 Jan | Daily × 3, exclude start 19 Jan | 20 Jan | **20 Jan / 21 Jan** |
+| H11 Control | 20 / 21 Jan | Daily × 2, no exceptions | 21 Jan | **21 Jan / 22 Jan** |
+
+**H11 passed. H10 recorded the excluded deadline.** In the original H10,
+excluding the 19 January start removes the 20 January deadline. The first
+valid deadline was 21 January. A read-only check of the synced calendar
+data found a separate completed UID for each task. H10's completed copy
+was due on 20 January. Both valid deadlines are still open.
+
+The active tasks retained their UIDs. Both now have equal all-day `DTSTART`
+and `DUE` values. H11 has 22 January and `COUNT=1`. H10 has 21 January,
+`COUNT=2` and the original `EXDATE` for 19 January. The local replay
+confirmed that Orlin refuses another H10 completion without queuing changes.
+
+**H07 and H09 are inconclusive.** Neither has a separate completed copy.
+Both starts now match their deadlines. H07's first open deadline moved
+back to 20 January and H09 stayed due on 21 January. Their cached
+`LAST-MODIFIED` times fall between those of H11's completed copy and
+active series on 26 December 2026.
+
+| Record | Time in Perth |
+| --- | --- |
+| H11 completed copy | 12:06:58 |
+| H09 active series | 12:06:59 |
+| H07 active series | 12:07:00 |
+| H11 active series | 12:07:01 |
+
+H07, H09 and H11 have `X-APPLE-SORT-ORDER` on their active series.
+An automatic list update is possible. The records cannot establish who
+made the changes or whether H07 or H09 was edited manually. Keep the
+original 6C observations and use H10 and H11 for the completion comparison.
+
+**Refresh timing.** The tester sometimes swipes down on the iPhone's
+Calendars list while waiting for Reminders. Apple documents this gesture
+for [refreshing calendar events](https://support.apple.com/en-au/102543).
+The timing of any swipe relative to H07 and H09 is unknown. These checks
+establish the synced dates only. They cannot tell us if a push arrived or
+if a refresh caused an edit.
+
+On 26 December 2026, iOS showed global Push enabled and Fetch for all
+three Forward Email Calendars and Reminders accounts. The tester changed
+the shared Fetch schedule from Automatically to Every 15 Minutes.
+The effect on refresh timing is still unverified.
+
+- [ ] On a fresh non-repeating test task, rename it in Orlin and confirm
+      the new title in Betterbird. Record the time of the rename, when
+      Reminders first shows it and the time of any manual refresh.
+      Keep this check separate from recurrence testing.
+
+- [ ] **R20 follow-up.** Test a rename and the next completion locally
+      on the returned H10 schedule. Preserve both valid deadlines, the
+      earlier exclusion and the separate history. Check H07 separately
+      because moving its start back one day would hit the excluded date.
+      Leave the device examples untouched.
+
+```powershell
+flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart --name 'Batch 6D'
 ```
 
 ### Repeat compatibility

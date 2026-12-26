@@ -19,6 +19,7 @@ import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_identity.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_resource_id.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_advance.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
 
 import '../../../support/fake_caldav_server.dart';
@@ -506,6 +507,250 @@ void main() {
       }
     },
   );
+
+  group('Batch 6D Reminders completion', () {
+    const titles = {'h10': 'H10 Exclusion only', 'h11': 'H11 Control'};
+    late _AccountFixture fixture;
+
+    Future<void> sync(TaskSyncService service) async {
+      final result = await service.syncAccount(fixture.account);
+      final summary = (result as Success<TaskSyncSummary>).value;
+      expect(summary.hasWarnings, isFalse);
+      expect(summary.pushedChanges, 0);
+    }
+
+    setUp(() async {
+      fixture = await demoAccount();
+      final remote = fixture.remoteCollection;
+      final calendar = File('test/fixtures/phase6d-completion.ics')
+          .readAsLinesSync()
+          .join('\n');
+      final todos = RegExp(
+        r'BEGIN:VTODO\n.*?\nEND:VTODO',
+        dotAll: true,
+      ).allMatches(calendar).map((match) => match[0]!);
+      expect(todos, hasLength(2));
+      for (final id in titles.keys) {
+        final todo = todos.singleWhere(
+          (body) => body.contains('UID:phase6d-$id@orlin.invalid\n'),
+        );
+        expect(todo, contains('SUMMARY:${titles[id]}\n'));
+        expect(todo.contains('EXDATE;VALUE=DATE:20270119'), id == 'h10');
+        remote.addTask(
+          objectName: '$id.ics',
+          calendarData: 'BEGIN:VCALENDAR\nVERSION:2.0\n$todo\nEND:VCALENDAR\n',
+        );
+      }
+
+      await sync(harness.syncService);
+      final repo = harness.taskRepository;
+      final initial = (await repo.loadTasks() as Success<List<Task>>).value;
+      expect(initial, hasLength(2));
+      for (final task in initial) {
+        expect(task.isCompleted, isFalse);
+        expect(task.dueAt, DateTime.utc(2027, 1, 21));
+        expect(advanceCalendarTask(task)?.dueAt, DateTime.utc(2027, 1, 22));
+      }
+    });
+
+    test('replays the H10 and H11 dates returned after one tap each', () async {
+      final remote = fixture.remoteCollection;
+      // Both series now start on their due date. H10 still excludes the
+      // original start, and its separate history has the excluded deadline.
+      for (final (id, day, count) in [('h10', 21, 2), ('h11', 22, 1)]) {
+        final title = titles[id]!;
+        remote.putObject(
+          objectName: '$id.ics',
+          calendarData: _vtodo(
+            uid: 'phase6d-$id@orlin.invalid',
+            summary: title,
+            recurrenceRule: 'FREQ=DAILY;COUNT=$count',
+            customProperties: [
+              'DTSTART;VALUE=DATE:202701$day',
+              'DUE;VALUE=DATE:202701$day',
+              if (id == 'h10') 'EXDATE;VALUE=DATE:20270119',
+            ],
+          ),
+        );
+        remote.addTask(
+          objectName: '$id-done.ics',
+          calendarData: _vtodo(
+            uid: '$id-done',
+            summary: title,
+            status: 'COMPLETED',
+            completedAt: '20261226T040000Z',
+            customProperties: [
+              'DTSTART;VALUE=DATE:202701${day - 1}',
+              'DUE;VALUE=DATE:202701${day - 1}',
+              'PERCENT-COMPLETE:100',
+            ],
+          ),
+        );
+      }
+
+      await sync(harness.syncService);
+      await sync(harness.syncService);
+      final (repo, service) = harness.restartFromDisk();
+      final rows = (await repo.loadTasks() as Success<List<Task>>).value;
+      expect(rows, hasLength(4));
+      expect(
+        rows.map((t) => t.syncStatus),
+        everyElement(TaskSyncStatus.synced),
+      );
+      Task byUid(String uid) => rows.singleWhere((task) => task.uid == uid);
+      final h10 = byUid('phase6d-h10@orlin.invalid');
+      final h11 = byUid('phase6d-h11@orlin.invalid');
+      expect(h10.isCompleted, isFalse);
+      expect(h10.dueAt, DateTime.utc(2027, 1, 21));
+      expect(h10.recurrenceRule, 'FREQ=DAILY;COUNT=2');
+      expect(h10.sourceCalendarData, contains('EXDATE;VALUE=DATE:20270119'));
+      expect(h11.isCompleted, isFalse);
+      expect(h11.dueAt, DateTime.utc(2027, 1, 22));
+      expect(advanceCalendarTask(h11), isNull);
+      for (final (uid, day) in [('h10-done', 20), ('h11-done', 21)]) {
+        final history = byUid(uid);
+        expect(history.isCompleted, isTrue);
+        expect(history.dueAt, DateTime.utc(2027, 1, day));
+        expect(history.recurrenceRule, isNull);
+      }
+
+      // Until Orlin can safely advance this shape, leave both copies intact.
+      final result = await setTaskCompletion(
+        repo,
+        h10,
+        completed: true,
+        now: DateTime.utc(2026, 12, 26, 5),
+      );
+      expect(
+        (result as Failure<Task>).error.code,
+        AppErrorCode.validationFailed,
+      );
+      expect(
+        (await repo.loadPendingSyncTasks() as Success<List<Task>>).value,
+        isEmpty,
+      );
+      await sync(service);
+      expect(
+        harness.server.requests.map((r) => r.method),
+        everyElement(isIn(['PROPFIND', 'REPORT', 'GET'])),
+      );
+    });
+
+    // Compare other possible server responses with the observed pair.
+    for (final (scenario, embedded, h10Done, h10Open) in [
+      ('separate history with both masters advanced', false, 21, 22),
+      ('completed overrides advance both series', true, 21, 22),
+      ('excluded date recorded and 21st still open', false, 20, 21),
+      ('excluded date recorded despite advancing to 22nd', false, 20, 22),
+    ]) {
+      test(scenario, () async {
+        final repo = harness.taskRepository;
+        final remote = fixture.remoteCollection;
+
+        for (final MapEntry(key: id, value: title) in titles.entries) {
+          final master = remote.objects['$id.ics']!.calendarData;
+          if (embedded) {
+            final override =
+                'BEGIN:VTODO\nUID:phase6d-$id@orlin.invalid\n'
+                'DTSTAMP:20261226T040000Z\nSUMMARY:$title\n'
+                'RECURRENCE-ID;VALUE=DATE:20270120\n'
+                'DTSTART;VALUE=DATE:20270120\nDUE;VALUE=DATE:20270121\n'
+                'STATUS:COMPLETED\nCOMPLETED:20261226T040000Z\nEND:VTODO\n';
+            remote.putObject(
+              objectName: '$id.ics',
+              calendarData: master.replaceFirst(
+                'END:VCALENDAR',
+                '${override}END:VCALENDAR',
+              ),
+            );
+          } else {
+            remote.addTask(
+              objectName: '$id-done.ics',
+              calendarData: _vtodo(
+                uid: '$id-done',
+                summary: title,
+                status: 'COMPLETED',
+                completedAt: '20261226T040000Z',
+                customProperties: [
+                  'DUE;VALUE=DATE:202701${id == 'h10' ? h10Done : 21}',
+                ],
+              ),
+            );
+            // A separate history item cannot by itself advance the master.
+            if (id == 'h10' && h10Open == 21) continue;
+            remote.putObject(
+              objectName: '$id.ics',
+              calendarData: master.replaceFirst(
+                'END:VTODO',
+                'EXDATE;VALUE=DATE:20270120\nEND:VTODO',
+              ),
+            );
+          }
+        }
+
+        Future<void> check(SqliteTaskRepository repository) async {
+          final rows =
+              (await repository.loadTasks() as Success<List<Task>>).value;
+          expect(rows, hasLength(embedded ? 2 : 4));
+          expect(
+            rows.map((t) => t.syncStatus),
+            everyElement(TaskSyncStatus.synced),
+          );
+          for (final id in titles.keys) {
+            final active = rows.singleWhere(
+              (t) => t.uid == 'phase6d-$id@orlin.invalid',
+            );
+            final day = id == 'h10' ? h10Open : 22;
+            expect(active.isCompleted, isFalse);
+            expect(active.dueIsDateOnly, isTrue);
+            expect(active.dueAt, DateTime.utc(2027, 1, day));
+            final next = advanceCalendarTask(active);
+            if (day == 22) {
+              expect(next, isNull);
+            } else {
+              expect(next?.dueAt, DateTime.utc(2027, 1, 22));
+            }
+            if (id == 'h10') {
+              expect(
+                active.sourceCalendarData,
+                contains('EXDATE;VALUE=DATE:20270119'),
+              );
+            }
+            if (embedded) {
+              expect(
+                active.sourceCalendarData,
+                contains('RECURRENCE-ID;VALUE=DATE:20270120'),
+              );
+              expect(
+                active.sourceCalendarData,
+                contains('COMPLETED:20261226T040000Z'),
+              );
+            } else {
+              final history = rows.singleWhere((t) => t.uid == '$id-done');
+              expect(history.isCompleted, isTrue);
+              expect(
+                history.dueAt,
+                DateTime.utc(2027, 1, id == 'h10' ? h10Done : 21),
+              );
+              expect(history.completedAt, DateTime.utc(2026, 12, 26, 4));
+            }
+          }
+        }
+
+        await sync(harness.syncService);
+        await check(repo);
+        await sync(harness.syncService);
+        final (reopened, service) = harness.restartFromDisk();
+        await check(reopened);
+        await sync(service);
+        await check(reopened);
+        expect(
+          harness.server.requests.map((r) => r.method),
+          everyElement(isIn(['PROPFIND', 'REPORT', 'GET'])),
+        );
+      });
+    }
+  });
 
   test(
     'D02 a competing rename cannot silently move the series anchor',

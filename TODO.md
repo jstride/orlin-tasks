@@ -38,7 +38,11 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       [Batch 6C](TODO/CALDAV-COMPLIANCE.md#batch-6c-reminders-comparison)
       confirmed that Orlin and Betterbird agree on all four first open
       deadlines. Reminders showed H06–H08 one day earlier and agreed on
-      H09. The interoperability issue remains open under R20.
+      H09. [Batch 6D](TODO/CALDAV-COMPLIANCE.md#batch-6d-reminders-completion)
+      confirmed that Reminders recorded H10's excluded deadline as
+      completed. H11 advanced correctly. R20 remains open for safely
+      editing and completing series with equal start and due dates
+      and an earlier exclusion.
 
 ## Open: device checks and store submission
 
