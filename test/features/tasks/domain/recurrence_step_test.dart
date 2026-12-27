@@ -804,9 +804,65 @@ void main() {
           'BYMINUTE=$values;BYSECOND=$values;BYSETPOS=1,-1';
       final next = nextRecurrence(start: DateTime.utc(2028), rule: rule)!;
       expect(next.start, DateTime.utc(2028, 12, 31, 21, 21, 21));
+      var probes = 0;
+      final local = nextRecurrence(
+        start: DateTime.utc(2028),
+        rule: rule,
+        toUtc: (wall) {
+          probes++;
+          return wall;
+        },
+      );
+      expect(local, next);
+      expect(probes, 2);
       expect(
         nextRecurrence(start: next.start, rule: rule)!.start,
         DateTime.utc(2029),
+      );
+    });
+  });
+
+  group('Batch 6AD positions across daylight saving gaps', () {
+    DateTime? resolve(DateTime wall) {
+      final gap = DateTime.utc(2027, 10, 3, 2);
+      if (wall.isBefore(gap)) return wall.subtract(const Duration(hours: 10));
+      if (wall.isBefore(gap.add(const Duration(hours: 1)))) return null;
+      return wall.subtract(const Duration(hours: 11));
+    }
+
+    test('rank only real starts before applying an inclusive UTC limit', () {
+      const rule = 'FREQ=DAILY;BYHOUR=2,3;BYSETPOS=1;UNTIL=20271002T163000Z';
+      final next = nextRecurrence(
+        start: DateTime.utc(2027, 10, 2, 2, 30),
+        rule: rule,
+        toUtc: resolve,
+      )!;
+      expect(next.start, DateTime.utc(2027, 10, 3, 3, 30));
+      expect(
+        nextRecurrence(start: next.start, rule: rule, toUtc: resolve),
+        isNull,
+      );
+    });
+
+    test('a missing position skips a period without spending a count', () {
+      const rule = 'FREQ=DAILY;BYHOUR=1,2,3;BYSETPOS=3';
+      final next = nextRecurrence(
+        start: DateTime.utc(2027, 10, 2, 3),
+        rule: '$rule;COUNT=3',
+        toUtc: resolve,
+      )!;
+      expect(next.start, DateTime.utc(2027, 10, 4, 3));
+      expect(next.rule, '$rule;COUNT=2');
+    });
+
+    test('validate the current position after filtering even for COUNT=1', () {
+      expect(
+        () => nextRecurrence(
+          start: DateTime.utc(2027, 10, 3, 3),
+          rule: 'FREQ=DAILY;BYHOUR=1,2,3;BYSETPOS=3;COUNT=1',
+          toUtc: resolve,
+        ),
+        throwsFormatException,
       );
     });
   });

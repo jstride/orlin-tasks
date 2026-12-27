@@ -262,6 +262,10 @@ Responsibilities:
 - Store device-local manual task order for Today drag-and-drop. This ordering
   resolves tasks that share a due time and is never serialized as a fabricated
   CalDAV due time.
+- Keep sort preferences separate from drag order. Alphabetical compares
+  titles ignoring case. Date created sorts oldest first and retains the
+  stored `manual` value for compatibility. Today persists its selection.
+  Individual lists and smart lists keep theirs for the session.
 - Store sync metadata
 - Cache the last server-supplied iCalendar object so offline edits can retain
   unmodelled vTODO properties on their next upload
@@ -1177,6 +1181,9 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   millions of starts stores only the dates and individual clock lists.
   Reject a starting value outside the selected set. Overlapping positions
   consume one occurrence and empty periods consume none.
+  For local times, exclude starts in a daylight saving gap before
+  ranking `BYSETPOS` from either end. Bound the work for dense rules
+  and stop safely when the requested position cannot be resolved.
 - **Count weeks within a week year.** For yearly `BYWEEKNO` with explicit
   unnumbered weekdays, week one begins on the `WKST` on or before 4 January.
   The fourth day of the current week determines its year. Count signed
@@ -1193,6 +1200,10 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   the returned start against the writer's expected schedule even when
   there are no exceptions. A changed start can alter future occurrences
   while leaving the current deadline unchanged.
+- **Protect explicit dates.** A direct `RDATE` on the selected VTODO
+  can define a series even without an `RRULE`. Block completion and
+  reopening when Orlin cannot safely advance it. Leave the task and
+  sync queue intact. Ignore properties in sibling or nested components.
 - **Keep one active series.** A simple series retains its UID, source,
   location and ETag. Move its start and deadline together and decrement
   `COUNT` when present. Compare the next start with the inclusive `UNTIL`
@@ -1404,6 +1415,11 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   records `last_pushed_at_ms` on the acknowledged row so a stale REPORT
   can omit it for up to two minutes without removing it locally, even
   after restart. Downloads alone grant no such protection.
+  When this protection retains a missing task, clear the list's cached
+  sync token and collection tag in the same transaction. The next sync
+  must recheck the listing even if the server markers stay unchanged.
+  An authoritative listing after the grace period can then remove the
+  missing synced row.
 - **Keep unedited properties.** Orlin replaces changed fields in the selected
   VTODO and appends new ones before its children. The placeholder “Untitled
   task” is for display. An absent or blank summary survives completing the

@@ -891,6 +891,81 @@ void main() {
     );
   });
 
+  group('Batch 6AD first valid time', () {
+    checkCalendarSeries(
+      batch: '6ad',
+      id: 'h27',
+      frequency: 'DAILY',
+      fixtureFile: 'phase6ad-repeats.ics',
+      selector: 'BYHOUR=2,3;BYSETPOS=1',
+      reordered: 'BYSETPOS=1;BYHOUR=3,2',
+      competingSelector: 'BYHOUR=2,3,4;BYSETPOS=1',
+      tzid: 'Australia/Sydney',
+      starts: [
+        '20271002T023000+1000',
+        '20271003T033000+1100',
+        '20271004T023000+1100',
+        '20271005T023000+1100',
+      ],
+      timedDues: [
+        '20271002T033000+1000',
+        '20271003T043000+1100',
+        '20271004T033000+1100',
+        '20271005T033000+1100',
+      ],
+    );
+  });
+
+  group('Batch 6AD last valid time', () {
+    checkCalendarSeries(
+      batch: '6ad',
+      id: 'h28',
+      frequency: 'DAILY',
+      fixtureFile: 'phase6ad-repeats.ics',
+      selector: 'BYHOUR=1,2;BYSETPOS=-1',
+      reordered: 'BYSETPOS=-1;BYHOUR=2,1',
+      competingSelector: 'BYHOUR=1,2,4;BYSETPOS=-1',
+      tzid: 'Australia/Sydney',
+      starts: [
+        '20271002T023000+1000',
+        '20271003T013000+1000',
+        '20271004T023000+1100',
+        '20271005T023000+1100',
+      ],
+      timedDues: [
+        '20271002T024500+1000',
+        '20271003T014500+1000',
+        '20271004T024500+1100',
+        '20271005T024500+1100',
+      ],
+    );
+  });
+
+  group('Batch 6AD missing third time', () {
+    checkCalendarSeries(
+      batch: '6ad',
+      id: 'h29',
+      frequency: 'DAILY',
+      fixtureFile: 'phase6ad-repeats.ics',
+      selector: 'BYHOUR=1,2,3;BYSETPOS=3',
+      reordered: 'BYSETPOS=3;BYHOUR=3,2,1',
+      competingSelector: 'BYHOUR=1,2,3,4;BYSETPOS=3',
+      tzid: 'Australia/Sydney',
+      starts: [
+        '20271002T033000+1000',
+        '20271004T033000+1100',
+        '20271005T033000+1100',
+        '20271006T033000+1100',
+      ],
+      timedDues: [
+        '20271002T043000+1000',
+        '20271004T043000+1100',
+        '20271005T043000+1100',
+        '20271006T043000+1100',
+      ],
+    );
+  });
+
   group('Batch 6M monthly weekdays', () {
     Future<_AccountFixture> importMonthly(
       String selector, {
@@ -7231,6 +7306,45 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       },
     );
   });
+
+  test(
+    'rechecks a missing upload after grace despite unchanged markers',
+    () async {
+      final fixture = await demoAccount();
+      final remote = fixture.remoteCollection;
+      remote.addTask(
+        objectName: 'item.ics',
+        calendarData: _vtodo(uid: 'item', summary: 'Original'),
+      );
+      final repo = harness.taskRepository;
+      Future<int> refresh() async {
+        final result = await harness.syncService.syncAccount(fixture.account);
+        return (result as Success<TaskSyncSummary>).value.refreshedLists;
+      }
+
+      await refresh();
+      final task = _singleTask(await repo.loadTasks());
+      await repo.updateTask(
+        task.copyWith(
+          title: 'Edited',
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        ),
+      );
+      final push = await harness.syncService.pushAccountChanges(
+        fixture.account,
+      );
+      expect((push as Success<TaskSyncSummary>).value.pushedChanges, 1);
+      remote.removeObject('item.ics');
+      expect(await refresh(), 1);
+      expect(_singleTask(await repo.loadTasks()).title, 'Edited');
+
+      // Age the upload without sleeping or changing the server token.
+      harness.database.raw.execute('UPDATE tasks SET last_pushed_at_ms = 0');
+      expect(await refresh(), 1);
+      expect((await repo.loadTasks() as Success<List<Task>>).value, isEmpty);
+      expect(await refresh(), 0);
+    },
+  );
 }
 
 class _BeforePutResponse extends http.BaseClient {

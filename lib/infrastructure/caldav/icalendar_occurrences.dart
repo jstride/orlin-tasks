@@ -20,6 +20,25 @@ bool hasOccurrenceReferences(SourceCalendarParts source) =>
       }.contains(parseContentLine(line)?.name),
     );
 
+/// RDATE can define a series without RRULE. Removing an RRULE also leaves
+/// independent RDATEs in the source. A status edit would affect every date.
+bool canCompleteAsSingleTask(Task task) {
+  final data = task.sourceCalendarData;
+  if (data == null || !_exceptionMarker.hasMatch(data)) return true;
+  try {
+    final source = SourceCalendarParts.identified(
+      data,
+      todoIndex: task.sourceTodoIndex,
+      uid: task.uid,
+    );
+    return !source.properties.any(
+      (line) => parseContentLine(line)?.name == 'RDATE',
+    );
+  } on FormatException {
+    return false;
+  }
+}
+
 /// Show the first unexcluded occurrence without altering the source or RRULE.
 /// Only project an exact master schedule, never an already projected row or
 /// an offline edit that has a different schedule.
@@ -581,8 +600,7 @@ class OccurrenceClock {
         start: cursor,
         rule: rule,
         dateOnly: isDate,
-        // Only a real start can be compared with a UTC UNTIL.
-        toUtc: tryInstant,
+        toUtc: zone == null ? null : tryInstant,
       );
       if (next == null || tryInstant(next.start) != null) return next;
       onGap?.call();

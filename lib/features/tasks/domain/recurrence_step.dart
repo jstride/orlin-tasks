@@ -5,7 +5,7 @@ const _clockParts = {'BYHOUR', 'BYMINUTE', 'BYSECOND'};
 /// Advances one occurrence of a simple rule (RFC 5545 §3.3.10).
 ///
 /// [start] and the result use UTC as a carrier for the series' calendar
-/// fields. Only a UTC UNTIL needs [toUtc] to compare the actual instant.
+/// fields. [toUtc] resolves UTC limits and removes gaps before BYSETPOS.
 /// If [toUtc] returns null the caller must skip this missing local time
 /// and try the next candidate with the original rule.
 /// Set [dateOnly] for DATE starts. A midnight DATE-TIME still has a clock.
@@ -45,6 +45,7 @@ const _clockParts = {'BYHOUR', 'BYMINUTE', 'BYSECOND'};
     interval,
     weekStart,
     last: count == 1,
+    toUtc: dateOnly ? null : toUtc,
   );
   if (next == null) return null;
   if (next.year > 9999) throw _unsupported;
@@ -297,9 +298,20 @@ class _CalendarSelectors {
     int interval,
     int weekStart, {
     required bool last,
+    DateTime? Function(DateTime wall)? toUtc,
   }) {
+    // A missing local time can change the selected positions, even in an
+    // otherwise identical week. Bound work on sparse or impossible rules.
+    final localPositions = positions != null && toUtc != null;
+    var probes = 0;
+    bool exists(DateTime wall) {
+      if (++probes > 4096) throw _unsupported;
+      return toUtc!(wall) != null;
+    }
+
     final limit = switch (frequency) {
-      'DAILY' => months == null && monthDays == null ? 7 : _cycleDays,
+      'DAILY' =>
+        months == null && monthDays == null && !localPositions ? 7 : _cycleDays,
       'WEEKLY' => _cycleDays ~/ 7,
       'MONTHLY' => 4800,
       _ => 400,
@@ -333,6 +345,7 @@ class _CalendarSelectors {
       final result = _nextInPeriod(
         datesForStep(step),
         after: step == 0 ? start : null,
+        exists: localPositions ? exists : null,
       );
       if (last) return null;
       if (result != null) return result;
@@ -342,9 +355,19 @@ class _CalendarSelectors {
 
   // BYSETPOS ranks the whole period, including times on the same date.
   // Index the sorted dates and times separately to bound memory by days.
-  DateTime? _nextInPeriod(List<DateTime> dates, {DateTime? after}) {
+  DateTime? _nextInPeriod(
+    List<DateTime> dates, {
+    DateTime? after,
+    bool Function(DateTime)? exists,
+  }) {
     final perDay = clock?.length ?? 1;
     final total = dates.length * perDay;
+    DateTime at(int index) {
+      final date = dates[index ~/ perDay];
+      return clock?.at(date, index % perDay) ?? date;
+    }
+
+    if (exists != null) return _nextLocalPosition(total, at, exists, after);
     var first = 0;
     if (after != null) {
       // Each date still carries the clock fields inherited from DTSTART.
@@ -363,8 +386,39 @@ class _CalendarSelectors {
       }
       if (next == total) return null;
     }
-    final date = dates[next ~/ perDay];
-    return clock?.at(date, next % perDay) ?? date;
+    return at(next);
+  }
+
+  // Count valid wall times from each end. Even a year of second-level
+  // candidates only needs the requested prefix and suffix.
+  DateTime? _nextLocalPosition(
+    int total,
+    DateTime Function(int) at,
+    bool Function(DateTime) exists,
+    DateTime? after,
+  ) {
+    var matched = after == null;
+    DateTime? next;
+    for (final direction in const [1, -1]) {
+      final ranks = positions!
+          .map((p) => p * direction)
+          .where((r) => r > 0 && r <= total)
+          .toSet();
+      if (ranks.isEmpty) continue;
+      var rank = 0;
+      for (var i = 0; i < total && ranks.isNotEmpty; i++) {
+        final candidate = at(direction > 0 ? i : total - 1 - i);
+        if (!exists(candidate)) continue;
+        if (!ranks.remove(++rank)) continue;
+        if (candidate == after) matched = true;
+        if ((after == null || candidate.isAfter(after)) &&
+            (next == null || candidate.isBefore(next))) {
+          next = candidate;
+        }
+      }
+    }
+    if (!matched) throw _unsupported;
+    return next;
   }
 
   // Include the entire WKST week, even across a month or year boundary.

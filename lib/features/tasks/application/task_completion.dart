@@ -25,6 +25,7 @@ Future<Result<Task>> setTaskCompletion(
     syncStatus: task.syncStatusAfterEdit,
   );
   if (task.recurrenceRule == null) {
+    if (!canCompleteAsSingleTask(task)) return const Failure(_unsupported);
     return repository.updateTask(edit);
   }
   if (task.conflictDraft != null ||

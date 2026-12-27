@@ -458,6 +458,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [Batches 6Y to 6AA](#batches-6y-to-6aa-time-positions-and-filtered-weeks)
       rank individual starts across dates and filter numbered weeks by
       month and month day.
+      [Batches 6AB to 6AD](#batches-6ab-to-6ad) cover rechecking missing
+      uploads, explicit repeat dates and positions across a clock change.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -1507,6 +1509,47 @@ week 26. Its all-day deadlines fall on the following Saturdays.
       The synced source retained `FREQ=WEEKLY`, `BYDAY=MO,FR`,
       `BYHOUR=1,7`, `BYSETPOS=2,-2` and `COUNT=2`. Check a round trip
       on a disposable copy before relying on Betterbird to edit this rule.
+
+### Batches 6AB to 6AD
+
+- [x] **6AB** Recheck a recently uploaded task omitted from a complete
+      server listing. Test a second sync after the two-minute grace period
+      with unchanged server markers. Keep queued edits safe.
+- [x] **6AC** Protect a VTODO with explicit `RDATE` values and no
+      `RRULE` from whole-task completion or reopening. Ignore dates in
+      nested alarms, time zones and other tasks.
+- [x] **6AD** Exclude nonexistent local starts before applying positive
+      or negative `BYSETPOS`. A missing position consumes no occurrence.
+      Test Sydney's October transition, offline restart and repeat sync.
+
+The five older completed rows in the 27 December H24–H26 run were
+separate server resources. The initial refresh returned eight tasks,
+removed 48 rows and preserved no missing rows. The six new completions
+account for the increase from five to eleven. The cause of the difference
+from Betterbird's completed view remains unconfirmed. Do not infer
+deletions from a client's filtered view.
+
+#### Live check for H27–H29
+
+Import [phase6ad-repeats.ics](../test/fixtures/phase6ad-repeats.ics)
+once into a test list in Betterbird. Sync Orlin with **System** time
+and Windows set to Perth. All dates below are in October 2027.
+
+| Task | Initial due | After one completion | After two completions |
+| --- | --- | --- | --- |
+| H27 First valid time | 2 Oct 01:30 | 3 Oct 01:30 | 4 Oct 00:30 |
+| H28 Last valid time | 2 Oct 00:45 | 2 Oct 23:45 | 3 Oct 23:45 |
+| H29 Missing third time | 2 Oct 02:30 | 4 Oct 01:30 | 5 Oct 01:30 |
+
+- [ ] Disconnect and complete each task once in Orlin. Check the middle
+      column of results, then complete each once more. Restart offline
+      and check the final dates. Sydney skips 02:30 on 3 October.
+- [ ] Reconnect, sync twice and refresh Betterbird. Expect one active
+      task per series, six new completed rows, no pending edits and no
+      conflicts. Compare times in the same time zone.
+- [ ] In the list menu, switch between **Alphabetical**, **Date created**
+      and **Due time**. Check A–Z and the return to due order. Switching
+      the sort should leave the sync queue unchanged.
 
 ### Repeat compatibility
 

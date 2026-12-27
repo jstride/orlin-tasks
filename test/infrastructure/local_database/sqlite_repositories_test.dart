@@ -745,6 +745,10 @@ void main() {
   test('a delayed upload survives a missing REPORT across restart', () async {
     await saveAccount();
     final list = collection();
+    final other = list.copyWith(
+      collectionId: 'archive',
+      collectionUrl: list.collectionUrl.resolve('../archive/'),
+    );
     await taskRepository.saveTaskCollection(list);
     final pushedAt = DateTime.now().toUtc();
     final editedAt = pushedAt.subtract(const Duration(days: 2));
@@ -785,7 +789,10 @@ void main() {
     final repo = SqliteTaskRepository(database: reopened);
     Future<List<Task>> refresh(List<Task> snapshot) async {
       expect(
-        await repo.saveRemoteSnapshot(collections: [list], tasks: snapshot),
+        await repo.saveRemoteSnapshot(
+          collections: [list, other],
+          tasks: snapshot,
+        ),
         isA<Success<TaskSnapshotResult>>(),
       );
       return (await repo.loadTasks() as Success<List<Task>>).value;
@@ -796,9 +803,28 @@ void main() {
     expect(retained.updatedAt, editedAt);
     expect(retained.lastSyncedAt, pushedAt);
 
+    Future<TaskCollection> cached(TaskCollection target) async {
+      final result = await repo.loadTaskCollections(target.accountId);
+      return (result as Success<List<TaskCollection>>).value.singleWhere(
+        (entry) => entry.collectionId == target.collectionId,
+      );
+    }
+
+    // A subsequent sync with unchanged server markers must fetch this list
+    // again, even when the other list can be reused.
+    final incomplete = await cached(list);
+    expect(incomplete.syncToken, isNull);
+    expect(incomplete.ctag, isNull);
+    final unaffected = await cached(other);
+    expect(unaffected.syncToken, other.syncToken);
+    expect(unaffected.ctag, other.ctag);
+
     // The protection belongs only to the uploaded revision. A replacement
     // from a different client can be deleted immediately.
     await refresh([uploaded.copyWith(etag: '"other"', title: 'Other edit')]);
+    final restored = await cached(list);
+    expect(restored.syncToken, list.syncToken);
+    expect(restored.ctag, list.ctag);
     expect(await refresh([]), isEmpty);
   });
 

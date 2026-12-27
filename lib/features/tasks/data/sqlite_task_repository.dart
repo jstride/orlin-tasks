@@ -349,6 +349,7 @@ WHERE t.account_id = m.account_id AND t.collection_id = m.collection_id
 
         var deletedTasks = 0;
         var preservedMissingTasks = 0;
+        final listsToRecheck = <String>{};
         // A REPORT can briefly omit a successful upload. Track the push
         // independently of the edit time, which may be days earlier.
         final now = DateTime.now().millisecondsSinceEpoch;
@@ -375,9 +376,20 @@ AND (last_pushed_at_ms IS NULL OR last_pushed_at_ms NOT BETWEEN ? AND ?)
           );
           if (database.raw.updatedRows == 0) {
             preservedMissingTasks += 1;
+            listsToRecheck.add(existingTask.collectionId);
           } else {
             deletedTasks += 1;
           }
+        }
+
+        // An unchanged token could otherwise keep a missing task forever.
+        // Recheck only these lists until the upload appears or grace expires.
+        for (final collectionId in listsToRecheck) {
+          database.raw.execute(
+            'UPDATE task_collections SET sync_token = NULL, ctag = NULL '
+            'WHERE collection_id = ?',
+            [collectionId],
+          );
         }
 
         var unchangedTasks = 0;

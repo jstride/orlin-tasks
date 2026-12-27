@@ -80,6 +80,9 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       cover time positions across a day or longer period and calendar
       filters on numbered weeks. H24–H26 passed the date and history checks.
       Betterbird's H25 summary disagreed with the stored weekly rule.
+      [6AB–6AD](TODO/CALDAV-COMPLIANCE.md#batches-6ab-to-6ad) recheck
+      missing uploads, protect explicit repeat dates and handle daylight
+      saving gaps in time positions. H27–H29 await the live check.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission

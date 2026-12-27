@@ -149,6 +149,77 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       expect((await rows()).length, 2);
     });
 
+    for (final completed in [false, true]) {
+      test(
+        'RDATE without RRULE blocks setting completed to $completed',
+        () async {
+          final task = original.copyWith(
+            clearRecurrenceRule: true,
+            sourceCalendarData:
+                'BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:series@example.com\r\n'
+                'DTSTART;VALUE=DATE:20261216\r\nDUE;VALUE=DATE:20261217\r\n'
+                'rd\r\n ate;VALUE=DATE:20261219\r\n'
+                'END:VTODO\r\nEND:VCALENDAR\r\n',
+            status: completed ? TaskStatus.needsAction : TaskStatus.completed,
+            completedAt: completed ? null : now,
+            syncStatus: TaskSyncStatus.synced,
+          );
+          await repo.createTask(task);
+          expect(
+            await setTaskCompletion(repo, task, completed: completed, now: now),
+            isA<Failure<Task>>(),
+          );
+          final saved = (await rows()).single;
+          expect(saved.status, task.status);
+          expect(saved.completedAt, task.completedAt);
+          expect(saved.syncStatus, TaskSyncStatus.synced);
+          expect(saved.sourceCalendarData, task.sourceCalendarData);
+        },
+      );
+    }
+
+    test('only RDATE on the selected VTODO prevents completion', () async {
+      final task = original.copyWith(
+        clearRecurrenceRule: true,
+        sourceTodoIndex: 1,
+        sourceCalendarData:
+            'BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Test\r\n'
+            'BEGIN:STANDARD\r\nRDATE:20261025T020000\r\n'
+            'END:STANDARD\r\nEND:VTIMEZONE\r\n'
+            'BEGIN:VTODO\r\nUID:other\r\nRDATE;VALUE=DATE:20261219\r\n'
+            'END:VTODO\r\nBEGIN:VTODO\r\nUID:series@example.com\r\n'
+            'BEGIN:VALARM\r\nRDATE:20261216T090000Z\r\nEND:VALARM\r\n'
+            'END:VTODO\r\nEND:VCALENDAR\r\n',
+      );
+      await repo.createTask(task);
+      expect(await tick(task), isA<Success<Task>>());
+      expect((await rows()).single.isCompleted, isTrue);
+    });
+
+    for (final hasDates in [false, true]) {
+      test(
+        'completion after removing RRULE, RDATE present = $hasDates',
+        () async {
+          final dates = hasDates ? 'RDATE;VALUE=DATE:20261219\r\n' : '';
+          final task = original.copyWith(
+            clearRecurrenceRule: true,
+            sourceCalendarData:
+                'BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:series@example.com\r\n'
+                'DTSTART;VALUE=DATE:20261216\r\nDUE;VALUE=DATE:20261217\r\n'
+                'RRULE:FREQ=DAILY;COUNT=3\r\n'
+                '$dates'
+                'END:VTODO\r\nEND:VCALENDAR\r\n',
+          );
+          await repo.createTask(task);
+          expect(
+            await tick(task),
+            hasDates ? isA<Failure<Task>>() : isA<Success<Task>>(),
+          );
+          expect((await rows()).single.isCompleted, !hasDates);
+        },
+      );
+    }
+
     test(
       'an unsupported selector leaves the task and queue unchanged',
       () async {
