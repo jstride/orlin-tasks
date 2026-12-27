@@ -211,7 +211,8 @@ void main() {
       const other = 'FREQ=DAILY;BYSECOND=10,0;BYMINUTE=30,1;BYHOUR=5,2';
       expect(sameRuleParts(rule, other), isTrue);
       expect(sameRuleParts(rule, other.replaceFirst('5,2', '5,3')), isFalse);
-      expect(sameRuleParts('$rule;BYSETPOS=1', '$other;BYSETPOS=1'), isFalse);
+      expect(sameRuleParts('$rule;BYSETPOS=1', '$other;BYSETPOS=1'), isTrue);
+      expect(sameRuleParts('$rule;BYSETPOS=1', '$other;BYSETPOS=2'), isFalse);
     },
   );
 
@@ -221,6 +222,18 @@ void main() {
     expect(sameRuleParts(rule, other), isTrue);
     expect(sameRuleParts(rule, other.replaceFirst('-2', '+2')), isFalse);
     expect(sameRuleParts(rule, other.replaceFirst('SU', 'MO')), isFalse);
+  });
+
+  test('Batch 6AA preserves filters when comparing numbered weeks', () {
+    const rule =
+        'FREQ=YEARLY;BYWEEKNO=1,-1;BYDAY=FR;BYMONTH=1,12;'
+        'BYMONTHDAY=1,-1;BYHOUR=1,7;BYSETPOS=1,-1';
+    const other =
+        'BYDAY=FR;BYWEEKNO=-1,1;FREQ=YEARLY;BYMONTH=12,1;'
+        'BYMONTHDAY=-1,1;BYHOUR=7,1;BYSETPOS=-1,1';
+    expect(sameRuleParts(rule, other), isTrue);
+    expect(sameRuleParts(rule, other.replaceFirst('12,1;', '12;')), isFalse);
+    expect(sameRuleParts(rule, other.replaceFirst('7,1;', '7;')), isFalse);
   });
 
   test('puts FREQ first and keeps unrelated parts in original order', () {

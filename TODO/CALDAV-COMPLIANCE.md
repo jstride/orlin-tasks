@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), [6L additional dates](#batch-6l-additional-dates), [6M monthly weekdays](#batch-6m-monthly-weekdays), [6N multiple monthly weekdays](#batch-6n-multiple-monthly-weekdays), [6O monthly calendar days](#batch-6o-monthly-calendar-days), [6P–6R selected months and yearly repeats](#batches-6p-to-6r-selected-months-and-yearly-repeats), [6S–6U daily and weekly filters](#batches-6s-to-6u-daily-and-weekly-filters), [6V–6X times and week numbers](#batches-6v-to-6x-missing-times-multiple-times-and-week-numbers), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), [6L additional dates](#batch-6l-additional-dates), [6M monthly weekdays](#batch-6m-monthly-weekdays), [6N multiple monthly weekdays](#batch-6n-multiple-monthly-weekdays), [6O monthly calendar days](#batch-6o-monthly-calendar-days), [6P–6R selected months and yearly repeats](#batches-6p-to-6r-selected-months-and-yearly-repeats), [6S–6U daily and weekly filters](#batches-6s-to-6u-daily-and-weekly-filters), [6V–6X times and week numbers](#batches-6v-to-6x-missing-times-multiple-times-and-week-numbers), [6Y–6AA time positions and filtered weeks](#batches-6y-to-6aa-time-positions-and-filtered-weeks), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -51,6 +51,7 @@ Batch 6O checks [monthly calendar days](#batch-6o-monthly-calendar-days).
 Batches 6P to 6R check [selected months and yearly repeats](#batches-6p-to-6r-selected-months-and-yearly-repeats).
 Batches 6S to 6U check [daily and weekly filters](#batches-6s-to-6u-daily-and-weekly-filters).
 Batches 6V to 6X check [missing times, multiple times and week numbers](#batches-6v-to-6x-missing-times-multiple-times-and-week-numbers).
+Batches 6Y to 6AA check [time positions and filtered weeks](#batches-6y-to-6aa-time-positions-and-filtered-weeks).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -454,6 +455,9 @@ is valid. RFC links here explain the relevant data model or recommendation.
       cover filtered daily and weekly repeats and positions within a week.
       [Batches 6V to 6X](#batches-6v-to-6x-missing-times-multiple-times-and-week-numbers)
       cover daylight saving gaps, clock selectors and numbered weeks.
+      [Batches 6Y to 6AA](#batches-6y-to-6aa-time-positions-and-filtered-weeks)
+      rank individual starts across dates and filter numbered weeks by
+      month and month day.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -1453,6 +1457,56 @@ when converted to Perth time.
       `BYWEEKNO=2,-2` before editing it. An [upstream ical.js issue](https://github.com/kewisch/ical.js/commit/8c95c1eb5efb63e1a9e77362999e2cdf6c42ec0e)
       could explain the display difference. The installed version and
       stored master have yet to be checked.
+
+### Batches 6Y to 6AA time positions and filtered weeks
+
+- [x] **6Y** Apply `BYSETPOS` to the ordered times in a day. Allow
+      positive and negative positions and count coincident matches once.
+- [x] **6Z** Rank times across a complete week, month or year. Retain
+      `WKST` and `INTERVAL` across empty periods. Calculate positions
+      without expanding every combination of dates and clock values.
+- [x] **6AA** Filter numbered weeks by `BYMONTH` and signed `BYMONTHDAY`
+      before choosing positions. Test calendar dates across New Year.
+- [x] Test offline restart, two simulated syncs, preserved rule values,
+      detection of competing changes and completion through the last start.
+
+```powershell
+flutter test --no-pub test/features/tasks/domain/recurrence_step_test.dart test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/recurrence_rule_test.dart --name 'Batch 6(Y|Z|AA)'
+```
+
+**Windows and Betterbird check**
+
+1. Set Orlin to **System** time with Windows on Perth. Import
+   [phase6yzaa-repeats.ics](../test/fixtures/phase6yzaa-repeats.ics) once
+   into a test list in Betterbird. Sync Orlin. Compare the initial due
+   dates. If any differ, save the repeat details before editing.
+2. Go offline. Complete each title once in Orlin and compare the middle
+   column. Complete each once more. Restart Orlin offline and check
+   the last column and three pending icons.
+3. Reconnect. Let any running sync finish, then sync again. Restart Orlin
+   and refresh Betterbird. Check for three active series with two starts
+   remaining each, six new completed copies with the first two due dates,
+   no pending icons and no conflicts.
+
+| Task | Initial due in Perth | After one completion | After two completions |
+| --- | --- | --- | --- |
+| H24 First and last time | 20 Jan 2027 09:30 | 20 Jan 2027 15:30 | 21 Jan 2027 09:30 |
+| H25 Middle two times | 18 Jan 2027 15:30 | 22 Jan 2027 09:30 | 25 Jan 2027 15:30 |
+| H26 Filtered weeks | 9 Jan 2027 | 1 Jan 2028 | 8 Jan 2028 |
+
+If Betterbird shows UTC, 01:30 and 07:30 correspond to 09:30 and 15:30
+in Perth. H24 omits the middle time each day. H25 picks Monday afternoon
+and Friday morning. H26 selects Fridays in January and December, excluding
+week 26. Its all-day deadlines fall on the following Saturdays.
+
+- [x] On 27 December 2026, Orlin and Betterbird agreed on all three
+      next deadlines and six new completed copies after reconnecting.
+      All three cached masters retained `COUNT=2`. Five earlier
+      completions were separate server resources present before the test.
+- [ ] Betterbird described H25 as daily with one occurrence remaining.
+      The synced source retained `FREQ=WEEKLY`, `BYDAY=MO,FR`,
+      `BYHOUR=1,7`, `BYSETPOS=2,-2` and `COUNT=2`. Check a round trip
+      on a disposable copy before relying on Betterbird to edit this rule.
 
 ### Repeat compatibility
 

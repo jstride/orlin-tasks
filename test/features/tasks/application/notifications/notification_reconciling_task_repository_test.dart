@@ -120,6 +120,111 @@ void main() {
       ]);
     });
 
+    group('upload acknowledgements', () {
+      final submitted = hourlyTasks(1).single.copyWith(
+        remoteUri: Uri.parse('https://example.test/a.ics'),
+        syncStatus: TaskSyncStatus.pendingUpdate,
+      );
+      final uploaded = submitted.copyWith(
+        etag: '"v2"',
+        syncStatus: TaskSyncStatus.synced,
+      );
+      late _RecordingNotificationGateway gateway;
+      late _MemoryTaskRepository delegate;
+      late NotificationReconcilingTaskRepository repository;
+
+      setUp(() async {
+        gateway = _RecordingNotificationGateway();
+        delegate = _MemoryTaskRepository();
+        repository = NotificationReconcilingTaskRepository(
+          delegate: delegate,
+          notificationService: TaskNotificationService(
+            gateway: gateway,
+            rules: const TaskNotificationRules(),
+            clock: _FixedClock(start),
+          ),
+        );
+        await repository.updateTask(submitted);
+        expect(gateway.scheduled, hasLength(1));
+        gateway.scheduled.clear();
+        gateway.cancelled.clear();
+        delegate.loads = 0;
+      });
+
+      test('a new ETag alone skips the second budget pass', () async {
+        final result = await repository.applyUploadedTask(
+          submitted: submitted,
+          uploaded: uploaded,
+        );
+        expect(result, isA<Success<Task>>());
+        expect(delegate._tasks[submitted.localId]?.etag, uploaded.etag);
+        expect(delegate.loads, 0);
+        expect(gateway.scheduled, isEmpty);
+        expect(gateway.cancelled, isEmpty);
+      });
+
+      test('a server-adjusted reminder is rescheduled', () async {
+        final later = start.add(const Duration(hours: 2));
+        await repository.applyUploadedTask(
+          submitted: submitted,
+          uploaded: uploaded.copyWith(reminderAt: later),
+        );
+        expect(gateway.scheduled.single.scheduledAt, later);
+      });
+
+      test('a create retaining its draft ID still reconciles', () async {
+        final draft = hourlyTasks(1).single
+            .copyWith(syncStatus: TaskSyncStatus.pendingCreate);
+        await delegate.createTask(draft);
+        await repository.applyUploadedTask(
+          submitted: draft,
+          uploaded: uploaded,
+        );
+        expect(delegate.loads, 1);
+        expect(gateway.scheduled.single.taskLocalId, submitted.localId);
+      });
+
+      test(
+        'a rekey withdraws the old alerts and schedules the new ID',
+        () async {
+          await repository.applyUploadedTask(
+            submitted: submitted,
+            uploaded: uploaded.copyWith(localId: 'server-id'),
+          );
+          expect(
+            gateway.cancelled,
+            containsAll(notificationIdsForTask(submitted.localId)),
+          );
+          expect(gateway.scheduled.single.taskLocalId, 'server-id');
+        },
+      );
+
+      test('a concurrent deletion still cancels the reminder', () async {
+        delegate.savedOnUpload = submitted.copyWith(
+          syncStatus: TaskSyncStatus.pendingDelete,
+        );
+        await repository.applyUploadedTask(
+          submitted: submitted,
+          uploaded: uploaded,
+        );
+        expect(
+          gateway.cancelled,
+          containsAll(notificationIdsForTask(submitted.localId)),
+        );
+        expect(gateway.scheduled, isEmpty);
+      });
+
+      test('a concurrent edit uses the committed reminder time', () async {
+        final later = start.add(const Duration(hours: 3));
+        delegate.savedOnUpload = submitted.copyWith(reminderAt: later);
+        await repository.applyUploadedTask(
+          submitted: submitted,
+          uploaded: uploaded,
+        );
+        expect(gateway.scheduled.single.scheduledAt, later);
+      });
+    });
+
     test('a late delete cannot cancel a replacement reminder', () async {
       final gateway = _RecordingNotificationGateway();
       final repository = NotificationReconcilingTaskRepository(
@@ -577,14 +682,6 @@ class _FixedClock implements Clock {
 
 class _BatchTaskRepository extends _MemoryTaskRepository
     implements TaskBatchDeleter {
-  int loads = 0;
-
-  @override
-  Future<Result<List<Task>>> loadTasks() {
-    loads++;
-    return super.loadTasks();
-  }
-
   @override
   Future<Result<void>> deleteTasks(List<Task> tasks) async {
     if (tasks.any((task) => !_tasks.containsKey(task.localId))) {
@@ -601,6 +698,8 @@ class _BatchTaskRepository extends _MemoryTaskRepository
 
 class _MemoryTaskRepository implements TaskRepository {
   final _tasks = <String, Task>{};
+  int loads = 0;
+  Task? savedOnUpload;
 
   @override
   Stream<List<Task>> watchTasks() {
@@ -609,6 +708,7 @@ class _MemoryTaskRepository implements TaskRepository {
 
   @override
   Future<Result<List<Task>>> loadTasks() async {
+    loads++;
     return Success(_tasks.values.toList(growable: false));
   }
 
@@ -663,7 +763,10 @@ class _MemoryTaskRepository implements TaskRepository {
   Future<Result<Task>> applyUploadedTask({
     required Task submitted,
     required Task uploaded,
-  }) => updateTask(uploaded);
+  }) {
+    _tasks.remove(submitted.localId);
+    return updateTask(savedOnUpload ?? uploaded);
+  }
 
   @override
   Future<Result<Task>> resolveTaskConflict(

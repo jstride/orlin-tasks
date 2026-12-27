@@ -76,6 +76,10 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       cover missing local times, multiple times per day and numbered weeks.
       H21–H23 passed in Orlin. Betterbird showed H23 one week late
       after the second completion. Check the stored series before editing it.
+      [Batches 6Y to 6AA](TODO/CALDAV-COMPLIANCE.md#batches-6y-to-6aa-time-positions-and-filtered-weeks)
+      cover time positions across a day or longer period and calendar
+      filters on numbered weeks. H24–H26 passed the date and history checks.
+      Betterbird's H25 summary disagreed with the stored weekly rule.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission

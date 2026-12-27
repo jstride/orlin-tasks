@@ -827,6 +827,70 @@ void main() {
     );
   });
 
+  const yzaaFixture = 'phase6yzaa-repeats.ics';
+  group('Batch 6Y first and last times each day', () {
+    checkCalendarSeries(
+      batch: '6y',
+      id: 'h24',
+      frequency: 'DAILY',
+      fixtureFile: yzaaFixture,
+      selector: 'BYHOUR=1,4,7;BYSETPOS=1,-1',
+      reordered: 'BYSETPOS=-1,1;BYHOUR=7,4,1',
+      competingSelector: 'BYHOUR=1,4,7;BYSETPOS=2,-1',
+      starts: [
+        '20270120T010000Z',
+        '20270120T070000Z',
+        '20270121T010000Z',
+        '20270121T070000Z',
+      ],
+      timedDues: [
+        '20270120T013000Z',
+        '20270120T073000Z',
+        '20270121T013000Z',
+        '20270121T073000Z',
+      ],
+    );
+  });
+
+  group('Batch 6Z middle two times across the whole week', () {
+    checkCalendarSeries(
+      batch: '6z',
+      id: 'h25',
+      frequency: 'WEEKLY',
+      fixtureFile: yzaaFixture,
+      selector: 'BYDAY=MO,FR;BYHOUR=1,7;BYSETPOS=2,-2',
+      reordered: 'BYSETPOS=-2,2;BYHOUR=7,1;BYDAY=FR,MO',
+      competingSelector: 'BYDAY=MO,FR;BYHOUR=1,7;BYSETPOS=1,-2',
+      starts: [
+        '20270118T070000Z',
+        '20270122T010000Z',
+        '20270125T070000Z',
+        '20270129T010000Z',
+      ],
+      timedDues: [
+        '20270118T073000Z',
+        '20270122T013000Z',
+        '20270125T073000Z',
+        '20270129T013000Z',
+      ],
+    );
+  });
+
+  group('Batch 6AA numbered weeks filtered by month', () {
+    checkCalendarSeries(
+      batch: '6aa',
+      id: 'h26',
+      frequency: 'YEARLY',
+      fixtureFile: yzaaFixture,
+      selector: 'BYMONTH=1,12;BYWEEKNO=1,26,-1;BYDAY=FR',
+      reordered: 'BYDAY=FR;BYWEEKNO=-1,26,1;BYMONTH=12,1',
+      competingSelector: 'BYMONTH=1,6,12;BYWEEKNO=1,26,-1;BYDAY=FR',
+      // Week 26 falls outside the selected months in both years.
+      // The last Friday of 2027 has a deadline in 2028.
+      starts: ['20270108', '20271231', '20280107', '20281229'],
+    );
+  });
+
   group('Batch 6M monthly weekdays', () {
     Future<_AccountFixture> importMonthly(
       String selector, {

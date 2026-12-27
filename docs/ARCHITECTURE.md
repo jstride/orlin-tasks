@@ -345,7 +345,12 @@ Platform constraints that affect v1:
   budget pass over all tasks (pure Dart, cheap); it reschedules the changed
   tasks in full and touches any other task only when the budget moves its
   reminders in or out, so a freed slot is refilled by the next soonest
-  reminder. The service remembers what it scheduled for the life of the
+  reminder. An upload acknowledgement for an existing pending update
+  skips the extra budget pass if the committed row is synced with the
+  same local ID, remote URI and alert fields. The local edit already
+  reconciled the alerts. Creations, changes of identity, pending edits
+  or deletions and server changes to alert fields still trigger a pass.
+  The service remembers what it scheduled for the life of the
   process; on launch that memory is empty, so the first sync reschedules every
   task with a future reminder. A reminder whose time has passed is never
   cancelled by a budget pass, so a delivered notification stays in the
@@ -1163,15 +1168,23 @@ read. These rules are covered by `test/infrastructure/caldav/`.
 - **Select times within a day.** For daily through yearly timed rules,
   advance `BYSECOND`, then `BYMINUTE`, then `BYHOUR`. Reset smaller fields
   to their earliest selected values and retain omitted fields from the
-  start. This avoids generating every combination. Ignore clock selectors
-  on date-only starts. Refuse to advance leap seconds or multi-time rules
-  with `BYSETPOS` because ranking dates alone could change the series.
+  start. Ignore clock selectors on date-only starts. Refuse to advance
+  leap seconds.
+- **Rank starts across the full period.** For `BYSETPOS`, multiply the
+  number of matching dates by the number of distinct times per date.
+  Resolve signed positions against that total and pick the next selected
+  start. Derive its date and clock fields by index, so even a rule with
+  millions of starts stores only the dates and individual clock lists.
+  Reject a starting value outside the selected set. Overlapping positions
+  consume one occurrence and empty periods consume none.
 - **Count weeks within a week year.** For yearly `BYWEEKNO` with explicit
   unnumbered weekdays, week one begins on the `WKST` on or before 4 January.
   The fourth day of the current week determines its year. Count signed
-  week numbers against the actual 52 or 53 weeks and apply `BYSETPOS`
-  once to the ordered dates. Step by `INTERVAL` in week years. Leave
-  combinations with month, month-day or year-day selectors unsupported.
+  week numbers against the actual 52 or 53 weeks. Filter the resulting
+  dates by their calendar month and signed month day before applying
+  `BYSETPOS` to the whole week year. This includes dates across New Year.
+  Step by `INTERVAL` in week years. Combinations with `BYYEARDAY`
+  remain unsupported.
   See [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10).
 - **Verify the returned series after edits.** Accept reordered values
   in supported daily, weekly, monthly and yearly selector lists. Keep the original

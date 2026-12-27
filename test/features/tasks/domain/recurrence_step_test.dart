@@ -659,7 +659,7 @@ void main() {
         'BYSECOND=0,60',
         'BYMINUTE=-1,30',
         'BYSECOND=0,',
-        'BYHOUR=9,11;BYSETPOS=1',
+        'BYHOUR=9,11;BYSETPOS=2',
         'BYDAY=MO;BYHOUR=9,12',
       ]) {
         expect(
@@ -717,7 +717,9 @@ void main() {
         'YEARLY;BYWEEKNO=-54,51;BYDAY=TH',
         'YEARLY;BYWEEKNO=51',
         'YEARLY;BYWEEKNO=52;BYDAY=TH',
-        'YEARLY;BYWEEKNO=51;BYDAY=TH;BYMONTH=12',
+        'YEARLY;BYWEEKNO=51;BYDAY=TH;BYMONTH=11',
+        'YEARLY;BYWEEKNO=51;BYDAY=TH;BYMONTHDAY=0',
+        'YEARLY;BYWEEKNO=51;BYDAY=TH;BYYEARDAY=351',
         'MONTHLY;BYWEEKNO=51;BYDAY=TH',
       ]) {
         expect(
@@ -726,6 +728,113 @@ void main() {
           reason: parts,
         );
       }
+    });
+  });
+
+  group('Batch 6Y daily time positions', () {
+    test('sort and deduplicate the clock before picking positions', () {
+      const rule =
+          'FREQ=DAILY;INTERVAL=2;BYHOUR=11,9,9;BYMINUTE=45,30;BYSECOND=10,0;'
+          'BYSETPOS=9,-9,-1,1,2,-7;UNTIL=20261219T093000Z';
+      var start = thursday;
+      for (final expected in [
+        DateTime.utc(2026, 12, 17, 9, 30, 10),
+        DateTime.utc(2026, 12, 17, 11, 45, 10),
+        DateTime.utc(2026, 12, 19, 9, 30),
+      ]) {
+        final next = nextRecurrence(start: start, rule: rule)!;
+        expect(next.start, expected);
+        expect(next.rule, rule);
+        start = next.start;
+      }
+      expect(nextRecurrence(start: start, rule: rule), isNull);
+    });
+
+    test('a date-only start still ignores time selectors', () {
+      expect(
+        () => nextRecurrence(
+          start: DateTime.utc(2027),
+          rule: 'FREQ=DAILY;BYDAY=FR;BYHOUR=0,12;BYSETPOS=2',
+          dateOnly: true,
+        ),
+        throwsFormatException,
+      );
+    });
+  });
+
+  group('Batch 6Z time positions across dates', () {
+    test('rank the whole week in WKST order and keep the interval', () {
+      const rule =
+          'FREQ=WEEKLY;BYDAY=MO,SU;WKST=SU;BYHOUR=7,14;BYSETPOS=2,-2;'
+          'INTERVAL=2;COUNT=3';
+      final first = nextRecurrence(
+        start: DateTime.utc(2027, 1, 3, 14),
+        rule: rule,
+      )!;
+      expect(first.start, DateTime.utc(2027, 1, 4, 7));
+      final last = nextRecurrence(start: first.start, rule: first.rule)!;
+      expect(last.start, DateTime.utc(2027, 1, 17, 14));
+      expect(nextRecurrence(start: last.start, rule: last.rule), isNull);
+    });
+
+    test('skip empty months without changing the selected dates or times', () {
+      const rule = 'FREQ=MONTHLY;BYMONTHDAY=1,31;BYHOUR=9,15;BYSETPOS=3,4';
+      final next = nextRecurrence(
+        start: DateTime.utc(2027, 1, 31, 9),
+        rule: rule,
+      )!;
+      expect(next.start, DateTime.utc(2027, 1, 31, 15));
+      expect(
+        nextRecurrence(start: next.start, rule: rule)!.start,
+        DateTime.utc(2027, 3, 31, 9),
+      );
+      expect(
+        () => nextRecurrence(
+          start: DateTime.utc(2027, 1, 1, 15),
+          rule: '$rule;COUNT=1',
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test('rank millions of yearly starts without expanding every time', () {
+      final values = List.generate(22, (i) => i).join(',');
+      final rule =
+          'FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR=$values;'
+          'BYMINUTE=$values;BYSECOND=$values;BYSETPOS=1,-1';
+      final next = nextRecurrence(start: DateTime.utc(2028), rule: rule)!;
+      expect(next.start, DateTime.utc(2028, 12, 31, 21, 21, 21));
+      expect(
+        nextRecurrence(start: next.start, rule: rule)!.start,
+        DateTime.utc(2029),
+      );
+    });
+  });
+
+  group('Batch 6AA filtered week numbers', () {
+    test('filter by the calendar month of each date across New Year', () {
+      checkSeries('FREQ=YEARLY;BYWEEKNO=1,-1;BYMONTH=1;BYDAY=MO,SU', [
+        '20250105',
+        '20260104',
+        '20270103',
+        '20270104',
+        '20270110',
+      ]);
+    });
+
+    test('intersect signed month days before ranking the week year', () {
+      checkSeries(
+        'FREQ=YEARLY;BYWEEKNO=1,-1;BYMONTH=1,12;BYMONTHDAY=1,2,-2,-1;'
+        'BYDAY=MO,TU,WE,TH,FR,SA,SU;BYSETPOS=1,-1',
+        [
+          '20241230',
+          '20250102',
+          '20251230',
+          '20270102',
+          '20271230',
+          '20280102',
+        ],
+      );
     });
   });
 

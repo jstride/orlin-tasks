@@ -39,59 +39,15 @@ const _clockParts = {'BYHOUR', 'BYMINUTE', 'BYSECOND'};
   if (dateOnly) parts.removeWhere((key, _) => _clockParts.contains(key));
   final selectors = _CalendarSelectors.parse(parts, frequency: frequency);
 
-  // Validate the calendar date even when there is another time on this
-  // day or COUNT=1. Moving an out-of-pattern DTSTART can change the series.
-  final later = selectors.clock?.nextOnDay(start);
-  final DateTime candidate;
-  if (frequency == 'DAILY') {
-    if (!selectors.matchesDay(start)) throw _unsupported;
-    if (count == 1) return null;
-    candidate = later ?? selectors.nextDay(start, interval);
-  } else if (frequency == 'WEEKLY') {
-    final first = start.subtract(
-      Duration(days: (start.weekday - weekStart) % 7),
-    );
-    final current = selectors.datesInWeek(first, start.weekday);
-    final index = current.indexOf(start);
-    if (index < 0) throw _unsupported;
-    if (count == 1) return null;
-    candidate =
-        later ??
-        (index + 1 < current.length
-            ? current[index + 1]
-            : selectors.nextWeek(first, start.weekday, interval));
-  } else if (selectors.weekNumbers != null) {
-    // A week belongs to the year containing its fourth day. The calendar
-    // year of a December or January start need not be its week year.
-    final offset = (start.weekday - weekStart) % 7;
-    final year = start.add(Duration(days: 3 - offset)).year;
-    final current = selectors.datesInWeekYear(start, year, weekStart);
-    final index = current.indexOf(start);
-    if (index < 0) throw _unsupported;
-    if (count == 1) return null;
-    candidate =
-        later ??
-        (index + 1 < current.length
-            ? current[index + 1]
-            : selectors.nextWeekYear(start, year, weekStart, interval));
-  } else {
-    final current = selectors.datesIn(start.year, start.month, start.day);
-    final index = current.indexOf((start.month, start.day));
-    if (index < 0) throw _unsupported;
-    if (count == 1) return null;
-
-    // Apply positions to the whole period before discarding earlier starts.
-    if (later != null) {
-      candidate = later;
-    } else if (index + 1 < current.length) {
-      final (month, day) = current[index + 1];
-      candidate = start.copyWith(month: month, day: day);
-    } else {
-      candidate = selectors.nextPeriod(start, interval);
-    }
-  }
-  if (candidate.year > 9999) throw _unsupported;
-  final next = later ?? selectors.clock?.firstOnDay(candidate) ?? candidate;
+  final next = selectors.next(
+    start,
+    frequency,
+    interval,
+    weekStart,
+    last: count == 1,
+  );
+  if (next == null) return null;
+  if (next.year > 9999) throw _unsupported;
   if (until != null) {
     final limit = _until(until);
     final value = until.endsWith('Z') && toUtc != null ? toUtc(next) : next;
@@ -192,41 +148,33 @@ class _ClockSelectors {
     return values.toList()..sort();
   }
 
-  bool get expandsDay =>
-      [hours, minutes, seconds].any((values) => (values?.length ?? 0) > 1);
+  int get _minuteCount => minutes?.length ?? 1;
+  int get _secondCount => seconds?.length ?? 1;
+  int get length => (hours?.length ?? 1) * _minuteCount * _secondCount;
 
-  DateTime firstOnDay(DateTime day) => day.copyWith(
-    hour: hours?.first,
-    minute: minutes?.first,
-    second: seconds?.first,
-  );
-
-  DateTime? nextOnDay(DateTime start) {
-    int? after(List<int>? values, int current) {
-      if (values == null) return null;
-      final index = values.indexOf(current);
-      if (index < 0) throw _unsupported;
-      return values.elementAtOrNull(index + 1);
+  // Omitted fields inherit DTSTART. Count them as one slot in the product.
+  int indexOf(DateTime start) {
+    int index(List<int>? values, int current) {
+      final result = values?.indexOf(current) ?? 0;
+      if (result < 0) throw _unsupported;
+      return result;
     }
 
-    final hour = after(hours, start.hour);
-    final minute = after(minutes, start.minute);
-    final second = after(seconds, start.second);
-    if (second != null) return start.copyWith(second: second);
-    if (minute != null) {
-      return start.copyWith(minute: minute, second: seconds?.first);
-    }
-    if (hour == null) return null;
-    return start.copyWith(
-      hour: hour,
-      minute: minutes?.first,
-      second: seconds?.first,
-    );
+    final hour = index(hours, start.hour);
+    final minute = index(minutes, start.minute);
+    final second = index(seconds, start.second);
+    return (hour * _minuteCount + minute) * _secondCount + second;
   }
+
+  DateTime at(DateTime date, int index) => date.copyWith(
+    hour: hours?[index ~/ (_minuteCount * _secondCount)],
+    minute: minutes?[index ~/ _secondCount % _minuteCount],
+    second: seconds?[index % _secondCount],
+  );
 }
 
 // Intersect calendar selectors before taking positions in the ordered
-// set of distinct dates for one frequency interval (RFC 5545 §3.3.10).
+// set of distinct starts for one frequency interval (RFC 5545 §3.3.10).
 class _CalendarSelectors {
   const _CalendarSelectors({
     required this.yearly,
@@ -279,18 +227,12 @@ class _CalendarSelectors {
     if (weekNumbers != null &&
         (!yearly ||
             !parts.containsKey('BYDAY') ||
-            months != null ||
-            parts.containsKey('BYYEARDAY') ||
-            parts.containsKey('BYMONTHDAY'))) {
+            parts.containsKey('BYYEARDAY'))) {
       throw _unsupported;
     }
     final clock = parts.keys.any(_clockParts.contains)
         ? _ClockSelectors(parts)
         : null;
-    // Ranking dates alone would be wrong if more than one time is selected.
-    if (parts.containsKey('BYSETPOS') && clock != null && clock.expandsDay) {
-      throw _unsupported;
-    }
     final ordinalLimit = yearly && months == null ? 53 : 5;
     final weekdays = <(int, int?)>{};
     final pattern = RegExp(r'^([+-]?\d{1,2})?([A-Z]{2})$');
@@ -336,7 +278,6 @@ class _CalendarSelectors {
   static bool _includes(Set<int>? days, int day, int length) =>
       days == null || days.contains(day) || days.contains(day - length - 1);
 
-  // Daily positions are supported only for a single time per day.
   bool matchesDay(DateTime date) =>
       (months == null || months!.contains(date.month)) &&
       (weekdays.isEmpty || weekdays.contains((date.weekday, null))) &&
@@ -345,19 +286,85 @@ class _CalendarSelectors {
             monthDays,
             date.day,
             DateTime.utc(date.year, date.month + 1, 0).day,
-          )) &&
-      _includes(positions, 1, 1);
+          ));
 
   // A full 400-year Gregorian cycle repeats both dates and weekdays.
   static const _cycleDays = 146097;
 
-  DateTime nextDay(DateTime start, int interval) {
-    final limit = months == null && monthDays == null ? 7 : _cycleDays;
-    for (var step = 1; step <= limit; step++) {
-      final day = _addDays(start, interval * step);
-      if (matchesDay(day)) return day;
+  DateTime? next(
+    DateTime start,
+    String frequency,
+    int interval,
+    int weekStart, {
+    required bool last,
+  }) {
+    final limit = switch (frequency) {
+      'DAILY' => months == null && monthDays == null ? 7 : _cycleDays,
+      'WEEKLY' => _cycleDays ~/ 7,
+      'MONTHLY' => 4800,
+      _ => 400,
+    };
+
+    List<DateTime> datesForStep(int step) {
+      final distance = interval * step;
+      if (frequency == 'DAILY') {
+        final day = _addDays(start, distance);
+        return matchesDay(day) ? [day] : const [];
+      }
+      final offset = (start.weekday - weekStart) % 7;
+      if (frequency == 'WEEKLY') {
+        final first = start.subtract(Duration(days: offset));
+        return datesInWeek(_addDays(first, distance * 7), start.weekday);
+      }
+      if (weekNumbers != null) {
+        // The fourth day determines the week year, even across New Year.
+        final year = start.add(Duration(days: 3 - offset)).year;
+        return datesInWeekYear(start, year + distance, weekStart);
+      }
+      final month = start.month - 1 + distance * (yearly ? 12 : 1);
+      final year = start.year + month ~/ 12;
+      if (year > 9999) throw _unsupported;
+      return datesIn(year, month % 12 + 1, start);
+    }
+
+    // Keep the original interval across empty periods. Validate DTSTART
+    // even for COUNT=1 before allowing the series to end.
+    for (var step = 0; step <= limit; step++) {
+      final result = _nextInPeriod(
+        datesForStep(step),
+        after: step == 0 ? start : null,
+      );
+      if (last) return null;
+      if (result != null) return result;
     }
     throw _unsupported;
+  }
+
+  // BYSETPOS ranks the whole period, including times on the same date.
+  // Index the sorted dates and times separately to bound memory by days.
+  DateTime? _nextInPeriod(List<DateTime> dates, {DateTime? after}) {
+    final perDay = clock?.length ?? 1;
+    final total = dates.length * perDay;
+    var first = 0;
+    if (after != null) {
+      // Each date still carries the clock fields inherited from DTSTART.
+      final day = dates.indexOf(after);
+      if (day < 0) throw _unsupported;
+      first = day * perDay + (clock?.indexOf(after) ?? 0) + 1;
+      if (!_includes(positions, first, total)) throw _unsupported;
+    }
+    if (first >= total) return null;
+    var next = first;
+    if (positions != null) {
+      next = total;
+      for (final position in positions!) {
+        final index = position > 0 ? position - 1 : total + position;
+        if (index >= first && index < next) next = index;
+      }
+      if (next == total) return null;
+    }
+    final date = dates[next ~/ perDay];
+    return clock?.at(date, next % perDay) ?? date;
   }
 
   // Include the entire WKST week, even across a month or year boundary.
@@ -374,16 +381,7 @@ class _CalendarSelectors {
       final date = first.add(Duration(days: offset));
       if (months == null || months!.contains(date.month)) matches.add(date);
     }
-    return _byPosition(matches);
-  }
-
-  DateTime nextWeek(DateTime first, int startWeekday, int interval) {
-    for (var step = 1; step <= _cycleDays ~/ 7; step++) {
-      final week = _addDays(first, interval * step * 7);
-      final next = datesInWeek(week, startWeekday).firstOrNull;
-      if (next != null) return next;
-    }
-    throw _unsupported;
+    return matches;
   }
 
   List<DateTime> datesInWeekYear(DateTime start, int year, int weekStart) {
@@ -399,26 +397,15 @@ class _CalendarSelectors {
     for (var week = 1; week <= length; week++) {
       if (!_includes(weekNumbers, week, length)) continue;
       for (var day = 0; day < 7; day++) {
-        final weekday = (weekStart - 1 + day) % 7 + 1;
-        if (weekdays.contains((weekday, null))) {
-          matches.add(first.add(Duration(days: (week - 1) * 7 + day)));
-        }
+        final date = first.add(Duration(days: (week - 1) * 7 + day));
+        if (matchesDay(date)) matches.add(date);
       }
     }
-    return _byPosition(matches);
+    return matches;
   }
 
-  DateTime nextWeekYear(DateTime start, int year, int weekStart, int interval) {
-    // Week 53 is absent in most years. Keep the original interval.
-    for (var step = 1; step <= 400; step++) {
-      final dates = datesInWeekYear(start, year + step * interval, weekStart);
-      if (dates.isNotEmpty) return dates.first;
-    }
-    throw _unsupported;
-  }
-
-  List<(int, int)> datesIn(int year, int startMonth, int startDay) {
-    final matches = <(int, int)>[];
+  List<DateTime> datesIn(int year, int startMonth, DateTime start) {
+    final matches = <DateTime>[];
     final inheritDay =
         monthDays == null && yearDays == null && weekdays.isEmpty;
     final expandMonths = yearly && (months != null || !inheritDay);
@@ -430,7 +417,9 @@ class _CalendarSelectors {
       if (months != null && !months!.contains(month)) continue;
       final last = DateTime.utc(year, month + 1, 0);
       if (inheritDay) {
-        if (startDay <= last.day) matches.add((month, startDay));
+        if (start.day <= last.day) {
+          matches.add(start.copyWith(year: year, month: month));
+        }
         continue;
       }
       final offset = last.difference(first).inDays + 1 - last.day;
@@ -449,33 +438,10 @@ class _CalendarSelectors {
             weekdays.contains((weekday, null)) ||
             weekdays.contains((weekday, 1 + (position - 1) ~/ 7)) ||
             weekdays.contains((weekday, -1 - (length - position) ~/ 7))) {
-          matches.add((month, day));
+          matches.add(start.copyWith(year: year, month: month, day: day));
         }
       }
     }
-    return _byPosition(matches);
-  }
-
-  List<T> _byPosition<T>(List<T> matches) {
-    if (positions == null) return matches;
-    return [
-      for (final (index, date) in matches.indexed)
-        if (_includes(positions, index + 1, matches.length)) date,
-    ];
-  }
-
-  DateTime nextPeriod(DateTime start, int interval) {
-    // Step on the original interval even across empty months or years.
-    // One Gregorian cycle bounds the search.
-    final limit = yearly ? 400 : 4800;
-    for (var step = 1; step <= limit; step++) {
-      final offset = start.month - 1 + interval * step * (yearly ? 12 : 1);
-      final year = start.year + offset ~/ 12;
-      if (year > 9999) throw _unsupported;
-      final date = datesIn(year, offset % 12 + 1, start.day).firstOrNull;
-      if (date == null) continue;
-      return start.copyWith(year: year, month: date.$1, day: date.$2);
-    }
-    throw _unsupported;
+    return matches;
   }
 }

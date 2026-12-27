@@ -183,6 +183,18 @@ class NotificationReconcilingTaskRepository
       uploaded: uploaded,
     );
     if (result case Success(value: final saved)) {
+      // The local update already set the alerts. Check the committed row
+      // before skipping a second budget pass, as an edit or deletion may
+      // have arrived while the upload was in flight.
+      if (submitted.syncStatus == TaskSyncStatus.pendingUpdate &&
+          submitted.remoteUri != null &&
+          uploaded.syncStatus == TaskSyncStatus.synced &&
+          saved.syncStatus == TaskSyncStatus.synced &&
+          saved.localId == submitted.localId &&
+          saved.remoteUri == submitted.remoteUri &&
+          !_notificationStateChanged(submitted, saved)) {
+        return result;
+      }
       if (saved.localId != submitted.localId ||
           saved.syncStatus == TaskSyncStatus.pendingDelete) {
         await notificationService.cancelForTask(
