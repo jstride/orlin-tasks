@@ -60,6 +60,9 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       [Batch 6M](TODO/CALDAV-COMPLIANCE.md#batch-6m-monthly-weekdays)
       advances imported monthly rules such as the third Monday and keeps
       fixed alarms at their original time.
+      [Batch 6N](TODO/CALDAV-COMPLIANCE.md#batch-6n-multiple-monthly-weekdays)
+      handles several matching weekdays in the same month and checks
+      offline completions against the server's copy.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission

@@ -96,6 +96,40 @@ END:VTODO''',
     );
   }
 
+  group('Batch 6N monthly weekday exceptions', () {
+    for (final selector in ['BYDAY=-1WE,3WE', 'BYDAY=WE;BYSETPOS=-1,3']) {
+      test('an extra January start preserves the interval with $selector', () {
+        final master = _series(
+          rule: 'FREQ=MONTHLY;INTERVAL=2;$selector;COUNT=4',
+          before: _done,
+          extra:
+              'EXDATE;VALUE=DATE:20270217\n'
+              'RDATE;VALUE=DATE:20261230,20270113',
+        );
+        // The completed 16th and excluded 17th count. The extra January
+        // date leaves the interval intact and 30 December occurs only once.
+        final current = projectCalendarOccurrence(master);
+        expect(current.dueAt, DateTime.utc(2026, 12, 31));
+        final added = advanceExcludedOccurrence(current)!;
+        expect(added.pendingRepeatStart, DateTime.utc(2027, 1, 13));
+        final last = advanceExcludedOccurrence(added)!;
+        expect(last.pendingRepeatStart, DateTime.utc(2027, 2, 24));
+        expect(last.dueAt, DateTime.utc(2027, 2, 25));
+        expect(advanceExcludedOccurrence(last), isNull);
+
+        final extra = <String>[];
+        final wire = calendarMasterForWrite(last, extraProperties: extra);
+        expect(extra, [
+          'EXDATE;VALUE=DATE:20261230',
+          'EXDATE;VALUE=DATE:20270113',
+        ]);
+        expect(wire.recurrenceRule, master.recurrenceRule);
+        expect(wire.dueAt, master.dueAt);
+        expect(wire.sourceCalendarData, master.sourceCalendarData);
+      });
+    }
+  });
+
   group('Batch 6M monthly weekday exceptions', () {
     test('a completed and an excluded third Wednesday both use COUNT', () {
       final master = _series(

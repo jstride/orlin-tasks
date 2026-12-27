@@ -508,6 +508,115 @@ void main() {
     },
   );
 
+  group('Batch 6N multiple monthly weekdays', () {
+    const uid = 'phase6n-h13@orlin.invalid';
+    const selector = 'BYDAY=MO,WE;BYSETPOS=1,-1';
+    const reordered = 'BYSETPOS=-1,1;BYDAY=WE,MO';
+    late _AccountFixture fixture;
+
+    setUp(() async {
+      fixture = await demoAccount();
+      final calendar = File('test/fixtures/phase6n-monthly.ics')
+          .readAsStringSync();
+      fixture.remoteCollection.addTask(
+        objectName: 'h13.ics',
+        calendarData: calendar,
+      );
+      await harness.syncService.syncAccount(fixture.account);
+    });
+
+    Future<void> complete(SqliteTaskRepository repo, DateTime due) async {
+      final series = _taskByUid(await repo.loadTasks(), uid);
+      expect(series.dueAt, due);
+      expect(series.isCompleted, isFalse);
+      expect(
+        await setTaskCompletion(repo, series, completed: true, now: due),
+        isA<Success<Task>>(),
+      );
+    }
+
+    test('two offline completions survive restart and reordered selectors', () async {
+      final history = [DateTime.utc(2027, 1, 5), DateTime.utc(2027, 1, 28)];
+      for (final date in history) {
+        await complete(harness.taskRepository, date);
+      }
+      final (repo, service) = harness.restartFromDisk();
+      final queued = _taskByUid(await repo.loadTasks(), uid);
+      expect(queued.pendingRepeatStart, DateTime.utc(2027, 3, 1));
+      expect(queued.recurrenceRule, contains('$selector;COUNT=2'));
+      harness.server.normalizeUpload = (body) =>
+          body.replaceFirst(selector, reordered);
+      final remote = fixture.remoteCollection;
+      for (final pushes in [3, 0]) {
+        final result = await service.syncAccount(fixture.account);
+        final summary = (result as Success<TaskSyncSummary>).value;
+        expect(summary.hasWarnings, isFalse);
+        expect(summary.pushedChanges, pushes);
+        final rows = (await repo.loadTasks() as Success<List<Task>>).value;
+        final saved = rows.singleWhere((t) => !t.isCompleted);
+        expect(saved.uid, uid);
+        expect(saved.dueAt, DateTime.utc(2027, 3, 2));
+        expect(saved.pendingRepeatStart, isNull);
+        expect(saved.conflictDraft, isNull);
+        expect(
+          rows.where((t) => t.isCompleted).map((t) => t.dueAt),
+          unorderedEquals(history),
+        );
+        expect(remote.objects, hasLength(3));
+        final body = remote.objects['h13.ics']!.calendarData;
+        expect(body, contains('DTSTART;VALUE=DATE:20270301'));
+        expect(
+          body,
+          contains('RRULE:FREQ=MONTHLY;INTERVAL=2;$reordered;COUNT=2'),
+        );
+      }
+
+      // Continue with the server's order. The last March start is due in April.
+      await complete(repo, DateTime.utc(2027, 3, 2));
+      await complete(repo, DateTime.utc(2027, 4, 1));
+      for (final pushes in [2, 0]) {
+        final result = await service.syncAccount(fixture.account);
+        final summary = (result as Success<TaskSyncSummary>).value;
+        expect(summary.hasWarnings, isFalse);
+        expect(summary.pushedChanges, pushes);
+        final rows = (await repo.loadTasks() as Success<List<Task>>).value;
+        expect(rows.every((task) => task.isCompleted), isTrue);
+        expect(
+          rows.map((task) => task.dueAt),
+          unorderedEquals([
+            ...history,
+            DateTime.utc(2027, 3, 2),
+            DateTime.utc(2027, 4, 1),
+          ]),
+        );
+        expect(remote.objects, hasLength(4));
+      }
+    });
+
+    test(
+      'a different weekday needs review despite an identical next date',
+      () async {
+        await complete(harness.taskRepository, DateTime.utc(2027, 1, 5));
+        final remote = fixture.remoteCollection;
+        final competing = remote.putObject(
+          objectName: 'h13.ics',
+          calendarData: remote.objects['h13.ics']!.calendarData
+              .replaceFirst('20270104', '20270127')
+              .replaceFirst('20270105', '20270128')
+              .replaceFirst('COUNT=4', 'COUNT=3')
+              .replaceFirst('MO,WE', 'TU,WE'),
+        );
+        final result = await harness.syncService.syncAccount(fixture.account);
+        expect((result as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
+        final saved = _taskByUid(await harness.taskRepository.loadTasks(), uid);
+        expect(saved.dueAt, DateTime.utc(2027, 1, 28));
+        expect(saved.recurrenceRule, contains('BYDAY=TU,WE'));
+        expect(saved.conflictDraft!.recurrenceRule, contains(selector));
+        expect(remote.objects['h13.ics'], same(competing));
+      },
+    );
+  });
+
   group('Batch 6M monthly weekdays', () {
     Future<_AccountFixture> importMonthly(
       String selector, {

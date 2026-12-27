@@ -1118,13 +1118,21 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   by the same elapsed interval and a due-relative reminder keeps its offset.
   See [RFC 5545 §3.8.5.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3).
 - **Complete monthly weekday rules without rewriting the pattern.**
-  Support one signed or unsigned weekday ordinal (`BYDAY=3MO`) or one
-  `BYSETPOS` across plain weekdays (`BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1`).
-  Count matching days in calendar order, from the end for negative
-  positions. Skip months without a match while preserving the interval
-  and remaining count. Require `DTSTART` to match even for the last
-  occurrence. Rules selecting multiple positions or mixing in other
-  selectors stay protected. The picker continues to show **Custom repeat**.
+  For `FREQ=MONTHLY`, scan at most 31 days per month. Plain weekdays
+  match every occurrence. Ordinals count within each weekday, so
+  `BYDAY=1MO,-1FR` selects the first Monday and last Friday. Combine
+  all matches in date order, counting each date once. Apply `BYSETPOS`
+  to that full list, counting negative positions from the end. For
+  example, `BYDAY=MO,WE;BYSETPOS=1,-1` selects the first and last
+  dates that fall on either Monday or Wednesday.
+  Require `DTSTART` to match even for the last occurrence. Use any
+  later match in the same month before stepping by `INTERVAL`.
+  Skip months without a match without consuming `COUNT`. Keep rules
+  combining weekdays with `BYMONTHDAY` protected. The picker shows
+  **Custom repeat** for monthly weekday rules.
+  When comparing a returned monthly rule, accept reordered values of
+  valid `BYDAY` and `BYSETPOS` lists. Keep the original tokens, including
+  signs and duplicate counts, and compare all other rule parts exactly.
   See [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10).
 - **Keep one active series.** A simple series retains its UID, source,
   location and ETag. Move its start and deadline together and decrement

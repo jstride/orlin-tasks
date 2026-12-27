@@ -128,6 +128,97 @@ void main() {
     );
   });
 
+  group('Batch 6N monthly weekday lists', () {
+    test('RFC 5545 first and last Sunday every other month', () {
+      var rule = 'FREQ=MONTHLY;INTERVAL=2;COUNT=10;BYDAY=1SU,-1SU';
+      var start = DateTime.utc(1997, 9, 7, 9);
+      for (final (year, month, day) in [
+        (1997, 9, 28),
+        (1997, 11, 2),
+        (1997, 11, 30),
+        (1998, 1, 4),
+        (1998, 1, 25),
+        (1998, 3, 1),
+        (1998, 3, 29),
+        (1998, 5, 3),
+        (1998, 5, 31),
+      ]) {
+        final next = nextRecurrence(start: start, rule: rule)!;
+        start = next.start;
+        rule = next.rule;
+        expect(start, DateTime.utc(year, month, day, 9));
+      }
+      expect(rule, 'FREQ=MONTHLY;INTERVAL=2;COUNT=1;BYDAY=1SU,-1SU');
+      expect(nextRecurrence(start: start, rule: rule), isNull);
+    });
+
+    test('all weekdays and ordinal lists advance within the month', () {
+      for (final selector in ['TH', '3TH,4TH', '4TH,TH,3TH']) {
+        final next = nextRecurrence(
+          start: thursday,
+          rule: 'FREQ=MONTHLY;BYDAY=$selector;INTERVAL=2',
+        )!;
+        expect(next.start, DateTime.utc(2026, 12, 24, 9, 30));
+      }
+      const rule = 'FREQ=MONTHLY;BYDAY=TH;BYSETPOS=-1,3;UNTIL=20261231';
+      final last = nextRecurrence(start: thursday, rule: rule)!;
+      expect(last.start, DateTime.utc(2026, 12, 31, 9, 30));
+      expect(nextRecurrence(start: last.start, rule: rule), isNull);
+    });
+
+    test('positions apply to the full month after combining weekdays', () {
+      // In January, the third Friday (15th) precedes the third Thursday.
+      for (final (selector, day) in [
+        ('3TH;BYSETPOS=1', 21),
+        ('TH,3FR;BYSETPOS=3', 15),
+      ]) {
+        final next = nextRecurrence(
+          start: thursday,
+          rule: 'FREQ=MONTHLY;BYDAY=$selector',
+        )!;
+        expect(next.start, DateTime.utc(2027, 1, day, 9, 30));
+      }
+    });
+
+    test('overlaps and absent fifth weekdays never use extra counts', () {
+      for (final selector in ['-1TH,5TH', 'TH;BYSETPOS=5,-1,5']) {
+        final next = nextRecurrence(
+          start: DateTime.utc(2026, 12, 31),
+          rule: 'FREQ=MONTHLY;BYDAY=$selector;COUNT=2',
+        )!;
+        expect(next.start, DateTime.utc(2027, 1, 28));
+        expect(next.rule, 'FREQ=MONTHLY;BYDAY=$selector;COUNT=1');
+        expect(nextRecurrence(start: next.start, rule: next.rule), isNull);
+      }
+    });
+
+    test('invalid lists and mismatched starts fail even at COUNT=1', () {
+      for (final selector in [
+        'TH,',
+        'TH,0TH',
+        'TH,+6TU',
+        'TH,XX',
+        'TH,1.5FR',
+        '1TH,-1TH',
+        'TH;BYSETPOS=1,-1',
+        'TH;BYSETPOS=3,0',
+        'TH;BYSETPOS=3,-367',
+        'TH;BYSETPOS=3,',
+        'TH;BYSETPOS=3,++1',
+        'TH,FR;BYMONTHDAY=17',
+      ]) {
+        expect(
+          () => nextRecurrence(
+            start: thursday,
+            rule: 'FREQ=MONTHLY;BYDAY=$selector;COUNT=1',
+          ),
+          throwsFormatException,
+          reason: selector,
+        );
+      }
+    });
+  });
+
   test('leap years preserve the clock and skip the 2100 exception', () {
     final next = nextRecurrence(
       start: DateTime.utc(2096, 2, 29, 13, 24, 45),
@@ -177,16 +268,11 @@ void main() {
       'FREQ=WEEKLY;BYDAY=MO',
       'FREQ=MONTHLY;BYDAY=2TH',
       'FREQ=MONTHLY;BYDAY=TH;BYSETPOS=-1;COUNT=1',
-      'FREQ=MONTHLY;BYDAY=TH',
       'FREQ=MONTHLY;BYDAY=0TH',
       'FREQ=MONTHLY;BYDAY=6TH',
-      'FREQ=MONTHLY;BYDAY=3TH,4TH',
       'FREQ=MONTHLY;BYDAY=3TH;BYMONTHDAY=17',
-      'FREQ=MONTHLY;BYDAY=3TH;BYSETPOS=1',
       'FREQ=MONTHLY;BYSETPOS=1',
       'FREQ=MONTHLY;BYDAY=TH;BYSETPOS=0',
-      'FREQ=MONTHLY;BYDAY=TH;BYSETPOS=3,-1',
-      'FREQ=MONTHLY;BYDAY=TH,3FR;BYSETPOS=3',
       'FREQ=WEEKLY;BYDAY=TH;BYSETPOS=1',
       'FREQ=YEARLY;BYDAY=3TH',
       'FREQ=MONTHLY;BYMONTHDAY=-1',

@@ -29,6 +29,47 @@ void main() {
     }
   });
 
+  test('Batch 6N accepts only a permutation of monthly selector lists', () {
+    const rule = 'FREQ=MONTHLY;BYDAY=MO,WE;BYSETPOS=1,-1;COUNT=4;X-KEEP=A,B';
+    const other = 'COUNT=4;BYSETPOS=-1,1;FREQ=MONTHLY;X-KEEP=A,B;BYDAY=WE,MO';
+    expect(sameRuleParts(rule, other), isTrue);
+    expect(
+      sameRuleParts(
+        'FREQ=MONTHLY;BYDAY=1MO,-1FR',
+        'FREQ=MONTHLY;BYDAY=-1FR,1MO',
+      ),
+      isTrue,
+    );
+    for (final change in [
+      other.replaceFirst('WE,MO', 'WE,FR'),
+      other.replaceFirst('WE,MO', 'WE,WE'),
+      other.replaceFirst('-1,1', '-1,2'),
+      other.replaceFirst('COUNT=4', 'COUNT=3'),
+      other.replaceFirst('A,B', 'B,A'),
+      other.replaceFirst('BYDAY', 'byday'),
+    ]) {
+      expect(sameRuleParts(rule, change), isFalse, reason: change);
+    }
+    for (final (before, after) in [
+      ('MO,XX', 'XX,MO'),
+      ('MO,', ',MO'),
+      ('MO,0TU', '0TU,MO'),
+      ('MO,MO,WE', 'WE,WE,MO'),
+    ]) {
+      expect(
+        sameRuleParts(
+          'FREQ=MONTHLY;BYDAY=$before',
+          'FREQ=MONTHLY;BYDAY=$after',
+        ),
+        isFalse,
+      );
+    }
+    expect(
+      sameRuleParts('FREQ=WEEKLY;BYDAY=WE,MO', 'FREQ=WEEKLY;BYDAY=MO,WE'),
+      isFalse,
+    );
+  });
+
   test('puts FREQ first and keeps unrelated parts in original order', () {
     const rule =
         r'X-CLIENT=MiX\,A=B;BYDAY=MO,TH;freq=weekly;INTERVAL=2;WKST=SU';

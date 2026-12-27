@@ -6,6 +6,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:orlin_tasks/features/tasks/domain/recurrence_step.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -448,10 +449,34 @@ bool sameRuleParts(String? left, String? right) {
   }
   final a = _ruleParts(left);
   final b = _ruleParts(right);
-  return a != null &&
-      b != null &&
-      a.length == b.length &&
-      a.keys.every((name) => a[name] == b[name]);
+  if (a == null || b == null || a.length != b.length) return false;
+  var reordered = false;
+  for (final entry in a.entries) {
+    final other = b[entry.key];
+    if (entry.value == other) continue;
+    if (other == null ||
+        left.length > 256 ||
+        a['FREQ']!.toUpperCase() != 'FREQ=MONTHLY' ||
+        (entry.key != 'BYDAY' && entry.key != 'BYSETPOS') ||
+        !_sameListValues(entry.value, other)) {
+      return false;
+    }
+    reordered = true;
+  }
+  return !reordered ||
+      validMonthlyWeekdaySelectors(
+        a['BYDAY']?.substring('BYDAY='.length) ?? '',
+        a['BYSETPOS']?.substring('BYSETPOS='.length),
+      );
+}
+
+// Ignore only order. Preserve spelling, signs and duplicate values.
+bool _sameListValues(String left, String right) {
+  final offset = left.indexOf('=') + 1;
+  if (!right.startsWith(left.substring(0, offset))) return false;
+  String ordered(String part) =>
+      (part.substring(offset).split(',')..sort()).join(',');
+  return ordered(left) == ordered(right);
 }
 
 Map<String, String>? _ruleParts(String rule) {

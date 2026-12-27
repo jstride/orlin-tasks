@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), [6L additional dates](#batch-6l-additional-dates), [6M monthly weekdays](#batch-6m-monthly-weekdays), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), [6L additional dates](#batch-6l-additional-dates), [6M monthly weekdays](#batch-6m-monthly-weekdays), [6N multiple monthly weekdays](#batch-6n-multiple-monthly-weekdays), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -46,6 +46,7 @@ Batch 6J checks [UTC repeats with exclusions and completed overrides](#batch-6j-
 Batch 6K checks [floating and named-zone repeats across daylight saving and travel](#batch-6k-local-timed-exceptions).
 Batch 6L checks [extra dates on repeating tasks](#batch-6l-additional-dates).
 Batch 6M checks [monthly repeats such as the third Monday](#batch-6m-monthly-weekdays).
+Batch 6N checks [several weekdays in one month](#batch-6n-multiple-monthly-weekdays).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -439,6 +440,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       additional starts supplied by `RDATE` alongside a supported rule.
       [Batch 6M](#batch-6m-monthly-weekdays) covers monthly rules that
       choose one weekday by position and preserves one-time UTC alarms.
+      [Batch 6N](#batch-6n-multiple-monthly-weekdays) covers multiple
+      matching weekdays, including more than one position per month.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -1186,6 +1189,50 @@ and a local CalDAV server. The existing H-series tasks can stay as they are.
 flutter test --no-pub test/features/tasks/domain/recurrence_step_test.dart
 flutter test --no-pub test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart --name 'Batch 6M'
 ```
+
+### Batch 6N multiple monthly weekdays
+
+**R20 local regression tests.** Use the same [H13 fixture](../test/fixtures/phase6n-monthly.ics)
+in the sync test and the optional device check. Its rule selects the
+first and last dates that fall on Monday or Wednesday every other month,
+with four starts and a deadline one day after each start.
+
+| Occurrence | Start | Due |
+| --- | --- | --- |
+| 1 | Mon 4 Jan 2027 | Tue 5 Jan 2027 |
+| 2 | Wed 27 Jan 2027 | Thu 28 Jan 2027 |
+| 3 | Mon 1 Mar 2027 | Tue 2 Mar 2027 |
+| 4 | Wed 31 Mar 2027 | Thu 1 Apr 2027 |
+
+- [x] Match all ten dates in the [RFC 5545 first and last Sunday example](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3).
+      Check overlapping selectors, absent fifth weekdays, inclusive
+      `UNTIL`, malformed lists and out-of-pattern starts.
+- [x] Preserve the original rule and anchor when a completed override,
+      exclusion and extra dates occur together. Count each start only once.
+- [x] Complete H13 twice offline. Restart from disk and sync twice.
+      Verify two completed copies, a single active series due 2 March
+      and no repeat writes, including when the server reorders the lists.
+      Complete the remaining two and verify exactly four completed tasks.
+- [x] Require review for a changed weekday even when the next deadline
+      matches. Keep the competing server copy intact.
+
+```powershell
+flutter test --no-pub test/features/tasks/domain/recurrence_step_test.dart test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart test/infrastructure/caldav/recurrence_rule_test.dart --name 'Batch 6N'
+```
+
+**Optional Windows and Betterbird check.** Import
+[`test/fixtures/phase6n-monthly.ics`](../test/fixtures/phase6n-monthly.ics)
+once into a test list in Betterbird. Sync Orlin and check **Custom repeat**
+and a 5 January deadline. Complete H13 once in Orlin and check 28 January.
+Complete it once more, sync twice and restart Orlin. Expect one active
+H13 due 2 March and two January copies under **Completed**. Check that
+Betterbird retains the 1 March start and two remaining occurrences.
+Leave H12 unchanged.
+
+**H13 on Windows · 27 December 2026.** Orlin kept **Custom repeat** as
+the deadline advanced from 5 January to 28 January and then 2 March 2027.
+The screenshots show one active H13 due 2 March and both January deadlines
+under **Completed**. The remaining count in Betterbird is unverified.
 
 ### Repeat compatibility
 
