@@ -1112,31 +1112,44 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   as the writer, even for an unsynced draft. The
   [step calculation](../lib/features/tasks/domain/recurrence_step.dart)
   advances one scheduled start at a time, including overdue days. Supported
-  rules include daily, weekly with selected weekdays, simple monthly and
+  rules include daily, weekly with selected weekdays, monthly and
   yearly repeats. Invalid calendar dates are skipped. A named zone keeps
   the local start time across daylight saving changes. The deadline moves
   by the same elapsed interval and a due-relative reminder keeps its offset.
   See [RFC 5545 §3.8.5.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3).
-- **Complete monthly rules without rewriting the pattern.**
-  For `FREQ=MONTHLY`, scan at most 31 days per month. Plain weekdays
+- **Complete monthly and yearly rules without rewriting the pattern.**
+  For `FREQ=MONTHLY`, `BYMONTH` filters the months reached by `INTERVAL`.
+  Scan at most 31 days per matching month. Plain weekdays
   match every occurrence. Ordinals count within each weekday, so
   `BYDAY=1MO,-1FR` selects the first Monday and last Friday.
   `BYMONTHDAY` selects dates from the start or end of the month.
   For example, `30,-1` matches twice in January and only once in
   February and April. If both selectors appear, keep only dates
   matching both. Count weekday ordinals across the full month.
-  Collect matches in date order, counting each date once. Apply `BYSETPOS`
-  to that full list, counting negative positions from the end. For
-  example, `BYDAY=MO,WE;BYSETPOS=1,-1` selects the first and last
-  dates that fall on either Monday or Wednesday.
+
+  For `FREQ=YEARLY`, `BYMONTH` selects months within the year. A weekday
+  ordinal counts within each selected month, or across the year if
+  `BYMONTH` is absent. `BYYEARDAY` counts from either end of the year.
+  When no day selector is present, use the start's day of the month,
+  and inherit its month for a yearly rule without any selectors.
+
+  Collect distinct matching dates in order. Apply `BYSETPOS` once to
+  the complete month or year, counting negative positions from the end.
+  For example, `BYDAY=MO,WE;BYSETPOS=1,-1` selects the first and last
+  dates in the period that fall on either Monday or Wednesday.
   Require `DTSTART` to match even for the last occurrence. Use any
-  later match in the same month before stepping by `INTERVAL`.
-  Skip months without a match without consuming `COUNT`. The picker
-  keeps showing **Custom repeat** for patterns it cannot edit exactly.
-  When comparing a returned monthly rule, accept reordered values of
-  valid `BYMONTHDAY`, `BYDAY` and `BYSETPOS` lists. Keep the original tokens, including
-  signs and duplicate counts, and compare all other rule parts exactly.
+  later match in the period before stepping by `INTERVAL`. Empty periods
+  do not consume `COUNT`. Limit the search to 4,800 monthly or 400 yearly
+  steps. The picker shows **Custom repeat** for patterns it cannot edit
+  exactly.
   See [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10).
+- **Verify the returned series after edits.** Accept reordered values
+  in supported monthly and yearly selector lists. Keep the original
+  tokens, signs and duplicate counts. Compare other rule parts exactly.
+  For a repeating task with a deadline and an existing start, verify
+  the returned start against the writer's expected schedule even when
+  there are no exceptions. A changed start can alter future occurrences
+  while leaving the current deadline unchanged.
 - **Keep one active series.** A simple series retains its UID, source,
   location and ETag. Move its start and deadline together and decrement
   `COUNT` when present. Compare the next start with the inclusive `UNTIL`

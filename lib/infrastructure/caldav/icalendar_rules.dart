@@ -450,25 +450,26 @@ bool sameRuleParts(String? left, String? right) {
   final a = _ruleParts(left);
   final b = _ruleParts(right);
   if (a == null || b == null || a.length != b.length) return false;
+  final frequency = a['FREQ']!.toUpperCase();
   var reordered = false;
   for (final entry in a.entries) {
     final other = b[entry.key];
     if (entry.value == other) continue;
     if (other == null ||
         left.length > 256 ||
-        a['FREQ']!.toUpperCase() != 'FREQ=MONTHLY' ||
-        !const {'BYMONTHDAY', 'BYDAY', 'BYSETPOS'}.contains(entry.key) ||
+        (frequency != 'FREQ=MONTHLY' && frequency != 'FREQ=YEARLY') ||
+        !entry.key.startsWith('BY') ||
         !_sameListValues(entry.value, other)) {
       return false;
     }
     reordered = true;
   }
-  return !reordered ||
-      validMonthlySelectors(
-        byMonthDay: a['BYMONTHDAY']?.substring('BYMONTHDAY='.length),
-        byDay: a['BYDAY']?.substring('BYDAY='.length),
-        bySetPos: a['BYSETPOS']?.substring('BYSETPOS='.length),
-      );
+  if (!reordered) return true;
+  return validCalendarSelectors({
+    for (final entry in a.entries)
+      if (entry.key.startsWith('BY'))
+        entry.key: entry.value.substring(entry.key.length + 1),
+  }, yearly: frequency == 'FREQ=YEARLY');
 }
 
 // Ignore only order. Preserve spelling, signs and duplicate values.

@@ -80,6 +80,16 @@ void main() {
     }
   });
 
+  for (final (batch, rule) in [
+    ('6P', 'FREQ=MONTHLY;BYMONTH=1,4,7,10'),
+    ('6Q', 'FREQ=YEARLY;BYMONTH=1,7;BYDAY=1MO,-1FR'),
+    ('6R', 'FREQ=YEARLY;BYYEARDAY=+1,60,-1;BYSETPOS=1,-1'),
+  ]) {
+    test('Batch $batch keeps $rule as a custom repeat', () {
+      expect(editableRepeatParts(rule), isNull);
+    });
+  }
+
   test('weekly proposal crosses a year on the next selected weekday', () {
     final day = DateTime.utc(2026, 12, 31);
     expect(firstRepeatDay(day, {'MO', 'FR'}), DateTime.utc(2027, 1, 1));

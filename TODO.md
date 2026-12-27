@@ -66,6 +66,9 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       [Batch 6O](TODO/CALDAV-COMPLIANCE.md#batch-6o-monthly-calendar-days)
       advances monthly schedules with several numbered days, including
       days counted from the end of the month and weekday filters.
+      [Batches 6P to 6R](TODO/CALDAV-COMPLIANCE.md#batches-6p-to-6r-selected-months-and-yearly-repeats)
+      cover selected months, yearly weekday patterns and numbered days
+      of the year. H15–H17 share one cross-client check.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission

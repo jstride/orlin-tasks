@@ -508,10 +508,12 @@ void main() {
     },
   );
 
-  // Both monthly fixtures contain four starts, each due the following day.
-  void checkMonthlySeries({
+  // Each calendar series has four starts, each due the following day.
+  void checkCalendarSeries({
     required String batch,
     required String id,
+    String frequency = 'MONTHLY',
+    String? fixtureFile,
     required String selector,
     required String reordered,
     required String competingSelector,
@@ -534,8 +536,15 @@ void main() {
 
     setUp(() async {
       fixture = await demoAccount();
-      final calendar = File('test/fixtures/phase$batch-monthly.ics')
-          .readAsStringSync();
+      final file = fixtureFile ?? 'phase$batch-monthly.ics';
+      // The device import can contain several UIDs. CalDAV stores each
+      // series in its own resource.
+      final calendar = File('test/fixtures/$file')
+          .readAsStringSync()
+          .replaceAllMapped(
+            RegExp(r'BEGIN:VTODO.*?END:VTODO\r?\n', dotAll: true),
+            (match) => match[0]!.contains('UID:$uid') ? match[0]! : '',
+          );
       fixture.remoteCollection.addTask(
         objectName: objectName,
         calendarData: calendar,
@@ -586,7 +595,7 @@ void main() {
           final body = remote.objects[objectName]!.calendarData;
           expect(body, contains('DTSTART;VALUE=DATE:${starts[2]}'));
           expect(body, contains(dueLine(2)));
-          expect(body, contains('RRULE:FREQ=MONTHLY;$reordered;COUNT=2'));
+          expect(body, contains('RRULE:FREQ=$frequency;$reordered;COUNT=2'));
         }
 
         // Continue with the server's order until the count runs out.
@@ -633,7 +642,7 @@ void main() {
   }
 
   group('Batch 6N multiple monthly weekdays', () {
-    checkMonthlySeries(
+    checkCalendarSeries(
       batch: '6n',
       id: 'h13',
       selector: 'INTERVAL=2;BYDAY=MO,WE;BYSETPOS=1,-1',
@@ -644,13 +653,52 @@ void main() {
   });
 
   group('Batch 6O monthly calendar days', () {
-    checkMonthlySeries(
+    checkCalendarSeries(
       batch: '6o',
       id: 'h14',
       selector: 'BYMONTHDAY=30,-1',
       reordered: 'BYMONTHDAY=-1,30',
       competingSelector: 'BYMONTHDAY=29,-1',
       starts: ['20270130', '20270131', '20270228', '20270330'],
+    );
+  });
+
+  const calendarFixture = 'phase6pqr-repeats.ics';
+  group('Batch 6P selected months', () {
+    checkCalendarSeries(
+      batch: '6p',
+      id: 'h15',
+      fixtureFile: calendarFixture,
+      selector: 'BYMONTH=1,4,7,10;BYMONTHDAY=15',
+      reordered: 'BYMONTHDAY=15;BYMONTH=10,7,4,1',
+      competingSelector: 'BYMONTH=1,4,8,10;BYMONTHDAY=15',
+      starts: ['20270115', '20270415', '20270715', '20271015'],
+    );
+  });
+
+  group('Batch 6Q yearly first and last positions', () {
+    checkCalendarSeries(
+      batch: '6q',
+      id: 'h16',
+      frequency: 'YEARLY',
+      fixtureFile: calendarFixture,
+      selector: 'BYMONTH=3,6,9,12;BYDAY=1MO;BYSETPOS=1,-1',
+      reordered: 'BYDAY=1MO;BYMONTH=12,9,6,3;BYSETPOS=-1,1',
+      competingSelector: 'BYMONTH=4,6,9,12;BYDAY=1MO;BYSETPOS=1,-1',
+      starts: ['20270301', '20271206', '20280306', '20281204'],
+    );
+  });
+
+  group('Batch 6R leap years and signed year days', () {
+    checkCalendarSeries(
+      batch: '6r',
+      id: 'h17',
+      frequency: 'YEARLY',
+      fixtureFile: calendarFixture,
+      selector: 'BYYEARDAY=60,-1',
+      reordered: 'BYYEARDAY=-1,60',
+      competingSelector: 'BYYEARDAY=59,-1',
+      starts: ['20270301', '20271231', '20280229', '20281231'],
     );
   });
 

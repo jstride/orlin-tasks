@@ -96,6 +96,76 @@ END:VTODO''',
     );
   }
 
+  test('Batch 6P month filters keep the monthly interval after exclusions', () {
+    final master = _series(
+      rule: 'FREQ=MONTHLY;INTERVAL=2;BYMONTH=1,2,6,12;COUNT=4',
+      before: _done,
+      extra: 'EXDATE;VALUE=DATE:20270216',
+    );
+    // January is off interval. December and February both use COUNT.
+    final current = projectCalendarOccurrence(master);
+    expect(current.dueAt, DateTime.utc(2027, 6, 17));
+    final last = advanceExcludedOccurrence(current)!;
+    expect(last.pendingRepeatStart, DateTime.utc(2027, 12, 16));
+    expect(advanceExcludedOccurrence(last), isNull);
+
+    final extra = <String>[];
+    final wire = calendarMasterForWrite(last, extraProperties: extra);
+    expect(extra, ['EXDATE;VALUE=DATE:20270616']);
+    expect(wire.dueAt, master.dueAt);
+    expect(wire.recurrenceRule, master.recurrenceRule);
+    expect(wire.sourceCalendarData, master.sourceCalendarData);
+  });
+
+  test('Batch 6Q UTC exclusions follow positions across the whole year', () {
+    final master = _series(
+      timed: true,
+      rule: 'FREQ=YEARLY;BYMONTH=2,12;BYDAY=WE;BYSETPOS=1,-3;COUNT=3',
+    );
+    // Excluding December 16 leaves the first Wednesday of February
+    // and the third-last Wednesday of December in the following year.
+    final current = projectCalendarOccurrence(master);
+    expect(current.dueAt, DateTime.utc(2027, 2, 4, 0, 10, 7));
+    final last = advanceExcludedOccurrence(current)!;
+    expect(last.pendingRepeatStart, DateTime.utc(2027, 12, 15, 23, 59, 41));
+    expect(last.dueAt, DateTime.utc(2027, 12, 16, 0, 10, 7));
+    expect(advanceExcludedOccurrence(last), isNull);
+
+    final extra = <String>[];
+    final wire = calendarMasterForWrite(last, extraProperties: extra);
+    expect(extra, ['EXDATE:20270203T235941Z']);
+    expect(wire.dueAt, master.dueAt);
+    expect(wire.recurrenceRule, master.recurrenceRule);
+    expect(wire.sourceCalendarData, master.sourceCalendarData);
+  });
+
+  test('Batch 6R year days merge extra dates and count excluded starts', () {
+    final master = _series(
+      rule: 'FREQ=YEARLY;BYYEARDAY=60,-16;COUNT=4',
+      before: _done,
+      extra:
+          'EXDATE;VALUE=DATE:20271216\n'
+          'RDATE;VALUE=DATE:20270301,20270601',
+    );
+    // Day 60 is March 1 in 2027 and February 29 in 2028.
+    final current = projectCalendarOccurrence(master);
+    expect(current.dueAt, DateTime.utc(2027, 3, 2));
+    final added = advanceExcludedOccurrence(current)!;
+    expect(added.pendingRepeatStart, DateTime.utc(2027, 6, 1));
+    final last = advanceExcludedOccurrence(added)!;
+    expect(last.pendingRepeatStart, DateTime.utc(2028, 2, 29));
+    expect(last.dueAt, DateTime.utc(2028, 3, 1));
+    expect(advanceExcludedOccurrence(last), isNull);
+
+    final extra = <String>[];
+    final wire = calendarMasterForWrite(last, extraProperties: extra);
+    expect(extra, ['EXDATE;VALUE=DATE:20270301', 'EXDATE;VALUE=DATE:20270601']);
+    expect(wire.pendingRepeatStart, isNull);
+    expect(wire.dueAt, master.dueAt);
+    expect(wire.recurrenceRule, master.recurrenceRule);
+    expect(wire.sourceCalendarData, master.sourceCalendarData);
+  });
+
   group('Batch 6O monthly date exceptions', () {
     test('month ends count once across exclusions and extra dates', () {
       final master = _series(

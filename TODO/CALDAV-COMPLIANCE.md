@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), [6L additional dates](#batch-6l-additional-dates), [6M monthly weekdays](#batch-6m-monthly-weekdays), [6N multiple monthly weekdays](#batch-6n-multiple-monthly-weekdays), [6O monthly calendar days](#batch-6o-monthly-calendar-days), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), [6L additional dates](#batch-6l-additional-dates), [6M monthly weekdays](#batch-6m-monthly-weekdays), [6N multiple monthly weekdays](#batch-6n-multiple-monthly-weekdays), [6O monthly calendar days](#batch-6o-monthly-calendar-days), [6P–6R selected months and yearly repeats](#batches-6p-to-6r-selected-months-and-yearly-repeats), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -48,6 +48,7 @@ Batch 6L checks [extra dates on repeating tasks](#batch-6l-additional-dates).
 Batch 6M checks [monthly repeats such as the third Monday](#batch-6m-monthly-weekdays).
 Batch 6N checks [several weekdays in one month](#batch-6n-multiple-monthly-weekdays).
 Batch 6O checks [monthly calendar days](#batch-6o-monthly-calendar-days).
+Batches 6P to 6R check [selected months and yearly repeats](#batches-6p-to-6r-selected-months-and-yearly-repeats).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -445,6 +446,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       matching weekdays, including more than one position per month.
       [Batch 6O](#batch-6o-monthly-calendar-days) covers signed lists
       of month days, including intersections with weekday rules.
+      [Batches 6P to 6R](#batches-6p-to-6r-selected-months-and-yearly-repeats)
+      cover selected months, positions across a year and numbered year days.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -1281,6 +1284,60 @@ Restart Orlin offline, reconnect and sync twice. Expect one active H14 due
 reconnecting, Orlin showed a successful sync, one active H14 due 1 March
 and both earlier dates under **Completed**. No conflict was reported.
 The remaining count in Betterbird is unverified.
+
+### Batches 6P to 6R selected months and yearly repeats
+
+**R20 local regression tests.** Each series starts with four occurrences.
+The [combined fixture](../test/fixtures/phase6pqr-repeats.ics) sets each
+deadline one day after the scheduled start. The table shows **due dates**.
+
+| Task | Initial | After one completion | After two completions |
+| --- | --- | --- | --- |
+| H15 Quarterly months | 16 Jan 2027 | 16 Apr 2027 | 16 Jul 2027 |
+| H16 First and last Monday | 2 Mar 2027 | 7 Dec 2027 | 7 Mar 2028 |
+| H17 Day 60 and last | 2 Mar 2027 | 1 Jan 2028 | 1 Mar 2028 |
+
+- [x] **6P** Filter monthly repeats by `BYMONTH` without shifting the
+      interval when a month has no match. H15 selects January, April,
+      July and October.
+- [x] **6Q** Count numbered weekdays in each chosen month or across the
+      year when no month is specified. H16 takes the first Monday of
+      March, June, September and December, then keeps the first and last
+      of those four dates each year.
+- [x] **6R** Count `BYYEARDAY` from either end of each year. Day 60
+      starts on 1 March in 2027 and on 29 February in 2028.
+- [x] Keep the original custom patterns, respect exceptions and verify
+      two offline completions per task across a database restart and two
+      syncs. Check that each series ends after its fourth occurrence.
+- [x] Accept reordered selector values. Require review for changed
+      selectors or a shifted series start hidden by an unchanged deadline.
+
+```powershell
+flutter test --no-pub test/features/tasks/domain/recurrence_step_test.dart test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart test/infrastructure/caldav/recurrence_rule_test.dart test/features/tasks/application/repeat_start_test.dart test/infrastructure/caldav/caldav_etag_test.dart --name 'Batch 6[PQR]'
+```
+
+**Windows and Betterbird check**
+
+1. Import [`test/fixtures/phase6pqr-repeats.ics`](../test/fixtures/phase6pqr-repeats.ics)
+   once in Betterbird into a test list. Sync Orlin. Check the initial
+   dates and **Custom repeat** on all three. Leave the repeat settings
+   unchanged.
+2. Go offline. Complete each task twice in Orlin only, checking the
+   dates in the table after each completion. Close and reopen the same
+   Windows executable while offline. Check the final dates again.
+3. Reconnect, sync twice and restart Orlin. Expect one active task and
+   two completed copies per title, with no pending changes or conflicts.
+4. Refresh Betterbird and check the next starts are 15 July 2027,
+   6 March 2028 and 29 February 2028 respectively. Check that two
+   occurrences remain for each where visible. If the dates differ, keep
+   the items unchanged and capture the repeat details before editing.
+
+**H15–H17 on Windows · 27 December 2026.** All three series matched
+the due dates above after each offline completion. Once back online,
+the pending icons cleared. Orlin and Betterbird each showed one active
+task per title and the same six completed copies. Betterbird showed all
+three expected starts, including 29 February 2028. No conflicts were
+reported. The remaining rule counts were not visible.
 
 ### Repeat compatibility
 

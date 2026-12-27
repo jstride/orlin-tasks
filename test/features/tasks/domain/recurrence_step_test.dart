@@ -334,6 +334,152 @@ void main() {
     });
   });
 
+  void checkSeries(String parts, List<String> starts) {
+    DateTime at(String date) => DateTime.parse('${date}T093045.123456Z');
+    var start = at(starts.first);
+    var rule = '$parts;COUNT=${starts.length}';
+    for (var i = 1; i < starts.length; i++) {
+      final next = nextRecurrence(start: start, rule: rule)!;
+      expect(next.start, at(starts[i]), reason: parts);
+      expect(next.rule, '$parts;COUNT=${starts.length - i}');
+      start = next.start;
+      rule = next.rule;
+    }
+    expect(nextRecurrence(start: start, rule: rule), isNull);
+  }
+
+  group('Batch 6P selected months', () {
+    test('filter interval months without changing the starting phase', () {
+      checkSeries('FREQ=MONTHLY;INTERVAL=2;BYMONTH=1,2,5', [
+        '20270115',
+        '20270515',
+        '20280115',
+      ]);
+      checkSeries('FREQ=MONTHLY;BYMONTH=1,2,3,4', [
+        '20270131',
+        '20270331',
+        '20280131',
+      ]);
+    });
+
+    test('use the full selected month for weekday positions', () {
+      checkSeries('FREQ=MONTHLY;BYMONTH=01,04;BYDAY=MO;BYSETPOS=1,-1', [
+        '20270104',
+        '20270125',
+        '20270405',
+        '20270426',
+      ]);
+    });
+  });
+
+  group('Batch 6Q yearly calendar selectors', () {
+    test('a month list inherits only the starting day of the month', () {
+      checkSeries('FREQ=YEARLY;BYMONTH=12,2,3;INTERVAL=2', [
+        '20270331',
+        '20271231',
+        '20290331',
+      ]);
+      checkSeries('FREQ=YEARLY;BYMONTHDAY=31', [
+        '20270131',
+        '20270331',
+        '20270531',
+      ]);
+    });
+
+    test('weekday ordinals span the full year unless months are given', () {
+      checkSeries('FREQ=YEARLY;BYDAY=20MO,-1MO', [
+        '20270517',
+        '20271227',
+        '20280515',
+      ]);
+      checkSeries('FREQ=YEARLY;BYDAY=53FR', ['20271231', '20321231']);
+      checkSeries('FREQ=YEARLY;BYMONTH=2,3;BYDAY=-1MO', [
+        '20270222',
+        '20270329',
+        '20280228',
+      ]);
+    });
+
+    test('positions include earlier matches before the current start', () {
+      checkSeries('FREQ=YEARLY;BYMONTHDAY=1;BYSETPOS=2,-2;INTERVAL=2', [
+        '20271101',
+        '20290201',
+        '20291101',
+      ]);
+      checkSeries('FREQ=YEARLY;BYMONTH=2,3;BYMONTHDAY=-1;BYDAY=SU,WE', [
+        '20270228',
+        '20270331',
+        '20290228',
+      ]);
+    });
+  });
+
+  group('Batch 6R yearly calendar days', () {
+    test('RFC 5545 every third year with three selected days', () {
+      checkSeries('FREQ=YEARLY;INTERVAL=3;BYYEARDAY=1,100,200', [
+        '19970101',
+        '19970410',
+        '19970719',
+        '20000101',
+        '20000409',
+        '20000718',
+        '20030101',
+        '20030410',
+        '20030719',
+        '20060101',
+      ]);
+    });
+
+    test('count distinct valid start dates across leap years', () {
+      checkSeries('FREQ=YEARLY;BYYEARDAY=+060,-1,366,60', [
+        '20270301',
+        '20271231',
+        '20280229',
+        '20281231',
+        '20290301',
+      ]);
+      checkSeries('FREQ=YEARLY;BYYEARDAY=-366', ['20960101', '21040101']);
+    });
+
+    test('intersect leap days and months before selecting positions', () {
+      const rule =
+          'FREQ=YEARLY;BYYEARDAY=1,60,61;BYMONTH=2,3;BYSETPOS=1;UNTIL=20280229';
+      final next = nextRecurrence(start: DateTime.utc(2027, 3), rule: rule)!;
+      expect(next.start, DateTime.utc(2028, 2, 29));
+      expect(nextRecurrence(start: next.start, rule: next.rule), isNull);
+    });
+
+    test(
+      'unsafe selectors and mismatched starts fail even on the last date',
+      () {
+        for (final parts in [
+          'MONTHLY;BYMONTH=11',
+          'MONTHLY;BYMONTH=12,+1',
+          'MONTHLY;BYYEARDAY=351',
+          'YEARLY;BYMONTH=00,12',
+          'YEARLY;BYMONTH=12,13',
+          'YEARLY;BYMONTH=12,001',
+          'YEARLY;BYMONTH=12;BYDAY=6TH,3TH',
+          'YEARLY;BYDAY=TH,-54TH',
+          'YEARLY;BYDAY=TH;BYWEEKNO=51',
+          'YEARLY;BYYEARDAY=351,0',
+          'YEARLY;BYYEARDAY=351,-367',
+          'YEARLY;BYYEARDAY=0351',
+          'YEARLY;BYYEARDAY=351,',
+          'YEARLY;BYYEARDAY=351;BYMONTHDAY=-1',
+          'YEARLY;BYYEARDAY=351;BYDAY=FR',
+          'YEARLY;BYMONTHDAY=17;BYSETPOS=1',
+        ]) {
+          expect(
+            () => nextRecurrence(start: thursday, rule: 'FREQ=$parts;COUNT=1'),
+            throwsFormatException,
+            reason: parts,
+          );
+        }
+      },
+    );
+  });
+
   test('leap years preserve the clock and skip the 2100 exception', () {
     final next = nextRecurrence(
       start: DateTime.utc(2096, 2, 29, 13, 24, 45),

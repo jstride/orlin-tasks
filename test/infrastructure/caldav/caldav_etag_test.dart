@@ -280,6 +280,102 @@ void main() {
     });
   });
 
+  group('Batch 6Q custom repeat rename without exceptions', () {
+    const day = 'DTSTART;VALUE=DATE:20270115\r\n';
+    const time = 'DTSTART:20270115T090000Z\r\n';
+    for (final (label, start, stored, matches) in [
+      ('legacy date', day, 'DTSTART:20270115\r\n', true),
+      ('missing start', day, '', false),
+      ('shifted date', day, 'DTSTART;VALUE=DATE:20270114\r\n', false),
+      ('duplicate start', day, '$day$day', false),
+      (
+        'contradictory type',
+        day,
+        'DTSTART;VALUE=DATE-TIME:20270115\r\n',
+        false,
+      ),
+      (
+        'explicit time',
+        time,
+        'DTSTART;VALUE=DATE-TIME:20270115T090000Z\r\n',
+        true,
+      ),
+      ('shifted time', time, 'DTSTART:20270115T080000Z\r\n', false),
+      ('floating time', time, 'DTSTART:20270115T090000\r\n', false),
+    ]) {
+      test('GET and retry compare the hidden start ($label)', () async {
+        final allDay = start == day;
+        final rule = allDay
+            ? 'FREQ=YEARLY;BYMONTH=1,3;COUNT=4'
+            : 'FREQ=MONTHLY;BYMONTHDAY=15,20;COUNT=4';
+        final due = allDay ? 'DUE;VALUE=DATE:20270116' : 'DUE:20270115T100000Z';
+        final pending = edit.copyWith(
+          sourceTodoIndex: 0,
+          sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+            'END:VTODO',
+            '$start$due\r\nRRULE:$rule\r\nEND:VTODO',
+          ),
+          recurrenceRule: rule,
+          dueAt: allDay
+              ? DateTime.utc(2027, 1, 16)
+              : DateTime.utc(2027, 1, 15, 10),
+          dueIsDateOnly: allDay,
+        );
+        respond = (request) {
+          if (request.method == 'PUT') return http.Response('', 204);
+          final body = requests.first.body;
+          expect(body, contains(start));
+          return http.Response.bytes(
+            utf8.encode(body.replaceFirst(start, stored)),
+            200,
+            headers: {'etag': '"stored"'},
+          );
+        };
+        final result = await update(pending);
+        expect(requests.map((r) => r.method), ['PUT', 'GET']);
+        if (matches) {
+          expect(result, isA<Success<Task>>());
+        } else {
+          expect(
+            (result as Failure<Task>).error.code,
+            AppErrorCode.syncConflict,
+          );
+        }
+        final remote = pending.copyWith(
+          sourceCalendarData: requests.first.body.replaceFirst(start, stored),
+          sourceTodoIndex: 0,
+          syncStatus: TaskSyncStatus.synced,
+          etag: '"stored"',
+        );
+        expect(serverHasTaskUpdate(remote, pending), matches);
+      });
+    }
+
+    test('a repairable one-second start still matches a custom week', () {
+      const rule = 'FREQ=WEEKLY;WKST=SU;BYDAY=FR';
+      final pending = edit.copyWith(
+        sourceTodoIndex: 0,
+        sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+          'END:VTODO',
+          'DTSTART:20270115T085959Z\r\nDUE:20270115T090000Z\r\n'
+              'RRULE:$rule\r\nEND:VTODO',
+        ),
+        recurrenceRule: rule,
+        dueAt: DateTime.utc(2027, 1, 15, 9),
+      );
+      final remote = pending.copyWith(
+        sourceCalendarData: pending.sourceCalendarData!.replaceFirst(
+          'T085959Z',
+          'T090000Z',
+        ),
+        sourceTodoIndex: 0,
+        syncStatus: TaskSyncStatus.synced,
+        etag: '"stored"',
+      );
+      expect(serverHasTaskUpdate(remote, pending), isTrue);
+    });
+  });
+
   group('D02 rename with a completed Betterbird occurrence', () {
     const dates = 'DTSTART;VALUE=DATE:20261216\r\nDUE;VALUE=DATE:20261217';
     const exclusion = 'EXDATE;VALUE=DATE:20261216';

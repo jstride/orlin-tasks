@@ -30,46 +30,39 @@ const _weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
   final count = countText == null ? null : _positive(countText);
   final until = parts.remove('UNTIL');
   final weekStart = _weekday(parts.remove('WKST') ?? 'MO');
-  final byDay = parts.remove('BYDAY');
-  final byMonthDay = frequency == 'MONTHLY' ? parts.remove('BYMONTHDAY') : null;
-  final monthly =
-      frequency == 'MONTHLY' && (byDay != null || byMonthDay != null)
-      ? _MonthlySelectors.parse(
-          byMonthDay: byMonthDay,
-          byDay: byDay,
-          bySetPos: parts.remove('BYSETPOS'),
-        )
-      : null;
-  final days = monthly == null ? byDay?.split(',').map(_weekday).toSet() : null;
-  if (parts.isNotEmpty ||
-      (count != null && until != null) ||
-      !const {'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'}.contains(frequency)) {
-    throw _unsupported;
-  }
-  // Moving an out-of-pattern DTSTART could change the meaning of the series.
-  final currentMonth = monthly?.daysIn(start.year, start.month);
-  if (currentMonth != null && !currentMonth.contains(start.day)) {
-    throw _unsupported;
-  }
-  if (days != null) {
-    if (frequency != 'DAILY' && frequency != 'WEEKLY') throw _unsupported;
-    if (!days.contains(start.weekday)) throw _unsupported;
-  }
-  if (count == 1) return null;
+  if (count != null && until != null) throw _unsupported;
 
-  // Finish the current month before stepping by INTERVAL. BYSETPOS
-  // counts from the full month, even after moving DTSTART within it.
-  final laterDay = currentMonth?.where((day) => day > start.day).firstOrNull;
-  final next = switch (frequency) {
-    'DAILY' => _daily(start, interval, days),
-    'WEEKLY' => _weekly(start, interval, days ?? {start.weekday}, weekStart),
-    'MONTHLY' when laterDay != null => _addDays(start, laterDay - start.day),
-    _ => _monthly(
-      start,
-      frequency == 'YEARLY' ? interval * 12 : interval,
-      monthly,
-    ),
-  };
+  final DateTime next;
+  if (frequency == 'MONTHLY' || frequency == 'YEARLY') {
+    final selectors = _CalendarSelectors.parse(
+      parts,
+      yearly: frequency == 'YEARLY',
+    );
+    final current = selectors.datesIn(start.year, start.month, start.day);
+    final index = current.indexOf((start.month, start.day));
+    // Moving an out-of-pattern DTSTART could change the meaning of the series.
+    if (index < 0) throw _unsupported;
+    if (count == 1) return null;
+
+    // Apply positions to the whole period before discarding earlier starts.
+    if (index + 1 < current.length) {
+      final (month, day) = current[index + 1];
+      next = start.copyWith(month: month, day: day);
+    } else {
+      next = selectors.nextPeriod(start, interval);
+    }
+  } else {
+    final days = parts.remove('BYDAY')?.split(',').map(_weekday).toSet();
+    if (parts.isNotEmpty ||
+        (frequency != 'DAILY' && frequency != 'WEEKLY') ||
+        (days != null && !days.contains(start.weekday))) {
+      throw _unsupported;
+    }
+    if (count == 1) return null;
+    next = frequency == 'DAILY'
+        ? _daily(start, interval, days)
+        : _weekly(start, interval, days ?? {start.weekday}, weekStart);
+  }
   if (until != null) {
     final limit = _until(until);
     final value = until.endsWith('Z') && toUtc != null ? toUtc(next) : next;
@@ -150,57 +143,79 @@ DateTime _weekly(DateTime start, int interval, Set<int> days, int weekStart) {
 
 /// Check selector syntax before accepting a reordered list from a server.
 /// Matching the actual DTSTART is a separate check in [nextRecurrence].
-bool validMonthlySelectors({
-  required String? byMonthDay,
-  required String? byDay,
-  required String? bySetPos,
+bool validCalendarSelectors(
+  Map<String, String> selectors, {
+  required bool yearly,
 }) {
   try {
-    _MonthlySelectors.parse(
-      byMonthDay: byMonthDay,
-      byDay: byDay?.toUpperCase(),
-      bySetPos: bySetPos,
-    );
+    _CalendarSelectors.parse(selectors, yearly: yearly);
     return true;
   } on FormatException {
     return false;
   }
 }
 
-// Intersect BYMONTHDAY and BYDAY before applying BYSETPOS to the
-// ordered set of distinct calendar dates (RFC 5545 §3.3.10).
-class _MonthlySelectors {
-  const _MonthlySelectors(this.monthDays, this.weekdays, this.positions);
+// Intersect calendar selectors before taking positions in the ordered
+// set of distinct dates for one frequency interval (RFC 5545 §3.3.10).
+class _CalendarSelectors {
+  const _CalendarSelectors({
+    required this.yearly,
+    required this.months,
+    required this.yearDays,
+    required this.monthDays,
+    required this.weekdays,
+    required this.positions,
+  });
 
+  final bool yearly;
+  final Set<int>? months;
+  final Set<int>? yearDays;
   final Set<int>? monthDays;
   final Set<(int, int?)> weekdays;
   final Set<int>? positions;
 
-  factory _MonthlySelectors.parse({
-    required String? byMonthDay,
-    required String? byDay,
-    required String? bySetPos,
+  factory _CalendarSelectors.parse(
+    Map<String, String> parts, {
+    required bool yearly,
   }) {
-    if (byMonthDay == null && byDay == null) throw _unsupported;
+    const supported = {
+      'BYMONTH',
+      'BYYEARDAY',
+      'BYMONTHDAY',
+      'BYDAY',
+      'BYSETPOS',
+    };
+    if (!parts.keys.every(supported.contains) ||
+        (!yearly && parts.containsKey('BYYEARDAY')) ||
+        (parts.length == 1 && parts.containsKey('BYSETPOS'))) {
+      throw _unsupported;
+    }
+    final months = _numbers(parts['BYMONTH'], RegExp(r'^\d{1,2}$'), 12);
+    final ordinalLimit = yearly && months == null ? 53 : 5;
     final weekdays = <(int, int?)>{};
     final pattern = RegExp(r'^([+-]?\d{1,2})?([A-Z]{2})$');
-    for (final token in byDay?.split(',') ?? const <String>[]) {
+    for (final token
+        in parts['BYDAY']?.toUpperCase().split(',') ?? const <String>[]) {
       final match = pattern.firstMatch(token);
       if (match == null) throw _unsupported;
       final ordinal = match[1] == null ? null : int.parse(match[1]!);
-      if (ordinal != null && (ordinal == 0 || ordinal.abs() > 5)) {
+      if (ordinal != null && (ordinal == 0 || ordinal.abs() > ordinalLimit)) {
         throw _unsupported;
       }
       weekdays.add((_weekday(match[2]!), ordinal));
     }
-    return _MonthlySelectors(
-      _signedList(byMonthDay, RegExp(r'^[+-]?\d{1,2}$'), 31),
-      weekdays,
-      _signedList(bySetPos, RegExp(r'^[+-]?\d{1,3}$'), 366),
+    final signed = RegExp(r'^[+-]?\d{1,3}$');
+    return _CalendarSelectors(
+      yearly: yearly,
+      months: months,
+      yearDays: _numbers(parts['BYYEARDAY'], signed, 366),
+      monthDays: _numbers(parts['BYMONTHDAY'], RegExp(r'^[+-]?\d{1,2}$'), 31),
+      weekdays: weekdays,
+      positions: _numbers(parts['BYSETPOS'], signed, 366),
     );
   }
 
-  static Set<int>? _signedList(String? value, RegExp syntax, int limit) {
+  static Set<int>? _numbers(String? value, RegExp syntax, int limit) {
     if (value == null) return null;
     final numbers = <int>{};
     for (final token in value.split(',')) {
@@ -212,66 +227,64 @@ class _MonthlySelectors {
     return numbers;
   }
 
-  List<int> daysIn(int year, int month) {
-    final last = DateTime.utc(year, month + 1, 0);
-    final matches = <int>[];
-    final dates = monthDays;
-    for (var day = 1; day <= last.day; day++) {
-      if (dates != null &&
-          !dates.contains(day) &&
-          !dates.contains(day - last.day - 1)) {
+  static bool _includes(Set<int>? days, int day, int length) =>
+      days == null || days.contains(day) || days.contains(day - length - 1);
+
+  List<(int, int)> datesIn(int year, int startMonth, int startDay) {
+    final matches = <(int, int)>[];
+    final inheritDay =
+        monthDays == null && yearDays == null && weekdays.isEmpty;
+    final expandMonths = yearly && (months != null || !inheritDay);
+    final firstMonth = expandMonths ? 1 : startMonth;
+    final lastMonth = expandMonths ? 12 : startMonth;
+    final first = DateTime.utc(year);
+    final yearLength = DateTime.utc(year + 1).difference(first).inDays;
+    for (var month = firstMonth; month <= lastMonth; month++) {
+      if (months != null && !months!.contains(month)) continue;
+      final last = DateTime.utc(year, month + 1, 0);
+      if (inheritDay) {
+        if (startDay <= last.day) matches.add((month, startDay));
         continue;
       }
-      // Ordinals count from the edges of the full month, even when
-      // BYMONTHDAY has filtered out earlier or later weekdays.
-      final weekday = (last.weekday - 1 + day - last.day) % 7 + 1;
-      final fromStart = 1 + (day - 1) ~/ 7;
-      final fromEnd = -1 - (last.day - day) ~/ 7;
-      if (weekdays.isEmpty ||
-          weekdays.contains((weekday, null)) ||
-          weekdays.contains((weekday, fromStart)) ||
-          weekdays.contains((weekday, fromEnd))) {
-        matches.add(day);
+      final offset = last.difference(first).inDays + 1 - last.day;
+      for (var day = 1; day <= last.day; day++) {
+        if (!_includes(monthDays, day, last.day) ||
+            !_includes(yearDays, offset + day, yearLength)) {
+          continue;
+        }
+        // Weekday ordinals count across the full year only when a
+        // yearly rule omits BYMONTH. Earlier filters never renumber them.
+        final weekday = (last.weekday - 1 + day - last.day) % 7 + 1;
+        final acrossYear = yearly && months == null;
+        final position = acrossYear ? offset + day : day;
+        final length = acrossYear ? yearLength : last.day;
+        if (weekdays.isEmpty ||
+            weekdays.contains((weekday, null)) ||
+            weekdays.contains((weekday, 1 + (position - 1) ~/ 7)) ||
+            weekdays.contains((weekday, -1 - (length - position) ~/ 7))) {
+          matches.add((month, day));
+        }
       }
     }
-    final selected = positions;
-    if (selected == null) return matches;
+    if (positions == null) return matches;
     return [
-      for (final (index, day) in matches.indexed)
-        if (selected.contains(index + 1) ||
-            selected.contains(index - matches.length))
-          day,
+      for (final (index, date) in matches.indexed)
+        if (_includes(positions, index + 1, matches.length)) date,
     ];
   }
-}
 
-DateTime _monthly(DateTime start, int months, _MonthlySelectors? selectors) {
-  // Skip invalid dates (31 February, 29 February in a non-leap year).
-  // Gregorian month lengths repeat within 400 years.
-  for (var step = 1; step <= 4800; step++) {
-    final offset = start.month - 1 + months * step;
-    final year = start.year + offset ~/ 12;
-    if (year > 9999) throw _unsupported;
-    final month = offset % 12 + 1;
-    final int day;
-    if (selectors == null) {
-      day = start.day;
-      if (day > DateTime.utc(year, month + 1, 0).day) continue;
-    } else {
-      final selected = selectors.daysIn(year, month).firstOrNull;
-      if (selected == null) continue;
-      day = selected;
+  DateTime nextPeriod(DateTime start, int interval) {
+    // Step on the original interval even across empty months or years.
+    // One Gregorian cycle bounds the search.
+    final limit = yearly ? 400 : 4800;
+    for (var step = 1; step <= limit; step++) {
+      final offset = start.month - 1 + interval * step * (yearly ? 12 : 1);
+      final year = start.year + offset ~/ 12;
+      if (year > 9999) throw _unsupported;
+      final date = datesIn(year, offset % 12 + 1, start.day).firstOrNull;
+      if (date == null) continue;
+      return start.copyWith(year: year, month: date.$1, day: date.$2);
     }
-    return DateTime.utc(
-      year,
-      month,
-      day,
-      start.hour,
-      start.minute,
-      start.second,
-      start.millisecond,
-      start.microsecond,
-    );
+    throw _unsupported;
   }
-  throw _unsupported;
 }

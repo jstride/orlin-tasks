@@ -66,7 +66,7 @@ bool serverDroppedCalendarDetails(Task server, Task draft) {
     final after = _source(server);
     // Compare the master in the direction of the write, even when checking
     // for lost details. The cached draft can still have its original start.
-    return _matchesExceptionMaster(before, after, draft, restoring: true) &&
+    return _matchesRepeatMaster(before, after, draft, restoring: true) &&
         !_retainsDetails(before, after, draft) &&
         _retainsDetails(after, before, server);
   } on FormatException {
@@ -143,21 +143,42 @@ bool _retainsExtras(
   SourceCalendarParts after,
   Task task,
 ) =>
-    _matchesExceptionMaster(before, after, task, restoring: false) &&
+    _matchesRepeatMaster(before, after, task, restoring: false) &&
     _retainsDetails(before, after, task);
 
 // A projected deadline can match even if the master shifted. For an
 // advance, _sameAdvance checks the master and new exclusions together.
-bool _matchesExceptionMaster(
+bool _matchesRepeatMaster(
   SourceCalendarParts before,
   SourceCalendarParts after,
   Task task, {
   required bool restoring,
 }) {
-  if (task.pendingRepeatStart != null ||
-      task.recurrenceRule == null ||
-      !(hasOccurrenceReferences(before) || hasOccurrenceReferences(after))) {
+  if (task.pendingRepeatStart != null || task.recurrenceRule == null) {
     return true;
+  }
+  if (!hasOccurrenceReferences(before) && !hasOccurrenceReferences(after)) {
+    // Even without exceptions a matching DUE can hide a changed start.
+    // Check an existing series against the schedule the writer would send.
+    if (task.dueAt == null ||
+        before.dtstartLine == null ||
+        _single(before, 'RRULE') == null) {
+      return true;
+    }
+    final expected = CalendarSchedule.forTask(task, before, deviceZone: null);
+    final start = _single(after, 'DTSTART');
+    if (task.dueIsDateOnly) return _sameMasterDay(expected.start, start);
+    if (start == null || !_validTimedAnchor(start)) return false;
+    final id = parseDateLine(start)?.tzid;
+    if (id != null && !_sameMasterZone(before, after, id)) return false;
+    if (_sameDate(expected.start, start)) return true;
+    // Keep the same narrowly repairable one-second form as _sameAdvance.
+    if (!_sameDate(start, _single(after, 'DUE')) ||
+        !_equivalentTimedStart(expected, start)) {
+      return false;
+    }
+    final repaired = CalendarSchedule.forTask(task, after, deviceZone: null);
+    return _sameDate(expected.start, repaired.start);
   }
   final rule = _single(after, 'RRULE');
   final originalStart = _single(before, 'DTSTART');
@@ -203,19 +224,12 @@ bool _sameTimedMaster(
   for (final name in ['DTSTART', 'DUE']) {
     final before = _single(original, name);
     final after = _single(actual, name);
-    if (after == null || !_sameDate(before, after)) return false;
-    final field = parseContentLine(after)!;
-    final id = field.parameter('TZID');
-    if (field.rawValue.length == 8 ||
-        parseCalendarFields(field.rawValue) == null ||
-        field.parameter('RANGE') != null ||
-        field.hasRepeatedParameter('VALUE') ||
-        (field.parameter('VALUE') ?? 'DATE-TIME').toUpperCase() !=
-            'DATE-TIME' ||
-        field.hasRepeatedParameter('TZID') ||
-        id != null && (id.trim().isEmpty || field.rawValue.endsWith('Z'))) {
+    if (after == null ||
+        !_sameDate(before, after) ||
+        !_validTimedAnchor(after)) {
       return false;
     }
+    final id = parseDateLine(after)?.tzid;
     if (name == 'DTSTART' &&
         id != null &&
         !_sameMasterZone(original, actual, id)) {
@@ -223,6 +237,18 @@ bool _sameTimedMaster(
     }
   }
   return original.reminderTriggerLine == actual.reminderTriggerLine;
+}
+
+bool _validTimedAnchor(String line) {
+  final field = parseContentLine(line)!;
+  final id = field.parameter('TZID');
+  return field.rawValue.length != 8 &&
+      parseCalendarFields(field.rawValue) != null &&
+      field.parameter('RANGE') == null &&
+      !field.hasRepeatedParameter('VALUE') &&
+      (field.parameter('VALUE') ?? 'DATE-TIME').toUpperCase() == 'DATE-TIME' &&
+      !field.hasRepeatedParameter('TZID') &&
+      (id == null || id.trim().isNotEmpty && !field.rawValue.endsWith('Z'));
 }
 
 // The writer adds its definition to a bare TZID. A server-supplied

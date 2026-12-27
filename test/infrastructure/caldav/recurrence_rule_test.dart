@@ -95,9 +95,79 @@ void main() {
       );
     }
     expect(
-      sameRuleParts('FREQ=YEARLY;BYMONTHDAY=1,2', 'FREQ=YEARLY;BYMONTHDAY=2,1'),
+      sameRuleParts('FREQ=WEEKLY;BYMONTHDAY=1,2', 'FREQ=WEEKLY;BYMONTHDAY=2,1'),
       isFalse,
     );
+  });
+
+  test('Batch 6P allows valid BYMONTH permutations in monthly rules', () {
+    const prefix = 'FREQ=MONTHLY;BYMONTH=';
+    expect(sameRuleParts('${prefix}1,12', '${prefix}12,1'), isTrue);
+    expect(
+      sameRuleParts('${prefix}1,4;BYDAY=MO,WE', '${prefix}4,1;BYDAY=WE,MO'),
+      isTrue,
+    );
+    for (final (before, after) in [
+      ('1,9', '1,8'),
+      ('1,1,2', '2,1,2'),
+      ('0,1', '1,0'),
+      ('12,13', '13,12'),
+      ('1,+2', '+2,1'),
+      ('1,2;BYYEARDAY=3', '2,1;BYYEARDAY=3'),
+      ('13;BYDAY=WE,MO', '13;BYDAY=MO,WE'),
+    ]) {
+      expect(
+        sameRuleParts('$prefix$before', '$prefix$after'),
+        isFalse,
+        reason: before,
+      );
+    }
+  });
+
+  test('Batch 6Q compares yearly month and weekday selectors', () {
+    expect(
+      sameRuleParts('FREQ=YEARLY;BYMONTHDAY=1,2', 'FREQ=YEARLY;BYMONTHDAY=2,1'),
+      isTrue,
+    );
+    const rule = 'FREQ=YEARLY;BYMONTH=1,7;BYDAY=1MO,-1FR;BYSETPOS=1,-1';
+    const other = 'BYSETPOS=-1,1;BYDAY=-1FR,1MO;FREQ=YEARLY;BYMONTH=7,1';
+    expect(sameRuleParts(rule, other), isTrue);
+    for (final change in [
+      other.replaceFirst('7,1', '8,1'),
+      other.replaceFirst('-1FR', '+1FR'),
+      other.replaceFirst('-1,1', '-2,1'),
+    ]) {
+      expect(sameRuleParts(rule, change), isFalse, reason: change);
+    }
+    for (final extra in ['BYWEEKNO=1', 'BYMONTHDAY=32', 'BYMONTH=0']) {
+      expect(
+        sameRuleParts(
+          'FREQ=YEARLY;BYDAY=MO,WE;$extra',
+          'FREQ=YEARLY;BYDAY=WE,MO;$extra',
+        ),
+        isFalse,
+        reason: extra,
+      );
+    }
+  });
+
+  test('Batch 6R compares signed year days and optional positions', () {
+    const prefix = 'FREQ=YEARLY;BYYEARDAY=';
+    const rule = '$prefix+1,60,-366';
+    const other = '$prefix-366,+1,60';
+    expect(sameRuleParts(rule, other), isTrue);
+    expect(
+      sameRuleParts('$rule;BYSETPOS=1,-1', '$other;BYSETPOS=-1,1'),
+      isTrue,
+    );
+    expect(sameRuleParts(rule, other.replaceFirst('+1', '-1')), isFalse);
+    for (final invalid in ['0', '-367', '1,', '2;BYSETPOS=0']) {
+      expect(
+        sameRuleParts('${prefix}1,60,$invalid', '${prefix}60,1,$invalid'),
+        isFalse,
+        reason: invalid,
+      );
+    }
   });
 
   test('puts FREQ first and keeps unrelated parts in original order', () {
