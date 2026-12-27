@@ -262,9 +262,9 @@ Responsibilities:
 - Store device-local manual task order for Today drag-and-drop. This ordering
   resolves tasks that share a due time and is never serialized as a fabricated
   CalDAV due time.
-- Keep sort preferences separate from drag order. Alphabetical compares
-  titles ignoring case. Date created sorts oldest first and retains the
-  stored `manual` value for compatibility. Today persists its selection.
+- Keep sort preferences separate from drag order. **Title** compares titles
+  ignoring case and keeps the stored `alphabetical` value. **Date created**
+  sorts oldest first and keeps `manual`. Today persists its selection.
   Individual lists and smart lists keep theirs for the session.
 - Store sync metadata
 - Cache the last server-supplied iCalendar object so offline edits can retain
@@ -1169,6 +1169,13 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   zone used by sync. Skip generated local starts that do not exist, keeping
   the original `COUNT`. Compare a UTC `UNTIL` only with real instants.
   Missing starts count towards the 4,096-step search limit.
+- **Check both ends of a repeat before saving.** For a simple named-zone
+  or floating series, check that writing the next start and deadline as
+  local times preserves both instants. When clocks go back, a two-hour
+  span from 01:30 in Sydney can end at the second 02:30. Reading that
+  deadline back would select the first 02:30, an hour early. Reject that
+  completion before changing the series, writing history or queuing edits.
+  A one-hour span ending at the first 02:30 remains valid.
 - **Select times within a day.** For daily through yearly timed rules,
   advance `BYSECOND`, then `BYMINUTE`, then `BYHOUR`. Reset smaller fields
   to their earliest selected values and retain omitted fields from the
@@ -1200,6 +1207,19 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   the returned start against the writer's expected schedule even when
   there are no exceptions. A changed start can alter future occurrences
   while leaving the current deadline unchanged.
+- **Check how the alarm repeats.** For a simple series, a rename must
+  preserve whether the reminder fires once at a fixed instant or relative
+  to each start or deadline. Check the anchor, calendar days and elapsed
+  offset even if the first alert time matches. Accept equivalent offsets
+  such as `-PT15M` and `-PT900S`. For an intentional reminder change,
+  compare against the new choice.
+- **Check retained task details after upload.** When comparing a returned
+  calendar with the draft, require the original VTODO's categories,
+  location, URL, relationships, resources, comments, classification,
+  coordinates, contacts, organiser and attendees. Count repeated values.
+  Allow additions and regrouping of categories and resources. A matching
+  property on the calendar itself cannot replace a missing task property.
+  Keep the draft for review if a required value is lost or changed.
 - **Protect explicit dates.** A direct `RDATE` on the selected VTODO
   can define a series even without an `RRULE`. Block completion and
   reopening when Orlin cannot safely advance it. Leave the task and

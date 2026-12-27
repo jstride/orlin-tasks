@@ -22,13 +22,15 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
   if (hasOccurrenceReferences(source)) {
     return advanceExcludedOccurrence(task, localTimeZoneId: zoneName);
   }
+  final deviceZone =
+      zoneName == null || task.dueIsDateOnly || task.dueAt == null
+      ? null
+      : resolveCalendarZone(zoneName);
   final schedule = CalendarSchedule.forTask(
     task,
     source,
     advancing: true,
-    deviceZone: zoneName == null || task.dueIsDateOnly || task.dueAt == null
-        ? null
-        : resolveCalendarZone(zoneName),
+    deviceZone: deviceZone,
   );
   final start = schedule.start == null ? null : parseDateLine(schedule.start!);
   final rule = schedule.rule;
@@ -103,7 +105,7 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
       }
     }
   }
-  return task.copyWith(
+  final next = task.copyWith(
     status: TaskStatus.needsAction,
     clearCompletedAt: true,
     recurrenceRule: step.rule,
@@ -113,4 +115,10 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
     dueIsDateOnly: task.dueIsDateOnly,
     reminderAt: nextReminder,
   );
+  // Elapsed time can land DUE in the second pass through a repeated hour.
+  // Check the writer's actual clock before saving the series and its history.
+  if (clock.zone != null) {
+    CalendarSchedule.forTask(next, source, deviceZone: deviceZone);
+  }
+  return next;
 }

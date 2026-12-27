@@ -460,6 +460,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       month and month day.
       [Batches 6AB to 6AD](#batches-6ab-to-6ad) cover rechecking missing
       uploads, explicit repeat dates and positions across a clock change.
+      [Batches 6AE to 6AG](#batches-6ae-to-6ag) cover repeated local times,
+      reminder triggers and task details returned after an edit.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -1541,15 +1543,79 @@ and Windows set to Perth. All dates below are in October 2027.
 | H28 Last valid time | 2 Oct 00:45 | 2 Oct 23:45 | 3 Oct 23:45 |
 | H29 Missing third time | 2 Oct 02:30 | 4 Oct 01:30 | 5 Oct 01:30 |
 
-- [ ] Disconnect and complete each task once in Orlin. Check the middle
-      column of results, then complete each once more. Restart offline
-      and check the final dates. Sydney skips 02:30 on 3 October.
-- [ ] Reconnect, sync twice and refresh Betterbird. Expect one active
-      task per series, six new completed rows, no pending edits and no
-      conflicts. Compare times in the same time zone.
-- [ ] In the list menu, switch between **Alphabetical**, **Date created**
-      and **Due time**. Check A–Z and the return to due order. Switching
-      the sort should leave the sync queue unchanged.
+To repeat the check, disconnect and complete each task once in Orlin.
+Compare the middle column, complete each once more and restart offline.
+Check the final dates. Sydney skips 02:30 on 3 October. Reconnect, sync
+twice and refresh Betterbird. Compare times in the same time zone.
+
+- [x] **Windows and Betterbird · 27 December 2026.** H27–H29 passed.
+      Both clients showed three active series and six completed copies
+      with no visible conflicts. The screenshots did not establish the
+      selected sort order. Check it separately with H30–H32.
+
+### Batches 6AE to 6AG
+
+- [x] **6AE** Check the next start and deadline before saving a named-zone
+      or floating repeat. Block the second 02:30 in Sydney's repeated hour
+      without writing history or queuing an upload. Allow the first 02:30.
+- [x] **6AF** After a rename, check that the returned alarm still follows
+      the same start or deadline with the same offset. A fixed alert can
+      match the first reminder and miss the rest of the series.
+- [x] **6AG** Check retained task properties on verification GET and
+      REPORT. Keep missing or changed details available for review.
+      Accept reordered or regrouped categories with the same values.
+
+```powershell
+flutter test --no-pub test/features/tasks/application/task_completion_test.dart test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/caldav_etag_test.dart test/infrastructure/caldav/caldav_task_match_test.dart --name 'Batch 6A[E-G]'
+```
+
+#### Live check for H30–H32
+
+Import [phase6ag-repeats.ics](../test/fixtures/phase6ag-repeats.ics) once
+into an empty test list in Betterbird. Set Windows to Perth and Orlin to
+**System** time, then sync. Each series starts with three daily occurrences.
+All dates below are in April 2027, Perth time.
+
+| Task | Initial due | Offline action in Orlin | Expected active due | Remaining |
+| --- | --- | --- | --- | --- |
+| H30 Second 02:30 | 3 Apr 00:30 | Try to complete once | 3 Apr 00:30, unchanged | 3 |
+| H31 First 02:30 | 2 Apr 23:30 | Complete once | 3 Apr 23:30 | 2 |
+| H32 Recurring alarm | 3 Apr 09:30 | Rename to H32 Renamed | 3 Apr 09:30 | 3 |
+
+H30 and H31 start at 01:30 Sydney time on 3 April. On 4 April the clock
+goes back. One elapsed hour reaches the first 02:30 (UTC+11, 3 April 23:30
+in Perth). Two hours reach the second 02:30 (UTC+10, 4 April 00:30 in
+Perth). Saving the latter as Sydney 02:30 would move the deadline an hour
+early. H32 starts at 01:00 UTC and is due at 01:30 UTC.
+
+- [ ] **Before editing**, compare the initial deadlines. Confirm H30 and
+      H31 still use `Australia/Sydney` in the synced source. Check H32's
+      alarm and details against the values below. Record any differences
+      introduced during import before testing the rename.
+- [ ] **Sort by** in the list menu should offer **Due time**, **Priority**,
+      **Title** and **Date created**. Select **Title** and check H30, H31,
+      H32 in that order. Switch to **Date created**, then **Due time** and
+      check H31, H30, H32. Sorting should queue no edits.
+- [ ] **Offline**, try H30 first. Expect a warning that Orlin cannot safely
+      change the repeat. Check H30 stays active without a pending change
+      or completed copy. Complete H31 once and change only H32's title.
+      Restart offline and compare the active deadlines with the table.
+- [ ] **Reconnect**, sync twice and refresh Betterbird. Expect three active
+      series, one completed H31 due 2 April 23:30, no pending changes and
+      no conflicts. If a conflict appears, keep both copies for comparison.
+- [ ] **H32 after sync**, check the renamed task still shows a reminder at
+      09:15 Perth. Compare the stored VTODO before and after the rename.
+      Look for a display alarm 15 minutes before each deadline
+      (`TRIGGER;RELATED=END:-PT15M` or equivalent), categories `Work` and
+      `Home`, location `Meeting room`, URL `https://example.test/task`
+      and a `RELATED-TO` sibling link to H31. The first reminder time alone
+      cannot establish that the alarm repeats.
+
+- [x] **Windows and Betterbird · 27 December 2026.** H30 stayed unchanged
+      with a warning. H31 advanced once and the Betterbird export confirmed
+      Sydney 02:30 and two remaining occurrences despite the 03:30 display.
+      H32 retained its relative alarm, categories, location, URL and sibling
+      link after the rename. Title and Due time ordering were visible.
 
 ### Repeat compatibility
 

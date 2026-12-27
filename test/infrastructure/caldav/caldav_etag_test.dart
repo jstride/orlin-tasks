@@ -84,6 +84,146 @@ void main() {
     password: 'secret',
   );
 
+  // The GET after a PUT without a validator and a fresh REPORT after
+  // a stale conditional edit must agree about the same stored copy.
+  Future<void> checkStoredCopy(
+    Task pending,
+    String sent,
+    String returned, {
+    required bool matches,
+  }) async {
+    late String stored;
+    respond = (request) {
+      if (request.method == 'PUT') {
+        stored = request.body.replaceFirst(sent, returned);
+        return http.Response('', requests.length == 1 ? 204 : 412);
+      }
+      if (request.method == 'GET') {
+        return http.Response.bytes(
+          utf8.encode(stored),
+          200,
+          headers: {'etag': '"stored"'},
+        );
+      }
+      return http.Response.bytes(
+        utf8.encode('''
+<multistatus xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+  <response>
+    <href>/tasks/existing.ics</href>
+    <propstat><prop>
+      <getetag>"stored"</getetag>
+      <c:calendar-data><![CDATA[$stored]]></c:calendar-data>
+    </prop><status>HTTP/1.1 200 OK</status></propstat>
+  </response>
+</multistatus>'''),
+        207,
+      );
+    };
+    final result = await update(pending);
+    expect(requests.map((r) => r.method), ['PUT', 'GET']);
+    expect(requests.first.body, contains(sent));
+    if (matches) {
+      expect((result as Success<Task>).value.sourceCalendarData, stored);
+    } else {
+      expect((result as Failure<Task>).error.code, AppErrorCode.syncConflict);
+    }
+    final stale = await update(pending);
+    expect((stale as Failure<Task>).error.code, AppErrorCode.syncConflict);
+    final remote = ((await load()) as Success<List<Task>>).value.single;
+    expect(requests.map((r) => r.method), ['PUT', 'GET', 'PUT', 'REPORT']);
+    expect(remote.reminderAt, pending.reminderAt);
+    expect(serverHasTaskUpdate(remote, pending), matches);
+  }
+
+  group('Batch 6AF recurring display alarms without exceptions', () {
+    const relative = 'TRIGGER;RELATED=END:-PT15M';
+    const fixed = 'TRIGGER;VALUE=DATE-TIME:20270101T084500Z';
+    final pending = edit.copyWith(
+      title: 'Renamed',
+      dueAt: DateTime.utc(2027, 1, 1, 9),
+      recurrenceRule: 'FREQ=DAILY',
+      reminderAt: DateTime.utc(2027, 1, 1, 8, 45),
+      sourceTodoIndex: 0,
+      sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+        'END:VTODO',
+        'DTSTART:20270101T080000Z\r\nDUE:20270101T090000Z\r\n'
+            'RRULE:FREQ=DAILY\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n'
+            'DESCRIPTION:Alert\r\n$relative\r\nEND:VALARM\r\nEND:VTODO',
+      ),
+    );
+
+    for (final (label, sent, returned, matches) in [
+      ('one-off alarm', relative, fixed, false),
+      ('different anchor', relative, 'TRIGGER:PT45M', false),
+      ('fixed to repeating', fixed, relative, false),
+      (
+        'same offset',
+        relative,
+        'TRIGGER;VALUE=DURATION;RELATED=END:-PT900S',
+        true,
+      ),
+      ('implicit start', 'TRIGGER:PT45M', 'TRIGGER;RELATED=START:PT45M', true),
+    ]) {
+      test('rename checks the trigger on GET and REPORT ($label)', () async {
+        await checkStoredCopy(
+          pending.copyWith(
+            sourceCalendarData: pending.sourceCalendarData!.replaceFirst(
+              relative,
+              sent,
+            ),
+          ),
+          sent,
+          returned,
+          matches: matches,
+        );
+      });
+    }
+
+    test('an intentional change replaces the original offset', () async {
+      await checkStoredCopy(
+        pending.copyWith(reminderAt: DateTime.utc(2027, 1, 1, 8, 30)),
+        'TRIGGER;RELATED=END:-PT30M',
+        'TRIGGER;RELATED=END:-PT1800S',
+        matches: true,
+      );
+    });
+
+    test(
+      'an intentional removal does not restore the original alarm',
+      () async {
+        await checkStoredCopy(
+          pending.copyWith(clearReminderAt: true),
+          'SUMMARY:Renamed',
+          'SUMMARY:Rena\r\n med',
+          matches: true,
+        );
+      },
+    );
+  });
+
+  for (final line in [
+    'CATEGORIES:Work,Home',
+    'URL:https://example.test/task',
+    'LOCATION:Office',
+    'RELATED-TO;RELTYPE=CHILD:child',
+  ]) {
+    test('Batch 6AG missing $line triggers review on GET and REPORT', () async {
+      await checkStoredCopy(
+        edit.copyWith(
+          title: 'Renamed',
+          sourceTodoIndex: 0,
+          sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+            'END:VTODO',
+            '$line\r\nEND:VTODO',
+          ),
+        ),
+        '$line\r\n',
+        '',
+        matches: false,
+      );
+    });
+  }
+
   for (final (reason, properties) in [
     ('invalid date', 'DTSTART;VALUE=DATE:20260230'),
     ('ambiguous dates', 'DTSTART:20260101T080000Z\r\nDTSTART:20260101T090000Z'),

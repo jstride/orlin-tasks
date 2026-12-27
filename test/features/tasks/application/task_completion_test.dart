@@ -12,6 +12,7 @@ import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_advance.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
 
 void main() {
@@ -255,6 +256,48 @@ BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       },
     );
   });
+
+  for (final (basis, device) in const [
+    (';TZID=Australia/Sydney', 'Australia/Perth'),
+    ('', 'Australia/Sydney'),
+  ]) {
+    group('Batch 6AE Sydney repeated hour for DTSTART$basis', () {
+      Task daily(String due) => original.copyWith(
+        dueAt: DateTime.parse('$due+1100'),
+        sourceCalendarData:
+            'BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:series@example.com\r\n'
+            'DTSTART$basis:20270403T013000\r\nDUE$basis:$due\r\n'
+            'RRULE:FREQ=DAILY;COUNT=3\r\nEND:VTODO\r\nEND:VCALENDAR\r\n',
+      );
+
+      test('a two-hour duration would end at the second 02:30', () {
+        expect(
+          () => advanceCalendarTask(
+            daily('20270403T033000'),
+            localTimeZoneId: device,
+          ),
+          throwsFormatException,
+        );
+      });
+
+      test('a one-hour duration keeps the first 02:30 on write', () {
+        final next = advanceCalendarTask(
+          daily('20270403T023000'),
+          localTimeZoneId: device,
+        )!;
+        expect(next.pendingRepeatStart, DateTime.utc(2027, 4, 3, 14, 30));
+        expect(next.dueAt, DateTime.utc(2027, 4, 3, 15, 30));
+        expect(next.recurrenceRule, 'FREQ=DAILY;COUNT=2');
+        final schedule = CalendarSchedule.forTask(
+          next,
+          SourceCalendarParts.parse(next.sourceCalendarData),
+          deviceZone: resolveCalendarZone(device),
+        );
+        expect(schedule.start, 'DTSTART$basis:20270404T013000');
+        expect(schedule.due, 'DUE$basis:20270404T023000');
+      });
+    });
+  }
 
   test('named timezone keeps 09:00 across DST and carries the reminder', () {
     const data =

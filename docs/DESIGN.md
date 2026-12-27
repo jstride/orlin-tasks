@@ -937,9 +937,9 @@ row and competes with the filter chips). They live in a single **overflow menu**
 
 - **Show completed** is a **checkable** menu item (M3 `check_box` leading icon),
   not a switch.
-- **Sort by** is a group of radio items (Due time / Priority / Alphabetical /
+- **Sort by** is a group of radio items (Due time / Priority / Title /
   Date created) in Today, lists and smart lists. Due time is the default.
-  Alphabetical orders titles A–Z ignoring case. Date created puts the oldest
+  Title sorts tasks A–Z ignoring case. Date created puts the oldest
   tasks first. Keep the existing groups and sort within each group. Today
   remembers its setting across restarts. Other lists keep their own choice
   for the current session.
@@ -2929,6 +2929,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.63 | 2026-12 | **Sort by.** Use Title so each option names the task field it sorts by. |
 | 9.62 | 2026-12 | **Sort by.** Add Alphabetical and rename Manual to Date created to describe its actual order. |
 | 9.61 | 2026-12 | **Attachment actions.** Align Save and Download with Close. Keep progress and results separate from the buttons and announce the filename. |
 | 9.60 | 2026-12 | **Sync feedback and privacy.** Explain rejected changes on the affected task, keep Retry available and limit copied logs to redacted session diagnostics. |

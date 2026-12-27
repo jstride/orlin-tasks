@@ -19673,7 +19673,7 @@ class _ListActionsMenuButtonState extends State<_ListActionsMenuButton> {
                   ),
                 ),
                 _AppMenuRadioItem(
-                  label: 'Alphabetical',
+                  label: 'Title',
                   selected: widget.sortMode == _ListSortMode.alphabetical,
                   onPressed: () => _selectMenuAction(
                     () => widget.onSortModeChanged(_ListSortMode.alphabetical),
@@ -22155,7 +22155,7 @@ class _TodayViewOptionsPanel extends StatelessWidget {
           onPressed: () => _selectSortMode(TodaySortMode.priority),
         ),
         _AppMenuRadioItem(
-          label: 'Alphabetical',
+          label: 'Title',
           selected: preferences.sortMode == TodaySortMode.alphabetical,
           onPressed: () => _selectSortMode(TodaySortMode.alphabetical),
         ),

@@ -78,6 +78,147 @@ void main() {
     );
   });
 
+  group('Batch 6AF retained series alarms', () {
+    const relative = 'TRIGGER;RELATED=END:-PT15M';
+    const fixed = 'TRIGGER;VALUE=DATE-TIME:20270101T234500Z';
+    for (final (label, dates, due) in [
+      (
+        'all-day',
+        'DTSTART;VALUE=DATE:20270101\r\nDUE;VALUE=DATE:20270102',
+        DateTime.utc(2027, 1, 2),
+      ),
+      ('duration', 'DTSTART:20270101T230000Z\r\nDURATION:PT1H', null),
+    ]) {
+      test('$label alarm still has to repeat after a rename', () {
+        Task series(Task task, String trigger) => task.copyWith(
+          status: TaskStatus.needsAction,
+          clearCompletedAt: true,
+          dueAt: due,
+          dueIsDateOnly: due != null,
+          reminderAt: DateTime.utc(2027, 1, 1, 23, 45),
+          recurrenceRule: 'FREQ=DAILY',
+          sourceCalendarData: data.replaceFirst(
+            'END:VTODO',
+            '$dates\r\nRRULE:FREQ=DAILY\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n'
+                '$trigger\r\nEND:VALARM\r\nEND:VTODO',
+          ),
+        );
+        final pending = series(draft, relative);
+        final saved = series(server, fixed);
+        expect(
+          serverHasTaskUpdate(saved, pending, localTimeZoneId: 'UTC'),
+          isFalse,
+        );
+        expect(
+          retainsCalendarExtras(pending, saved, localTimeZoneId: 'UTC'),
+          isFalse,
+        );
+        // Without a timed deadline a replacement picked by the user is UTC.
+        final replacement = DateTime.utc(2027, 1, 1, 23, 30);
+        expect(
+          serverHasTaskUpdate(
+            series(
+              server,
+              fixed.replaceFirst('234500', '233000'),
+            ).copyWith(reminderAt: replacement),
+            pending.copyWith(reminderAt: replacement),
+            localTimeZoneId: 'UTC',
+          ),
+          isTrue,
+        );
+      });
+    }
+  });
+
+  group('Batch 6AG standard task metadata', () {
+    Task withDetails(Task task, List<String> lines) => task.copyWith(
+      sourceCalendarData: data.replaceFirst(
+        'END:VTODO',
+        [...lines, 'END:VTODO'].join('\r\n'),
+      ),
+    );
+
+    const fields = [
+      r'CATEGORIES:Work,Travel\, family,Work',
+      'URL:https://example.test/plan',
+      'LOCATION;LANGUAGE=en:Meeting room',
+      'RELATED-TO:parent',
+      'RELATED-TO;RELTYPE=CHILD:child',
+    ];
+    final pending = withDetails(draft, fields);
+
+    test('reordering, refolding, regrouping and additions are safe', () {
+      final saved = withDetails(server, [
+        'related-to;reltype=child:child',
+        'RELATED-TO;RELTYPE=PARENT:parent',
+        'LOCATION;VALUE=TEXT;LANGUAGE=EN:Meeting\r\n  room',
+        'URL;VALUE=URI:https://example.test/plan',
+        r'CATEGORIES:Work,Work,Added',
+        r'CATEGORIES;VALUE=TEXT:Travel\, family',
+        'COMMENT:New',
+      ]);
+      expect(serverHasTaskUpdate(saved, pending), isTrue);
+      expect(retainsCalendarExtras(pending, saved), isTrue);
+      expect(restoresDraftCalendar(saved, pending), isFalse);
+    });
+
+    test('a missing detail is recoverable only without competing edits', () {
+      for (final line in [
+        ...fields,
+        'CLASS:PRIVATE',
+        'COMMENT:Keep',
+        'CONTACT:Pat',
+        'RESOURCES:Desk,Telephone',
+        'GEO:-31.95;115.86',
+        'ATTENDEE:mailto:pat@example.test',
+        'ORGANIZER:mailto:sam@example.test',
+      ]) {
+        final local = withDetails(draft, [line]);
+        expect(serverHasTaskUpdate(server, local), isFalse, reason: line);
+        expect(retainsCalendarExtras(local, server), isFalse, reason: line);
+        expect(restoresDraftCalendar(server, local), isTrue, reason: line);
+        final changed = withDetails(server, ['COMMENT:Server addition']);
+        expect(restoresDraftCalendar(changed, local), isFalse, reason: line);
+      }
+    });
+
+    test('list metadata cannot replace a missing task property', () {
+      final listUrl = server.copyWith(
+        sourceCalendarData: data.replaceFirst(
+          'BEGIN:VTODO',
+          '${fields[1]}\r\nBEGIN:VTODO',
+        ),
+      );
+      final pending = withDetails(draft, [fields[1]]);
+      expect(serverHasTaskUpdate(listUrl, pending), isFalse);
+      expect(restoresDraftCalendar(listUrl, pending), isTrue);
+    });
+
+    test('the values, parameters and multiplicity must survive', () {
+      for (final (index, replacement, lossOnly) in [
+        (0, r'CATEGORIES:Work,Travel\, family', true),
+        (0, 'CATEGORIES:Work,Travel, family,Work', false),
+        (1, 'URL:https://example.test/Plan', false),
+        (2, 'LOCATION;LANGUAGE=fr:Meeting room', false),
+        (3, 'RELATED-TO;RELTYPE=SIBLING:parent', false),
+        (4, 'RELATED-TO;RELTYPE=CHILD:other', false),
+      ]) {
+        final saved = withDetails(server, [...fields]..[index] = replacement);
+        expect(
+          serverHasTaskUpdate(saved, pending),
+          isFalse,
+          reason: replacement,
+        );
+        expect(
+          retainsCalendarExtras(pending, saved),
+          isFalse,
+          reason: replacement,
+        );
+        expect(restoresDraftCalendar(saved, pending), lossOnly);
+      }
+    });
+  });
+
   test('D02 restoring a missing exclusion cannot discard new exceptions', () {
     Task series(Task task, String exceptions) => task.copyWith(
       dueIsDateOnly: true,
@@ -681,5 +822,9 @@ void main() {
     );
     expect(sameUploadedSchedule(series('-P1D'), series('-P1D')), isTrue);
     expect(sameUploadedSchedule(series('-P1D'), series('-PT24H')), isFalse);
+    final renamed = series('-P1D')
+        .copyWith(syncStatus: TaskSyncStatus.pendingUpdate);
+    expect(serverHasTaskUpdate(series('-PT24H'), renamed), isFalse);
+    expect(retainsCalendarExtras(renamed, series('-PT24H')), isFalse);
   });
 }

@@ -184,26 +184,35 @@ bool _matchesRepeatMaster(
   if (!hasOccurrenceReferences(before) && !hasOccurrenceReferences(after)) {
     // Even without exceptions a matching DUE can hide a changed start.
     // Check an existing series against the schedule the writer would send.
-    if (task.dueAt == null ||
-        before.dtstartLine == null ||
-        _single(before, 'RRULE') == null) {
+    if (before.dtstartLine == null || _single(before, 'RRULE') == null) {
       return true;
     }
     final zone = _floatingZone(before, localTimeZoneId);
     final expected = CalendarSchedule.forTask(task, before, deviceZone: zone);
+    var alarm = after.reminderTriggerLine;
     final start = _single(after, 'DTSTART');
-    if (task.dueIsDateOnly) return _sameMasterDay(expected.start, start);
-    if (start == null || !_validTimedAnchor(start)) return false;
-    final id = parseDateLine(start)?.tzid;
-    if (id != null && !_sameMasterZone(before, after, id)) return false;
-    if (_sameDate(expected.start, start)) return true;
-    // Keep the same narrowly repairable one-second form as _sameAdvance.
-    if (!_sameDate(start, _single(after, 'DUE')) ||
-        !_equivalentTimedStart(expected, start)) {
-      return false;
+    if (task.dueAt != null && task.dueIsDateOnly) {
+      if (!_sameMasterDay(expected.start, start)) return false;
+    } else if (task.dueAt != null) {
+      if (start == null || !_validTimedAnchor(start)) return false;
+      final id = parseDateLine(start)?.tzid;
+      if (id != null && !_sameMasterZone(before, after, id)) return false;
+      if (!_sameDate(expected.start, start)) {
+        // Keep the same narrowly repairable one-second form as _sameAdvance.
+        if (!_sameDate(start, _single(after, 'DUE')) ||
+            !_equivalentTimedStart(expected, start)) {
+          return false;
+        }
+        final repaired = CalendarSchedule.forTask(
+          task,
+          after,
+          deviceZone: zone,
+        );
+        if (!_sameDate(expected.start, repaired.start)) return false;
+        alarm = repaired.repairedTrigger ?? alarm;
+      }
     }
-    final repaired = CalendarSchedule.forTask(task, after, deviceZone: zone);
-    return _sameDate(expected.start, repaired.start);
+    return _sameSeriesAlarm(before, expected, task, alarm, localTimeZoneId);
   }
   final rule = _single(after, 'RRULE');
   final originalStart = _single(before, 'DTSTART');
@@ -237,6 +246,98 @@ bool _matchesRepeatMaster(
   return due?.toUpperCase() == expected.due?.toUpperCase() &&
       (start?.toUpperCase() == expected.start ||
           restoring && _sameMasterDay(originalStart, start));
+}
+
+// The first displayed instant cannot distinguish a one-off alarm from a
+// relative one. Keep the original anchor and calendar units if the trigger
+// still produces the chosen time on the schedule being written.
+bool _sameSeriesAlarm(
+  SourceCalendarParts source,
+  CalendarSchedule schedule,
+  Task task,
+  String? actual,
+  String? localTimeZoneId,
+) {
+  final prior = schedule.repairedTrigger ?? source.reminderTriggerLine;
+  final reminder = task.reminderAt;
+  if (actual == prior) return true;
+  if (reminder == null) return actual == null;
+  if (actual == null) return false;
+  if (retainsAbsoluteTrigger(prior, reminder)) {
+    return retainsAbsoluteTrigger(actual, reminder);
+  }
+  final saved = parseContentLine(actual)!;
+  final offset = isValidRelativeTrigger(saved)
+      ? CalendarDuration.tryParse(saved.rawValue)
+      : null;
+  final savedEnd = saved.parameter('RELATED')?.toUpperCase() == 'END';
+  final original = prior == null ? null : parseContentLine(prior);
+  if (original != null && isValidRelativeTrigger(original)) {
+    final previous = CalendarDuration.tryParse(original.rawValue);
+    final end = original.parameter('RELATED')?.toUpperCase() == 'END';
+    if (previous != null) {
+      if (savedEnd == end &&
+          offset?.days == previous.days &&
+          offset?.total == previous.total) {
+        return true;
+      }
+      final retained = _scheduledAlarm(
+        source,
+        schedule,
+        original,
+        previous,
+        end,
+        localTimeZoneId,
+      );
+      if (retained == reminder) return false;
+    }
+  }
+  // A new or intentionally changed alarm is written in elapsed units
+  // from a timed DUE. Without one, the writer emits an absolute UTC time.
+  final due = task.dueAt;
+  if (due == null || task.dueIsDateOnly) {
+    return retainsAbsoluteTrigger(actual, reminder);
+  }
+  return savedEnd &&
+      offset?.days == 0 &&
+      offset?.total == reminder.difference(due);
+}
+
+DateTime? _scheduledAlarm(
+  SourceCalendarParts source,
+  CalendarSchedule schedule,
+  ICalContentLine trigger,
+  CalendarDuration offset,
+  bool end,
+  String? localTimeZoneId,
+) {
+  final line = end ? schedule.due ?? schedule.start : schedule.start;
+  if (line == null) return null;
+  final date = parseDateLine(line)!;
+  final fields = parseCalendarFields(date.value)!;
+  final duration = end && schedule.due == null
+      ? _single(source, 'DURATION')
+      : null;
+  if (end && schedule.due == null && duration == null) return null;
+  final span = duration == null ? null : parseContentLine(duration)!.rawValue;
+  if (date.kind == ICalDateKind.date) {
+    return dateAlarmInstant(
+      fields,
+      trigger,
+      localTimeZoneId: localTimeZoneId ?? detectDeviceTimeZoneId(),
+      endDuration: span,
+    );
+  }
+  final zone = OccurrenceClock.forSeries(
+    source,
+    localTimeZoneId,
+    scheduledStart: date,
+  ).zone;
+  final start = zone == null ? fields : importedCalendarInstant(zone, fields);
+  final anchor = span == null
+      ? start
+      : CalendarDuration.tryParse(span)?.addTo(start, zone: zone);
+  return anchor == null ? null : offset.addTo(anchor, zone: zone);
 }
 
 // The displayed reminder alone cannot distinguish a fixed alarm from one
@@ -334,6 +435,8 @@ bool _retainsDetails(
       final name = field.name;
       if (name == 'EXDATE' || name == 'RDATE') {
         yield* _recurrenceDates(field);
+      } else if (_metadataTypes[name] case final type?) {
+        yield* _metadataValues(field, type);
       } else if (name.startsWith('X-') ||
           name == 'ATTACH' ||
           name == 'EXRULE' ||
@@ -367,6 +470,63 @@ bool _retainsDetails(
     available[part] = count - 1;
   }
   return true;
+}
+
+// Direct VTODO details the writer preserves without editing. Revision
+// fields such as SEQUENCE and LAST-MODIFIED may legitimately change.
+const _metadataTypes = {
+  'ATTENDEE': 'CAL-ADDRESS',
+  'CATEGORIES': 'TEXT',
+  'CLASS': 'TEXT',
+  'COMMENT': 'TEXT',
+  'CONTACT': 'TEXT',
+  'GEO': 'FLOAT',
+  'LOCATION': 'TEXT',
+  'ORGANIZER': 'CAL-ADDRESS',
+  'RELATED-TO': 'TEXT',
+  'RESOURCES': 'TEXT',
+  'URL': 'URI',
+};
+
+Iterable<String> _metadataValues(ICalContentLine field, String type) sync* {
+  final name = field.name;
+  final parameters = {
+    'VALUE',
+    if (name == 'RELATED-TO') 'RELTYPE',
+    if (type == 'TEXT') 'LANGUAGE',
+  };
+  if (parameters.any(field.hasRepeatedParameter) ||
+      (field.parameter('VALUE') ?? type).toUpperCase() != type) {
+    yield field.line;
+    return;
+  }
+  // Keep unfamiliar parameters verbatim. PARENT is the default relation.
+  final extra = field
+      .headerWithoutParameters(parameters)
+      .substring(name.length);
+  final language = field.parameter('LANGUAGE')?.toUpperCase();
+  final relation = field.parameter('RELTYPE')?.toUpperCase() ?? 'PARENT';
+  final header = [
+    '$name$extra',
+    if (type == 'TEXT' && language != null)
+      'LANGUAGE=${encodeICalendarParameter(language)}',
+    if (name == 'RELATED-TO') 'RELTYPE=${encodeICalendarParameter(relation)}',
+  ].join(';');
+  final raw = field.rawValue;
+  var start = 0;
+  if (name == 'CATEGORIES' || name == 'RESOURCES') {
+    // Grouping and order can vary. A backslash escapes the next character,
+    // so a comma after an escaped backslash still separates two values.
+    for (var i = 0; i < raw.length; i++) {
+      if (raw[i] == r'\') {
+        i++;
+      } else if (raw[i] == ',') {
+        yield '$header:${raw.substring(start, i)}';
+        start = i + 1;
+      }
+    }
+  }
+  yield '$header:${raw.substring(start)}';
 }
 
 // Reminders can omit a generated definition or replace its baseline

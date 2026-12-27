@@ -5,8 +5,10 @@
 
 ## §18 Task sorting
 
-- [x] Offer Alphabetical (A–Z) in Today, lists and smart lists. Label the old
-  Manual order Date created and honour the selection in regular lists.
+- [x] Label the A–Z sort **Title** in Today, lists and smart lists. Keep
+      **Date created** for the old Manual order and honour the selection
+      in regular lists.
+- [x] [Check Title and Due time on device](CALDAV-COMPLIANCE.md#live-check-for-h30h32).
 
 ## §17 Task rows and selection
 

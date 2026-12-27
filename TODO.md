@@ -82,7 +82,10 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       Betterbird's H25 summary disagreed with the stored weekly rule.
       [6AB–6AD](TODO/CALDAV-COMPLIANCE.md#batches-6ab-to-6ad) recheck
       missing uploads, protect explicit repeat dates and handle daylight
-      saving gaps in time positions. H27–H29 await the live check.
+      saving gaps in time positions. H27–H29 passed in Orlin and Betterbird.
+      Batches 6AE to 6AG protect repeated clock times, recurring alarms and
+      task metadata. [H30–H32](TODO/CALDAV-COMPLIANCE.md#live-check-for-h30h32)
+      passed the Windows and Betterbird checks.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission

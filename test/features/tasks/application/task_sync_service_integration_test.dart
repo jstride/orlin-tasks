@@ -966,6 +966,49 @@ void main() {
     );
   });
 
+  test('Batch 6AE second 02:30 leaves no queued change or history', () async {
+    final fixture = await demoAccount();
+    final remote = fixture.remoteCollection;
+    remote.addTask(
+      objectName: 'series.ics',
+      calendarData: _vtodo(
+        uid: 'series',
+        summary: 'Sydney repeat',
+        customProperties: const [
+          'DTSTART;TZID=Australia/Sydney:20270403T013000',
+          'DUE;TZID=Australia/Sydney:20270403T033000',
+        ],
+        recurrenceRule: 'FREQ=DAILY;COUNT=3',
+      ),
+    );
+    final original = remote.objects.values.single;
+    await harness.syncService.syncAccount(fixture.account);
+    final repo = harness.taskRepository;
+    final task = _singleTask(await repo.loadTasks());
+    expect(task.dueAt, DateTime.utc(2027, 4, 2, 16, 30));
+
+    final result = await setTaskCompletion(
+      repo,
+      task,
+      completed: true,
+      now: task.dueAt!,
+    );
+    expect((result as Failure<Task>).error.code, AppErrorCode.validationFailed);
+    final (reopened, service) = harness.restartFromDisk();
+    final pending = await reopened.loadPendingSyncTasks();
+    expect((pending as Success<List<Task>>).value, isEmpty);
+    final saved = _singleTask(await reopened.loadTasks());
+    expect(saved.status, TaskStatus.needsAction);
+    expect(saved.syncStatus, TaskSyncStatus.synced);
+    expect(saved.pendingRepeatStart, isNull);
+    expect(saved.dueAt, task.dueAt);
+    expect(saved.recurrenceRule, task.recurrenceRule);
+    expect(saved.sourceCalendarData, task.sourceCalendarData);
+    final sync = await service.syncAccount(fixture.account);
+    expect((sync as Success<TaskSyncSummary>).value.pushedChanges, 0);
+    expect(remote.objects.values.single, same(original));
+  });
+
   group('Batch 6M monthly weekdays', () {
     Future<_AccountFixture> importMonthly(
       String selector, {

@@ -127,6 +127,14 @@ class CalendarSchedule {
             ? _localClock(pending, floatingZone)
             : pending.toUtc();
         if (!repeating || !first.isBefore(clock)) throw _invalid;
+        // A floating repeat has no offset on the wire. Like a named zone,
+        // its wall times must resolve back to the exact occurrence.
+        if (floating &&
+            floatingZone != null &&
+            (calendarInstant(floatingZone, clock) != instant ||
+                calendarInstant(floatingZone, first) != pending)) {
+          throw _invalid;
+        }
         start = property('DTSTART', first);
         if (_excludesStart(_readDate(start), parts, null)) {
           start = property(

@@ -7303,6 +7303,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Show completed'), findsOneWidget);
+    expect(find.text('Title'), findsOneWidget);
 
     await tester.tap(find.text('Show completed'));
     await tester.pumpAndSettle();
@@ -8792,6 +8793,7 @@ void main() {
 
     expect(find.text('Show completed'), findsNothing);
     expect(find.text('SORT BY'), findsOneWidget);
+    expect(find.text('Title'), findsOneWidget);
     expect(find.text('Edit list'), findsNothing);
     expect(find.text('Rename list'), findsNothing);
     expect(find.text('List colour'), findsNothing);
@@ -9877,7 +9879,7 @@ void main() {
     }
 
     double rowY(String title) => tester.getTopLeft(find.text(title)).dy;
-    await sortBy('Alphabetical');
+    await sortBy('Title');
     expect(rowY('Filler task 1'), lessThan(rowY('Home list task')));
     await sortBy('Date created');
     expect(rowY('Filler task 24'), lessThan(rowY('Filler task 1')));
