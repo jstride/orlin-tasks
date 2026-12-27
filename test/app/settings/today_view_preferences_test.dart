@@ -37,6 +37,38 @@ void main() {
     expect(preferences.hasActiveOptions, isTrue);
   });
 
+  test(
+    'keeps the old creation order and persists alphabetical sorting',
+    () async {
+      final database = AppDatabase.inMemory();
+      addTearDown(database.close);
+      final repository = TodayViewPreferencesRepository(database: database);
+      database.raw.execute(
+        '''
+INSERT INTO app_preferences (preference_key, preference_value, updated_at)
+VALUES (?, ?, ?)
+''',
+        [
+          'today_view_sort_mode',
+          'manual',
+          DateTime.now().toUtc().toIso8601String(),
+        ],
+      );
+      expect(
+        (await repository.loadPreferences()).sortMode,
+        TodaySortMode.dateCreated,
+      );
+
+      await repository.savePreferences(
+        const TodayViewPreferences(sortMode: TodaySortMode.alphabetical),
+      );
+      expect(
+        (await repository.loadPreferences()).sortMode,
+        TodaySortMode.alphabetical,
+      );
+    },
+  );
+
   test('falls back from invalid stored values', () async {
     final database = AppDatabase.inMemory();
     addTearDown(database.close);

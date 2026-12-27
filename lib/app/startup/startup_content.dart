@@ -9105,7 +9105,8 @@ class _TodayHome extends StatelessWidget {
     return switch (sortMode) {
       TodaySortMode.dueTime => _compareTodayAttention(a, b),
       TodaySortMode.priority => _compareTodayPriority(a, b),
-      TodaySortMode.manual => _compareTodayManual(a, b),
+      TodaySortMode.alphabetical => compareTasksAlphabetically(a, b),
+      TodaySortMode.dateCreated => compareTasksByDateCreated(a, b),
     };
   }
 
@@ -9115,18 +9116,6 @@ class _TodayHome extends StatelessWidget {
       return priorityComparison;
     }
     return _compareTodayAttention(a, b);
-  }
-
-  int _compareTodayManual(Task a, Task b) {
-    final createdComparison = a.createdAt.compareTo(b.createdAt);
-    if (createdComparison != 0) {
-      return createdComparison;
-    }
-    final titleComparison = a.title.compareTo(b.title);
-    if (titleComparison != 0) {
-      return titleComparison;
-    }
-    return a.localId.compareTo(b.localId);
   }
 
   int _priorityRank(Task task) {
@@ -10333,10 +10322,12 @@ class _ListsHome extends StatelessWidget {
                       task.syncStatus != TaskSyncStatus.pendingDelete,
                 )
                 .toList(),
+            listSortModes[selectedCollection.collectionId] ??
+                _ListSortMode.dueTime,
           );
     final selectedSmartListTasks = selectedSmartListType == null
         ? const <Task>[]
-        : _sortedSmartListTasks(
+        : _sortedListTasks(
             tasks
                 .where(
                   (task) =>
@@ -10349,6 +10340,7 @@ class _ListsHome extends StatelessWidget {
                 )
                 .toList(),
             smartListSortModes[selectedSmartListType!] ?? _ListSortMode.dueTime,
+            smart: true,
           );
     final taskSelectionSource = selectedSmartListType == null
         ? previewTasks
@@ -10882,6 +10874,7 @@ class _ListsHome extends StatelessWidget {
         current
             .where((task) => task.collectionId == collection.collectionId)
             .toList(),
+        sortMode,
       );
 
       return Scaffold(
@@ -10956,7 +10949,7 @@ class _ListsHome extends StatelessWidget {
             muteToTheme: calendarColorPreferences.muteToTheme,
           ),
       };
-      final smartListTasks = _sortedSmartListTasks(
+      final smartListTasks = _sortedListTasks(
         current
             .where(
               (task) => _taskBelongsToSmartList(
@@ -10967,6 +10960,7 @@ class _ListsHome extends StatelessWidget {
             )
             .toList(),
         sortMode,
+        smart: true,
       );
 
       return Scaffold(
@@ -11069,47 +11063,27 @@ class _ListsHome extends StatelessWidget {
     );
   }
 
-  List<Task> _sortedListTasks(List<Task> source) {
-    final sorted = [...source];
-    sorted.sort((a, b) {
-      if (a.isCompleted != b.isCompleted) {
-        return a.isCompleted ? 1 : -1;
-      }
-      final aDue = _dueSortKey(a);
-      final bDue = _dueSortKey(b);
-      if (aDue == null && bDue != null) {
-        return 1;
-      }
-      if (aDue != null && bDue == null) {
-        return -1;
-      }
-      if (aDue != null && bDue != null) {
-        final dueComparison = aDue.compareTo(bDue);
-        if (dueComparison != 0) {
-          return dueComparison;
-        }
-      }
-      return b.updatedAt.compareTo(a.updatedAt);
-    });
-    return sorted;
-  }
-
-  List<Task> _sortedSmartListTasks(List<Task> source, _ListSortMode sortMode) {
+  List<Task> _sortedListTasks(
+    List<Task> source,
+    _ListSortMode sortMode, {
+    bool smart = false,
+  }) {
     final sorted = [...source];
     sorted.sort((a, b) {
       if (a.isCompleted != b.isCompleted) {
         return a.isCompleted ? 1 : -1;
       }
       return switch (sortMode) {
-        _ListSortMode.dueTime => _compareSmartListDueTime(a, b),
-        _ListSortMode.priority => _compareSmartListPriority(a, b),
-        _ListSortMode.manual => _compareSmartListManual(a, b),
+        _ListSortMode.dueTime => _compareListDueTime(a, b, newestFirst: !smart),
+        _ListSortMode.priority => _compareListPriority(a, b),
+        _ListSortMode.alphabetical => compareTasksAlphabetically(a, b),
+        _ListSortMode.dateCreated => compareTasksByDateCreated(a, b),
       };
     });
     return sorted;
   }
 
-  int _compareSmartListDueTime(Task a, Task b) {
+  int _compareListDueTime(Task a, Task b, {bool newestFirst = false}) {
     final aDue = _dueSortKey(a);
     final bDue = _dueSortKey(b);
     if (aDue == null && bDue != null) {
@@ -11124,6 +11098,9 @@ class _ListsHome extends StatelessWidget {
         return dueComparison;
       }
     }
+    if (newestFirst) {
+      return b.updatedAt.compareTo(a.updatedAt);
+    }
     final titleComparison = a.title.compareTo(b.title);
     if (titleComparison != 0) {
       return titleComparison;
@@ -11131,25 +11108,13 @@ class _ListsHome extends StatelessWidget {
     return a.localId.compareTo(b.localId);
   }
 
-  int _compareSmartListPriority(Task a, Task b) {
+  int _compareListPriority(Task a, Task b) {
     final priorityComparison = _listPriorityRank(a)
         .compareTo(_listPriorityRank(b));
     if (priorityComparison != 0) {
       return priorityComparison;
     }
-    return _compareSmartListDueTime(a, b);
-  }
-
-  int _compareSmartListManual(Task a, Task b) {
-    final createdComparison = a.createdAt.compareTo(b.createdAt);
-    if (createdComparison != 0) {
-      return createdComparison;
-    }
-    final titleComparison = a.title.compareTo(b.title);
-    if (titleComparison != 0) {
-      return titleComparison;
-    }
-    return a.localId.compareTo(b.localId);
+    return _compareListDueTime(a, b);
   }
 
   int _listPriorityRank(Task task) {
@@ -17554,7 +17519,7 @@ enum _DueDateDisplay {
   dateAndTime,
 }
 
-enum _ListSortMode { dueTime, priority, manual }
+enum _ListSortMode { dueTime, priority, alphabetical, dateCreated }
 
 /// A task's due value as the display zone reads it.
 ///
@@ -19708,10 +19673,17 @@ class _ListActionsMenuButtonState extends State<_ListActionsMenuButton> {
                   ),
                 ),
                 _AppMenuRadioItem(
-                  label: 'Manual',
-                  selected: widget.sortMode == _ListSortMode.manual,
+                  label: 'Alphabetical',
+                  selected: widget.sortMode == _ListSortMode.alphabetical,
                   onPressed: () => _selectMenuAction(
-                    () => widget.onSortModeChanged(_ListSortMode.manual),
+                    () => widget.onSortModeChanged(_ListSortMode.alphabetical),
+                  ),
+                ),
+                _AppMenuRadioItem(
+                  label: 'Date created',
+                  selected: widget.sortMode == _ListSortMode.dateCreated,
+                  onPressed: () => _selectMenuAction(
+                    () => widget.onSortModeChanged(_ListSortMode.dateCreated),
                   ),
                 ),
                 if (widget.showManagementActions) ...[
@@ -22183,9 +22155,14 @@ class _TodayViewOptionsPanel extends StatelessWidget {
           onPressed: () => _selectSortMode(TodaySortMode.priority),
         ),
         _AppMenuRadioItem(
-          label: 'Manual',
-          selected: preferences.sortMode == TodaySortMode.manual,
-          onPressed: () => _selectSortMode(TodaySortMode.manual),
+          label: 'Alphabetical',
+          selected: preferences.sortMode == TodaySortMode.alphabetical,
+          onPressed: () => _selectSortMode(TodaySortMode.alphabetical),
+        ),
+        _AppMenuRadioItem(
+          label: 'Date created',
+          selected: preferences.sortMode == TodaySortMode.dateCreated,
+          onPressed: () => _selectSortMode(TodaySortMode.dateCreated),
         ),
       ],
     );

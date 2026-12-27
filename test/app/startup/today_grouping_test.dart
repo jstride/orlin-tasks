@@ -5,6 +5,19 @@ import 'package:orlin_tasks/features/tasks/domain/task.dart';
 void main() {
   final now = DateTime(2026, 7, 16, 11, 30);
 
+  test('alphabetical ignores case and breaks ties by creation and ID', () {
+    final tasks = [
+      createTask(id: 'a', title: 'Zulu', createdAt: DateTime(2025)),
+      createTask(id: 'b', title: 'apple'),
+      createTask(id: 'c', title: 'APPLE'),
+      createTask(id: 'd', title: 'Apple', createdAt: DateTime(2026)),
+    ]..sort(compareTasksAlphabetically);
+    expect(tasks.map((task) => task.localId), ['d', 'b', 'c', 'a']);
+
+    tasks.sort(compareTasksByDateCreated);
+    expect(tasks.map((task) => task.localId), ['a', 'd', 'c', 'b']);
+  });
+
   test('classifies Today tasks by status then due time', () {
     expect(
       groupFor(dueAt: now.subtract(const Duration(minutes: 1))),

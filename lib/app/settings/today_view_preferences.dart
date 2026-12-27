@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:orlin_tasks/infrastructure/local_database/app_database.dart';
 import 'package:orlin_tasks/infrastructure/local_database/local_database_providers.dart';
 
-enum TodaySortMode { dueTime, priority, manual }
+enum TodaySortMode { dueTime, priority, alphabetical, dateCreated }
 
 class TodayViewPreferences {
   const TodayViewPreferences({
@@ -163,7 +163,8 @@ ON CONFLICT(preference_key) DO UPDATE SET
   TodaySortMode _sortModeFromStorage(String? value) {
     return switch (value) {
       'priority' => TodaySortMode.priority,
-      'manual' => TodaySortMode.manual,
+      'alphabetical' => TodaySortMode.alphabetical,
+      'manual' => TodaySortMode.dateCreated,
       _ => TodaySortMode.dueTime,
     };
   }
@@ -172,7 +173,9 @@ ON CONFLICT(preference_key) DO UPDATE SET
     return switch (value) {
       TodaySortMode.dueTime => 'due_time',
       TodaySortMode.priority => 'priority',
-      TodaySortMode.manual => 'manual',
+      TodaySortMode.alphabetical => 'alphabetical',
+      // Preserve the preference stored when this option was called Manual.
+      TodaySortMode.dateCreated => 'manual',
     };
   }
 

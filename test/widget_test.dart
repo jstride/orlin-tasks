@@ -9869,6 +9869,21 @@ void main() {
     expect(find.text('COMPLETED · 1'), findsWidgets);
     expect(find.text('home detail note'), findsNothing);
     expect(find.byTooltip('Mark complete'), findsNothing);
+    Future<void> sortBy(String label) async {
+      await tester.tap(find.byTooltip('List actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    double rowY(String title) => tester.getTopLeft(find.text(title)).dy;
+    await sortBy('Alphabetical');
+    expect(rowY('Filler task 1'), lessThan(rowY('Home list task')));
+    await sortBy('Date created');
+    expect(rowY('Filler task 24'), lessThan(rowY('Filler task 1')));
+    await sortBy('Due time');
+    expect(rowY('Home list task'), lessThan(rowY('Filler task 1')));
+
     final plainListDividerFinder = find.byWidgetPredicate(
       (widget) =>
           widget is Divider &&

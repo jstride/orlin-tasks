@@ -81,7 +81,7 @@ int compareTodayGroupTasks(Task left, Task right, {required TodayGroup group}) {
   final manualOrderComparison = _compareManualOrder(left, right);
   return manualOrderComparison != 0
       ? manualOrderComparison
-      : _compareTitleThenCreationOrder(left, right);
+      : compareTasksAlphabetically(left, right);
 }
 
 int _compareManualOrder(Task left, Task right) {
@@ -93,13 +93,24 @@ int _compareManualOrder(Task left, Task right) {
   return leftOrder.compareTo(rightOrder);
 }
 
-int _compareTitleThenCreationOrder(Task left, Task right) {
+int compareTasksAlphabetically(Task left, Task right) {
   final titleComparison = left.title.toLowerCase().compareTo(
     right.title.toLowerCase(),
   );
   return titleComparison != 0
       ? titleComparison
       : _compareCreationOrder(left, right);
+}
+
+int compareTasksByDateCreated(Task left, Task right) {
+  final createdComparison = left.createdAt.compareTo(right.createdAt);
+  if (createdComparison != 0) {
+    return createdComparison;
+  }
+  final titleComparison = left.title.compareTo(right.title);
+  return titleComparison != 0
+      ? titleComparison
+      : left.localId.compareTo(right.localId);
 }
 
 int _compareCreationOrder(Task left, Task right) {

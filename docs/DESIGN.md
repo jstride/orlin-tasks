@@ -937,7 +937,12 @@ row and competes with the filter chips). They live in a single **overflow menu**
 
 - **Show completed** is a **checkable** menu item (M3 `check_box` leading icon),
   not a switch.
-- **Sort by** is a group of radio items (Due time / Priority / Manual).
+- **Sort by** is a group of radio items (Due time / Priority / Alphabetical /
+  Date created) in Today, lists and smart lists. Due time is the default.
+  Alphabetical orders titles A–Z ignoring case. Date created puts the oldest
+  tasks first. Keep the existing groups and sort within each group. Today
+  remembers its setting across restarts. Other lists keep their own choice
+  for the current session.
 - menu surface `surfaceContainer`, shape extra-small (4 — the M3 menu default),
   standard M3 menu item rows with the
   state layer; section labels in `labelSmall` `onSurfaceVariant`.
@@ -2924,6 +2929,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.62 | 2026-12 | **Sort by.** Add Alphabetical and rename Manual to Date created to describe its actual order. |
 | 9.61 | 2026-12 | **Attachment actions.** Align Save and Download with Close. Keep progress and results separate from the buttons and announce the filename. |
 | 9.60 | 2026-12 | **Sync feedback and privacy.** Explain rejected changes on the affected task, keep Retry available and limit copied logs to redacted session diagnostics. |
 | 9.59 | 2026-12 | **Pending deletions.** Keep refused and unconfirmed deletions hidden and offer Retry in the sync menu. |

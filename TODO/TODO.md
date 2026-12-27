@@ -3,6 +3,11 @@
 > Source of truth: [Orlin design guide](../docs/DESIGN.md). Review history:
 > `docs/REVIEW-2026-08-05.md`. Earlier checklists in `TODO/archive/`.
 
+## §18 Task sorting
+
+- [x] Offer Alphabetical (A–Z) in Today, lists and smart lists. Label the old
+  Manual order Date created and honour the selection in regular lists.
+
 ## §17 Task rows and selection
 
 Orlin's [task item](../docs/DESIGN.md#task-item) and
