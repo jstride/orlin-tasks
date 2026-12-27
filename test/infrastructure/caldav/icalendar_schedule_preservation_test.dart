@@ -1,8 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/features/tasks/domain/task_collection.dart';
 import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_task_match.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_advance.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 
@@ -52,6 +56,93 @@ void main() {
     username: 'demo',
     password: 'secret',
   );
+
+  for (final (batch, id, due, field, replacement) in [
+    ('6AH', 'H33', DateTime.utc(2027, 1, 20, 1), 'X-ORLIN-TEST:H33\r\n', ''),
+    (
+      '6AI',
+      'H34',
+      DateTime.utc(2027, 1, 20, 3),
+      'DTSTART:20270120T020000Z\r\n',
+      '',
+    ),
+    (
+      '6AJ',
+      'H35',
+      DateTime.utc(2027, 1, 20, 5, 30),
+      'DUE:20270120T133000',
+      'DUE:20270120T053000Z',
+    ),
+  ]) {
+    for (final changed in [false, true]) {
+      final outcome = changed ? 'flags a changed field' : 'keeps the details';
+      test('Batch $batch $id rename $outcome on GET and REPORT', () async {
+        // The import file bundles three UIDs. CalDAV stores each separately.
+        final uid = 'phase6aj-${id.toLowerCase()}@orlin.invalid';
+        final calendar = File('test/fixtures/phase6aj-verification.ics')
+            .readAsStringSync()
+            .replaceAllMapped(
+              RegExp(r'BEGIN:VTODO.*?END:VTODO\r?\n', dotAll: true),
+              (match) => match[0]!.contains('UID:$uid') ? match[0]! : '',
+            );
+        remote.addTask(objectName: '$id.ics', calendarData: calendar);
+        final task = await load();
+        expect(task.uid, uid);
+        expect(task.dueAt, due);
+        expect(
+          task.reminderAt,
+          id == 'H33' ? DateTime.utc(2027, 1, 20, 0, 45) : null,
+        );
+        expect(task.recurrenceRule, id == 'H35' ? 'FREQ=DAILY;COUNT=3' : null);
+        final draft = task.copyWith(
+          title: '$id Renamed',
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        );
+        server.normalizeUpload = (body) => changed
+            ? body.replaceFirst(field, replacement)
+            : body.replaceFirst('DUE:', 'DUE;VALUE=DATE-TIME:');
+        final result = await save(draft);
+        if (changed) {
+          expect(
+            (result as Failure<Task>).error.code,
+            AppErrorCode.syncConflict,
+          );
+        } else {
+          expect(result, isA<Success<Task>>());
+        }
+        final stored = await load();
+        expect(server.requests.map((r) => r.method), [
+          'REPORT',
+          'PUT',
+          'GET',
+          'REPORT',
+        ]);
+        final uploaded = server.requests[1].body;
+        expect(uploaded, contains(field));
+        if (id == 'H33') {
+          expect(uploaded, contains('DESCRIPTION:Check the label'));
+          expect(uploaded, contains('TRIGGER;RELATED=END:-PT15M'));
+          expect(uploaded, contains('REPEAT:2'));
+          expect(uploaded, contains('DURATION:PT5M'));
+        }
+        if (id == 'H35') {
+          expect(uploaded, contains('DTSTART:20270120T130000\r\n'));
+          expect(uploaded, contains('DUE:20270120T133000\r\n'));
+        }
+        expect(stored.title, draft.title);
+        expect(stored.dueAt, due);
+        expect(stored.reminderAt, task.reminderAt);
+        expect(
+          serverHasTaskUpdate(
+            stored,
+            draft,
+            localTimeZoneId: 'Australia/Perth',
+          ),
+          !changed,
+        );
+      });
+    }
+  }
 
   final sydney = buildVTimezoneLines(
     resolveCalendarZone('Australia/Sydney')!,

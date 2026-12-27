@@ -462,6 +462,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       uploads, explicit repeat dates and positions across a clock change.
       [Batches 6AE to 6AG](#batches-6ae-to-6ag) cover repeated local times,
       reminder triggers and task details returned after an edit.
+      [Batches 6AH to 6AJ](#batches-6ah-to-6aj) check alarm details,
+      explicit starts and the time basis of recurring deadlines.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -1616,6 +1618,63 @@ early. H32 starts at 01:00 UTC and is due at 01:30 UTC.
       Sydney 02:30 and two remaining occurrences despite the 03:30 display.
       H32 retained its relative alarm, categories, location, URL and sibling
       link after the rename. Title and Due time ordering were visible.
+
+### Batches 6AH to 6AJ
+
+- [x] **6AH** Verify that a retained DISPLAY alarm keeps its description,
+      repeat count, interval, extensions and nested components. Allow a
+      recalculated trigger when the user moves the deadline.
+- [x] **6AI** Check a one-off task's explicit `DTSTART` even when `DUE`
+      matches. Allow the start adjustment required by a new deadline.
+- [x] **6AJ** Check the start and deadline of a timed repeat on GET and
+      REPORT. Switching between UTC, floating time and named zones can
+      leave the first deadline unchanged and shift later occurrences.
+
+**Local checks · 27 December 2026.** The [fixture tests](../test/infrastructure/caldav/icalendar_schedule_preservation_test.dart)
+passed for H33–H35 with a local test server. The [sync tests][sync] also
+confirmed that losing alarm repeats or a start during a rename leaves a
+conflict after restart. When the server only dropped details, **Keep my
+changes** restored them using the latest ETag.
+
+```powershell
+flutter test --no-pub `
+  test/infrastructure/caldav/caldav_task_match_test.dart `
+  test/infrastructure/caldav/caldav_schedule_match_test.dart `
+  test/infrastructure/caldav/caldav_etag_test.dart `
+  test/infrastructure/caldav/icalendar_schedule_preservation_test.dart `
+  test/features/tasks/application/task_sync_service_integration_test.dart `
+  --name 'Batch 6A[H-J]|unrelated edits with unchanged due and reminder times'
+```
+
+#### Live check for H33–H35
+
+The 27 December 2026 Betterbird exports passed the comparison below.
+Each test UID appeared once before and after the offline renames. Only the
+titles and modification timestamps changed. The other 13 tasks were
+unchanged. The exports cannot establish local queue or restart behaviour.
+
+Import [phase6aj-verification.ics](../test/fixtures/phase6aj-verification.ics)
+once into an empty Betterbird test list. Set Windows to Perth and Orlin to
+**System** time, then sync. All times below are on 20 January 2027 in Perth.
+
+| Task | Start | Due | Check in the stored VTODO before and after renaming |
+| --- | --- | --- | --- |
+| H33 Alarm details | — | 09:00 | `ACTION:DISPLAY`, `DESCRIPTION:Check the label`, `TRIGGER;RELATED=END:-PT15M`, `REPEAT:2`, `DURATION:PT5M` and `X-ORLIN-TEST:H33` inside the same `VALARM` |
+| H34 Explicit start | 10:00 | 11:00 | `DTSTART:20270120T020000Z` and `DUE:20270120T030000Z` without a repeat rule |
+| H35 Floating repeat | 13:00 | 13:30 | `DTSTART:20270120T130000`, `DUE:20270120T133000` and `RRULE:FREQ=DAILY;COUNT=3` with neither `TZID` nor `Z` on either date |
+
+- [x] **Before editing**, save a copy of the synced source. If import
+      changed any field, record it and leave that part of the check open.
+      H33's first reminder is at 08:45. That time alone cannot confirm the
+      two five-minute repeats.
+- [ ] **Offline**, change only the titles to `H33 Renamed`, `H34 Renamed`
+      and `H35 Renamed`. Restart Orlin offline. Expect three pending edits
+      with unchanged deadlines and the same H33 reminder.
+- [ ] **Reconnect**, sync twice and refresh Betterbird. Expect three
+      renamed active tasks, no completed copies and no pending changes or
+      conflicts. Compare the stored fields above by UID. A UTC conversion
+      can show 13:30 in Perth while losing H35's floating time. If a
+      conflict appears, save both versions before resolving it.
 
 ### Repeat compatibility
 

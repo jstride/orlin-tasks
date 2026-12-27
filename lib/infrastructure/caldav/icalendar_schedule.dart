@@ -435,6 +435,22 @@ DateTime _earlierStart(
   throw _invalid;
 }
 
+/// Use the same clock when serialising a date edit and checking it on retry.
+/// UTC devices write Z, but floating repeats still need a local wall clock.
+tz.Location? calendarWriteZone(
+  SourceCalendarParts source,
+  String? zoneId, {
+  void Function()? onUnknownZone,
+}) {
+  if (zoneId == null ||
+      (zoneId == 'UTC' || zoneId == 'Etc/UTC') && !hasFloatingRepeat(source)) {
+    return null;
+  }
+  final zone = resolveCalendarZone(zoneId);
+  if (zone == null) onUnknownZone?.call();
+  return zone;
+}
+
 /// Use the same device clock to read, advance and write floating series,
 /// even if the host has changed zone since sync began.
 bool hasFloatingRepeat(SourceCalendarParts source) {

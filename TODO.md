@@ -86,6 +86,11 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       Batches 6AE to 6AG protect repeated clock times, recurring alarms and
       task metadata. [H30–H32](TODO/CALDAV-COMPLIANCE.md#live-check-for-h30h32)
       passed the Windows and Betterbird checks.
+      [Batches 6AH to 6AJ](TODO/CALDAV-COMPLIANCE.md#batches-6ah-to-6aj)
+      verify alarm details, starts on one-off tasks with deadlines and
+      whether recurring dates use UTC, floating time or a named zone.
+      [H33–H35](TODO/CALDAV-COMPLIANCE.md#live-check-for-h33h35)
+      passed the Windows and Betterbird export comparison.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission

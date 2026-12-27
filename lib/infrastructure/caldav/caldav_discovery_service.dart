@@ -2000,18 +2000,12 @@ class HttpCalDavDiscoveryService
     if (task.dueAt == null || task.dueIsDateOnly) {
       return null;
     }
-    final zoneId = _resolvedLocalTimeZoneId;
-    // A UTC device writes Z on new tasks. A floating repeat still needs
-    // the configured clock to reconstruct its local DTSTART and DUE.
-    if (zoneId == null ||
-        (zoneId == 'UTC' || zoneId == 'Etc/UTC') && !hasFloatingRepeat(source)) {
-      return null;
-    }
-    final zone = resolveCalendarZone(zoneId);
-    if (zone == null) {
-      _log.warning('Unsupported local timezone. Writing the due in UTC.');
-    }
-    return zone;
+    return calendarWriteZone(
+      source,
+      _resolvedLocalTimeZoneId,
+      onUnknownZone: () =>
+          _log.warning('Unsupported local timezone. Writing the due in UTC.'),
+    );
   }
 
   /// The configured zone id, else the device's, worked out from its offsets.

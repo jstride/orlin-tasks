@@ -130,6 +130,270 @@ void main() {
     }
   });
 
+  group('Batch 6AH selected DISPLAY alarm details', () {
+    const trigger = 'TRIGGER;RELATED=END:-PT15M';
+    const details = [
+      'DESCRIPTION;LANGUAGE=en:Leave soon',
+      'REPEAT:2',
+      'DURATION:PT5M',
+      'ACKNOWLEDGED:20261216T083000Z',
+      'UID:alarm-1',
+      'X-CLIENT;X-ID=2:keep',
+      'X-CLIENT;X-ID=2:keep',
+      'BEGIN:X-CHILD\r\nTRIGGER:PT1H\r\nEND:X-CHILD',
+    ];
+
+    Task alarm(
+      Task task,
+      List<String> fields, {
+      String? line = trigger,
+      String extra = '',
+      String dates = 'DUE:20261217T090000Z',
+    }) => task.copyWith(
+      status: TaskStatus.needsAction,
+      clearCompletedAt: true,
+      dueAt: DateTime.utc(2026, 12, 17, 9),
+      reminderAt: DateTime.utc(2026, 12, 17, 8, 45),
+      sourceCalendarData: data.replaceFirst(
+        'END:VTODO',
+        [
+          dates,
+          if (extra.isNotEmpty) extra,
+          if (line != null) ...[
+            'BEGIN:VALARM',
+            'ACTION:DISPLAY',
+            ...fields,
+            line,
+            'END:VALARM',
+          ],
+          'END:VTODO',
+        ].join('\r\n'),
+      ),
+    );
+    final pending = alarm(draft, details);
+
+    test('reordering, folding, equivalent offsets and additions are safe', () {
+      final saved = alarm(server, [
+        'X-ADDED:yes',
+        ...details.sublist(1).reversed,
+        'description;LANGUAGE=EN;VALUE=TEXT:Leave\r\n  soon',
+      ], line: 'TRIGGER;VALUE=DURATION;RELATED=END:-PT900S');
+      expect(serverHasTaskUpdate(saved, pending), isTrue);
+      expect(retainsCalendarExtras(pending, saved), isTrue);
+      expect(restoresDraftCalendar(saved, pending), isFalse);
+    });
+
+    test('every retained detail counts, including duplicates and children', () {
+      for (final (index, field) in details.indexed) {
+        final stripped = alarm(server, [...details]..removeAt(index));
+        expect(serverHasTaskUpdate(stripped, pending), isFalse, reason: field);
+        expect(
+          retainsCalendarExtras(pending, stripped),
+          isFalse,
+          reason: field,
+        );
+        expect(restoresDraftCalendar(stripped, pending), isTrue, reason: field);
+      }
+    });
+
+    test('competing changes are never treated as pure loss', () {
+      for (final (index, changed) in [
+        (0, 'DESCRIPTION;LANGUAGE=fr:Leave soon'),
+        (1, 'REPEAT:3'),
+        (2, 'DURATION:PT10M'),
+        (3, 'ACKNOWLEDGED:20261216T084500Z'),
+        (4, 'UID:alarm-2'),
+        (5, 'X-CLIENT;X-ID=3:keep'),
+        (7, details.last.replaceFirst('PT1H', 'PT2H')),
+      ]) {
+        final saved = alarm(server, [...details]..[index] = changed);
+        expect(serverHasTaskUpdate(saved, pending), isFalse, reason: changed);
+        expect(restoresDraftCalendar(saved, pending), isFalse, reason: changed);
+      }
+    });
+
+    test('a task property or another alarm cannot replace the detail', () {
+      for (final other in [
+        'X-CLIENT;X-ID=2:keep',
+        'BEGIN:VALARM\r\nACTION:DISPLAY\r\nX-CLIENT;X-ID=2:keep\r\n'
+            '$trigger\r\nEND:VALARM',
+      ]) {
+        final saved = alarm(server, [...details]..removeAt(5), extra: other);
+        expect(serverHasTaskUpdate(saved, pending), isFalse);
+        expect(restoresDraftCalendar(saved, pending), isFalse);
+      }
+    });
+
+    test('only an intentional alarm change discards its previous details', () {
+      final earlier = DateTime.utc(2026, 12, 17, 8, 30);
+      final replacement = alarm(server, [
+        'DESCRIPTION:Example',
+      ], line: 'TRIGGER;RELATED=END:-PT30M').copyWith(reminderAt: earlier);
+      final changed = pending.copyWith(reminderAt: earlier);
+      expect(serverHasTaskUpdate(replacement, changed), isTrue);
+      expect(restoresDraftCalendar(replacement, changed), isFalse);
+      final removed = alarm(
+        server,
+        [],
+        line: null,
+      ).copyWith(clearReminderAt: true);
+      final cleared = pending.copyWith(clearReminderAt: true);
+      expect(serverHasTaskUpdate(removed, cleared), isTrue);
+      expect(restoresDraftCalendar(removed, cleared), isFalse);
+
+      // Moving only the deadline rewrites TRIGGER but keeps the alarm.
+      final later = DateTime.utc(2026, 12, 17, 10);
+      Task rescheduled(List<String> fields) => alarm(
+        server,
+        fields,
+        line: 'TRIGGER;RELATED=END:-PT1H15M',
+        dates: 'DUE:20261217T100000Z',
+      ).copyWith(dueAt: later);
+      final moved = pending.copyWith(dueAt: later);
+      expect(serverHasTaskUpdate(rescheduled(details), moved), isTrue);
+      expect(serverHasTaskUpdate(rescheduled([]), moved), isFalse);
+    });
+
+    test('an all-day advance keeps the alarm relative and intact', () {
+      Task series(Task task, int day, List<String> fields, String line) =>
+          alarm(
+            task,
+            fields,
+            line: line,
+            dates:
+                'DTSTART;VALUE=DATE:202612$day\r\n'
+                'DUE;VALUE=DATE:202612${day + 1}\r\nRRULE:FREQ=DAILY',
+          ).copyWith(
+            recurrenceRule: 'FREQ=DAILY',
+            dueAt: DateTime.utc(2026, 12, 18),
+            dueIsDateOnly: true,
+            reminderAt: DateTime.utc(2026, 12, 17, 23, 45),
+          );
+      final advancing = series(
+        draft,
+        16,
+        details,
+        trigger,
+      ).copyWith(pendingRepeatStart: now);
+      final sent = series(server, 17, details, trigger);
+      for (final (line, fields, matches) in [
+        ('TRIGGER;RELATED=END:-PT900S', details, true),
+        ('TRIGGER;VALUE=DATE-TIME:20261217T234500Z', details, false),
+        ('TRIGGER:PT23H45M', details, false),
+        (trigger, details.skip(1).toList(), false),
+      ]) {
+        final saved = series(server, 17, fields, line);
+        expect(
+          serverHasTaskUpdate(saved, advancing, localTimeZoneId: 'UTC'),
+          matches,
+          reason: line,
+        );
+        expect(
+          retainsCalendarExtras(sent, saved, localTimeZoneId: 'UTC'),
+          matches,
+          reason: line,
+        );
+      }
+    });
+
+    test('only a concurrent advance may replace the generated alarm text', () {
+      final start = DateTime.utc(2026, 12, 17, 8, 59, 59);
+      final original = alarm(
+        draft,
+        ['DESCRIPTION:Example'],
+        dates:
+            'DTSTART:20261216T085959Z\r\nDUE:20261216T090000Z\r\n'
+            'RRULE:FREQ=DAILY',
+      );
+      final pending = original.copyWith(
+        recurrenceRule: 'FREQ=DAILY',
+        pendingRepeatStart: start,
+        sourceCalendarData: original.sourceCalendarData!.replaceFirst(
+          'BEGIN:VTODO',
+          'PRODID:-//Orlin//Orlin Tasks//EN\r\nBEGIN:VTODO',
+        ),
+      );
+      Task advanced(List<String> fields, {String line = 'TRIGGER:-PT15M'}) =>
+          alarm(
+            server,
+            fields,
+            line: line,
+            dates:
+                'DTSTART:20261217T090000Z\r\nDUE:20261217T090000Z\r\n'
+                'RRULE:FREQ=DAILY',
+          ).copyWith(recurrenceRule: 'FREQ=DAILY');
+      const replacement = ['DESCRIPTION:Leave soon', 'X-WR-ALARMUID:keep'];
+      final saved = advanced(replacement);
+      expect(serverHasTaskUpdate(saved, pending), isTrue);
+      expect(retainsCalendarExtras(pending, saved), isFalse);
+      for (final (field, changed) in [
+        ('PRODID:-//Orlin//Orlin Tasks//EN', 'PRODID:-//Another Client//EN'),
+        ('SUMMARY:Example', 'SUMMARY:Old title'),
+        ('DESCRIPTION:Example', 'DESCRIPTION:Custom'),
+        ('DESCRIPTION:Example', 'DESCRIPTION;LANGUAGE=en:Example'),
+        ('DESCRIPTION:Example', 'DESCRIPTION:Example\r\nX-CLIENT:keep'),
+      ]) {
+        final custom = pending.copyWith(
+          sourceCalendarData: pending.sourceCalendarData!.replaceFirst(
+            field,
+            changed,
+          ),
+        );
+        expect(serverHasTaskUpdate(saved, custom), isFalse, reason: changed);
+      }
+      for (final changed in [
+        advanced(['DESCRIPTION:Leave soon']),
+        advanced(['X-WR-ALARMUID:keep']),
+        advanced(['DESCRIPTION:', 'X-WR-ALARMUID:keep']),
+        advanced([...replacement, 'DESCRIPTION:Other']),
+        advanced(replacement, line: 'TRIGGER:-PT10M'),
+      ]) {
+        expect(serverHasTaskUpdate(changed, pending), isFalse);
+      }
+    });
+
+    test('a repaired START trigger still carries the original details', () {
+      final advancing =
+          alarm(
+            draft,
+            details,
+            dates:
+                'DTSTART:20261216T090000Z\r\nDUE:20261216T090000Z\r\n'
+                'RRULE:FREQ=DAILY',
+            line: 'TRIGGER:-PT15M',
+          ).copyWith(
+            recurrenceRule: 'FREQ=DAILY',
+            pendingRepeatStart: DateTime.utc(2026, 12, 17, 8, 59, 59),
+          );
+      Task stored(List<String> fields) => alarm(
+        server,
+        fields,
+        dates:
+            'DTSTART:20261217T085959Z\r\nDUE:20261217T090000Z\r\n'
+            'RRULE:FREQ=DAILY',
+      ).copyWith(recurrenceRule: 'FREQ=DAILY');
+      expect(serverHasTaskUpdate(stored(details), advancing), isTrue);
+      expect(serverHasTaskUpdate(stored([]), advancing), isFalse);
+    });
+
+    test('normalising a named absolute alarm keeps the same details', () {
+      final local = alarm(
+        draft,
+        details,
+        line: 'TRIGGER;VALUE=DATE-TIME;TZID=Australia/Perth:20261217T164500',
+      );
+      const fixed = 'TRIGGER;VALUE=DATE-TIME:20261217T084500Z';
+      expect(
+        serverHasTaskUpdate(alarm(server, details, line: fixed), local),
+        isTrue,
+      );
+      expect(
+        serverHasTaskUpdate(alarm(server, [], line: fixed), local),
+        isFalse,
+      );
+    });
+  });
+
   group('Batch 6AG standard task metadata', () {
     Task withDetails(Task task, List<String> lines) => task.copyWith(
       sourceCalendarData: data.replaceFirst(
@@ -441,7 +705,9 @@ void main() {
     expect(proposedStart(repaired), isNull);
     expect(proposedStart(series(server, 21, count: 3)), isNull);
     expect(
-      proposedStart(series(server, 21, exceptions: 'EXDATE;VALUE=DATE:20270120\r\n')),
+      proposedStart(
+        series(server, 21, exceptions: 'EXDATE;VALUE=DATE:20270120\r\n'),
+      ),
       isNull,
     );
 
@@ -478,7 +744,11 @@ void main() {
         exceptions: '${exclusion}EXDATE;VALUE=DATE:20270121\r\n',
       ),
       series(server, 20, exceptions: '${exclusion}DURATION:P1D\r\n'),
-      series(server, 20, exceptions: '${exclusion}RRULE:FREQ=DAILY;COUNT=2\r\n'),
+      series(
+        server,
+        20,
+        exceptions: '${exclusion}RRULE:FREQ=DAILY;COUNT=2\r\n',
+      ),
       series(server, 20, count: 3),
       repaired.copyWith(
         sourceCalendarData: repaired.sourceCalendarData!.replaceFirst(
@@ -498,21 +768,24 @@ void main() {
     }
   });
 
-  test('a missing start can be recovered but a competing start needs review', () {
-    Task starts(Task task, String date) => task.copyWith(
-      sourceCalendarData: data.replaceFirst(
-        'END:VTODO',
-        'DTSTART;VALUE=DATE:$date\r\nEND:VTODO',
-      ),
-    );
-    final pending = starts(draft, '20261224');
-    expect(serverHasTaskUpdate(starts(server, '20261224'), pending), isTrue);
-    expect(serverHasTaskUpdate(server, pending), isFalse);
-    expect(restoresDraftCalendar(server, pending), isTrue);
-    final competing = starts(server, '20261225');
-    expect(serverHasTaskUpdate(competing, pending), isFalse);
-    expect(restoresDraftCalendar(competing, pending), isFalse);
-  });
+  test(
+    'a missing start can be recovered but a competing start needs review',
+    () {
+      Task starts(Task task, String date) => task.copyWith(
+        sourceCalendarData: data.replaceFirst(
+          'END:VTODO',
+          'DTSTART;VALUE=DATE:$date\r\nEND:VTODO',
+        ),
+      );
+      final pending = starts(draft, '20261224');
+      expect(serverHasTaskUpdate(starts(server, '20261224'), pending), isTrue);
+      expect(serverHasTaskUpdate(server, pending), isFalse);
+      expect(restoresDraftCalendar(server, pending), isTrue);
+      final competing = starts(server, '20261225');
+      expect(serverHasTaskUpdate(competing, pending), isFalse);
+      expect(restoresDraftCalendar(competing, pending), isFalse);
+    },
+  );
 
   test('matches refolded files but detects changed or missing copies', () {
     const a = 'ATTACH:https://files.example.test/first\r\n';

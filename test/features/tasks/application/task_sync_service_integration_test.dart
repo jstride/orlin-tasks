@@ -360,6 +360,103 @@ void main() {
     },
   );
 
+  group('unrelated edits with unchanged due and reminder times', () {
+    const start = 'DTSTART:20270121T080000Z\r\n';
+    const repeat = 'REPEAT:2\r\nDURATION:PT5M\r\n';
+    const trigger = 'TRIGGER;RELATED=END:-PT15M';
+    const original =
+        'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\n'
+        'UID:item\r\nSUMMARY:Original\r\n'
+        '${start}DUE:20270121T090000Z\r\n'
+        'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Alert\r\n'
+        '$trigger\r\n${repeat}END:VALARM\r\n'
+        'END:VTODO\r\nEND:VCALENDAR\r\n';
+
+    for (final (detail, dropped) in [
+      ('DISPLAY alarm repeats', repeat),
+      ('non-recurring DTSTART', start),
+    ]) {
+      for (final stale in [false, true]) {
+        final path = stale ? 'stale ETag' : 'verification GET';
+        test('$path keeps missing $detail in review until restored', () async {
+          final fixture = await demoAccount();
+          final remote = fixture.remoteCollection;
+          final repo = harness.taskRepository;
+          remote.addTask(objectName: 'item.ics', calendarData: original);
+          await harness.syncService.syncAccount(fixture.account);
+          final task = _singleTask(await repo.loadTasks());
+          expect(task.dueAt, DateTime.utc(2027, 1, 21, 9));
+          expect(task.reminderAt, DateTime.utc(2027, 1, 21, 8, 45));
+          await repo.updateTask(
+            task.copyWith(
+              title: 'Renamed',
+              syncStatus: TaskSyncStatus.pendingUpdate,
+            ),
+          );
+
+          if (stale) {
+            // A second client saved the same rename first, causing a 412.
+            remote.putObject(
+              objectName: 'item.ics',
+              calendarData: original
+                  .replaceFirst('SUMMARY:Original', 'SUMMARY:Renamed')
+                  .replaceFirst(dropped, ''),
+            );
+          } else {
+            // The rewritten PUT succeeds without an ETag, forcing a GET.
+            harness.server.normalizeUpload = (body) =>
+                body.replaceFirst(dropped, '');
+          }
+          final result = await harness.syncService.syncAccount(fixture.account);
+          final summary = (result as Success<TaskSyncSummary>).value;
+          expect(summary.hasWarnings, isTrue);
+          expect(summary.pushedChanges, 0);
+          final requests = harness.server.requests.where(
+            (request) => request.path == task.remoteUri!.path,
+          );
+          expect(requests.map((r) => r.method), ['PUT', if (!stale) 'GET']);
+          expect(requests.first.headers['if-match'], task.etag);
+          expect(requests.first.body, contains(dropped));
+          final stored = remote.objects.values.single;
+          expect(stored.calendarData, contains(trigger));
+          expect(stored.calendarData, isNot(contains(dropped)));
+
+          harness.server.normalizeUpload = null;
+          final (reopened, sync) = harness.restartFromDisk();
+          await sync.syncAccount(fixture.account);
+          final review = _singleTask(await reopened.loadTasks());
+          expect(review.syncStatus, TaskSyncStatus.syncConflict);
+          expect(review.etag, stored.etag);
+          expect(review.title, 'Renamed');
+          expect(review.dueAt, task.dueAt);
+          expect(review.reminderAt, task.reminderAt);
+          expect(review.conflictDraft?.title, review.title);
+          expect(
+            review.conflictDraft?.sourceCalendarData,
+            task.sourceCalendarData,
+          );
+          expect(remote.objects.values.single, same(stored));
+
+          await reopened.resolveTaskConflict(review, keepLocal: true);
+          await sync.syncAccount(fixture.account);
+          final saved = _singleTask(await reopened.loadTasks());
+          expect(saved.syncStatus, TaskSyncStatus.synced);
+          expect(saved.conflictDraft, isNull);
+          expect(saved.title, 'Renamed');
+          final body = remote.objects.values.single.calendarData;
+          expect(body, contains(start));
+          expect(body, contains(trigger));
+          expect(body, contains(repeat));
+          final puts = requests.where((r) => r.method == 'PUT');
+          expect(puts.map((r) => r.headers['if-match']), [
+            task.etag,
+            stored.etag,
+          ]);
+        });
+      }
+    }
+  });
+
   test(
     'a server that strips recovered data leaves both copies for review',
     () async {

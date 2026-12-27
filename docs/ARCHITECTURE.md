@@ -191,7 +191,11 @@ An unchanged picker leaves the duration intact. Choosing a different
 deadline replaces the duration on upload. The editor checks for a changed
 schedule before saving. A completed replacement has no field-only Undo
 because the server may already have discarded the original duration.
-Verification checks that a start without a deadline survives an edit.
+Verification checks an imported `DTSTART` even when a one-off task also
+has a deadline. A verification GET uses the submitted start. On retry,
+Orlin recalculates the expected start from the queued edit using the
+writer's date and time zone rules. An earlier deadline can legitimately
+move the start. A missing, duplicate or unexpected start requires review.
 
 For a `DATE`, Orlin measures the offset from midnight in the device zone,
 falling back to UTC if the zone cannot be resolved
@@ -718,8 +722,10 @@ recreate a deleted task.
   behind. The snapshot protects pending edits and unresolved conflicts.
 - After a version mismatch, the snapshot transaction compares the latest
   local update with the fresh server copy. If the account, list, resource,
-  UID, recurrence instance and editable fields agree, it accepts the server
-  version and keeps local ordering. Empty and absent notes are equivalent.
+  UID, recurrence instance and editable fields agree, Orlin checks the
+  expected schedule and retained calendar details before accepting the
+  server version. Local ordering stays intact. Empty and absent notes
+  are equivalent.
   Two completed copies retain the server completion time, since each client
   generates its own timestamp. The transaction returns the matched update IDs
   so sync can omit those warnings without issuing another PUT. Concurrent
@@ -737,6 +743,9 @@ recreate a deleted task.
   against its ETag. A pending deletion requires an explicit choice too.
   A subsequent refresh can update the server version while retaining the
   local draft. A decision based on an older ETag requires a new review.
+  For a rename that lost an alarm detail or explicit start, **Keep my
+  changes** can restore the draft calendar if the server only removed
+  data. Competing changes still use the latest server calendar.
   Legacy review markers without a saved draft can clear on refresh.
   The sync menu counts drafts in enabled accounts independently of the latest
   sync result. Task filters, completion and dismissal do not hide that action.
@@ -1203,16 +1212,23 @@ read. These rules are covered by `test/infrastructure/caldav/`.
 - **Verify the returned series after edits.** Accept reordered values
   in supported daily, weekly, monthly and yearly selector lists. Keep the original
   tokens, signs and duplicate counts. Compare other rule parts exactly.
-  For a repeating task with a deadline and an existing start, verify
-  the returned start against the writer's expected schedule even when
-  there are no exceptions. A changed start can alter future occurrences
-  while leaving the current deadline unchanged.
+  Check the expected start even without exceptions. For timed repeats
+  with a deadline, verify both `DTSTART` and `DUE` against the outgoing
+  schedule. Each must retain its own UTC, floating or named time basis,
+  including the expected `TZID` and zone definition where applicable.
+  A different zone can give the same first deadline and shift later ones.
 - **Check how the alarm repeats.** For a simple series, a rename must
   preserve whether the reminder fires once at a fixed instant or relative
   to each start or deadline. Check the anchor, calendar days and elapsed
   offset even if the first alert time matches. Accept equivalent offsets
   such as `-PT15M` and `-PT900S`. For an intentional reminder change,
   compare against the new choice.
+- **Verify the selected DISPLAY alarm separately.** When the writer keeps
+  the alarm, compare its other fields even if it recalculates `TRIGGER`.
+  Count duplicate properties and keep nested components intact. Direct
+  fields can change order, but a property on the task or another alarm
+  cannot replace a missing one. Losing `REPEAT` or `DURATION` requires
+  review even if the first reminder time still matches.
 - **Check retained task details after upload.** When comparing a returned
   calendar with the draft, require the original VTODO's categories,
   location, URL, relationships, resources, comments, classification,

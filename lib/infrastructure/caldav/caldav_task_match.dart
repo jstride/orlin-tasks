@@ -65,11 +65,34 @@ bool serverDroppedCalendarDetails(Task server, Task draft) {
   try {
     final before = _source(draft);
     final after = _source(server);
-    // Compare the master in the direction of the write, even when checking
-    // for lost details. The cached draft can still have its original start.
-    return _matchesRepeatMaster(before, after, draft, restoring: true) &&
-        !_retainsDetails(before, after, draft) &&
-        _retainsDetails(after, before, server);
+    // Only compare dates in the direction of the write. An earlier deadline
+    // can move the start, so checking the old source backwards would turn
+    // the writer's own adjustment into an apparent competing edit.
+    if (!_matchesRepeatMaster(before, after, draft, restoring: true)) {
+      return false;
+    }
+    final keepsStart = _retainsHiddenStart(before, after, draft, null);
+    if (after.dtstartLine != null &&
+        (!keepsStart ||
+            before.dtstartLine == null && draft.recurrenceRule == null)) {
+      return false;
+    }
+    if (keepsStart && _retainsDetails(before, after, draft)) return false;
+
+    // Adding a definition for a bare TZID is part of the upload. Only
+    // exempt a single generated definition used by the outgoing schedule.
+    final added = after.timezones.map((zone) => zone.tzid).toSet()
+      ..removeAll(before.timezones.map((zone) => zone.tzid));
+    if (added.isNotEmpty) {
+      final schedule = _writeSchedule(draft, before, null);
+      for (final id in added) {
+        if (!schedule.zones.containsKey(id) ||
+            !_sameMasterZone(before, after, id)) {
+          return false;
+        }
+      }
+    }
+    return _retainsDetails(after, before, server, generatedZones: added);
   } on FormatException {
     return false;
   }
@@ -122,7 +145,13 @@ bool _matchesUpdate(
       return false;
     }
     return !checkExtras ||
-        _retainsExtras(original, source, draft, localTimeZoneId);
+        _retainsExtras(
+          original,
+          source,
+          draft,
+          localTimeZoneId,
+          matchedAdvance: draft.pendingRepeatStart != null,
+        );
   } on FormatException {
     return false;
   }
@@ -153,8 +182,9 @@ bool _retainsExtras(
   SourceCalendarParts before,
   SourceCalendarParts after,
   Task task,
-  String? localTimeZoneId,
-) =>
+  String? localTimeZoneId, {
+  bool matchedAdvance = false,
+}) =>
     _matchesRepeatMaster(
       before,
       after,
@@ -162,7 +192,14 @@ bool _retainsExtras(
       restoring: false,
       localTimeZoneId: localTimeZoneId,
     ) &&
-    _retainsDetails(before, after, task);
+    _retainsHiddenStart(before, after, task, localTimeZoneId) &&
+    _retainsDetails(
+      before,
+      after,
+      task,
+      localTimeZoneId: localTimeZoneId,
+      matchedAdvance: matchedAdvance,
+    );
 
 // Preserve a named master's own zone. Only a floating repeat uses the
 // device clock selected for this sync.
@@ -182,32 +219,33 @@ bool _matchesRepeatMaster(
     return true;
   }
   if (!hasOccurrenceReferences(before) && !hasOccurrenceReferences(after)) {
-    // Even without exceptions a matching DUE can hide a changed start.
-    // Check an existing series against the schedule the writer would send.
-    if (before.dtstartLine == null || _single(before, 'RRULE') == null) {
+    // Even without exceptions, the first instant cannot prove that the
+    // server kept the clock used for future starts and deadlines.
+    final timed = task.dueAt != null && !task.dueIsDateOnly;
+    if (!timed &&
+        (before.dtstartLine == null || _single(before, 'RRULE') == null)) {
       return true;
     }
-    final zone = _floatingZone(before, localTimeZoneId);
-    final expected = CalendarSchedule.forTask(task, before, deviceZone: zone);
+    final expected = _writeSchedule(task, before, localTimeZoneId);
     var alarm = after.reminderTriggerLine;
     final start = _single(after, 'DTSTART');
     if (task.dueAt != null && task.dueIsDateOnly) {
       if (!_sameMasterDay(expected.start, start)) return false;
-    } else if (task.dueAt != null) {
-      if (start == null || !_validTimedAnchor(start)) return false;
-      final id = parseDateLine(start)?.tzid;
-      if (id != null && !_sameMasterZone(before, after, id)) return false;
+    } else if (timed) {
+      final due = _single(after, 'DUE');
+      if (start == null ||
+          !_validTimedAnchor(start, before, after) ||
+          due == null ||
+          !_validTimedAnchor(due, before, after) ||
+          !_sameDate(expected.due, due)) {
+        return false;
+      }
       if (!_sameDate(expected.start, start)) {
         // Keep the same narrowly repairable one-second form as _sameAdvance.
-        if (!_sameDate(start, _single(after, 'DUE')) ||
-            !_equivalentTimedStart(expected, start)) {
+        if (!_sameDate(start, due) || !_equivalentTimedStart(expected, start)) {
           return false;
         }
-        final repaired = CalendarSchedule.forTask(
-          task,
-          after,
-          deviceZone: zone,
-        );
+        final repaired = _writeSchedule(task, after, localTimeZoneId);
         if (!_sameDate(expected.start, repaired.start)) return false;
         alarm = repaired.repairedTrigger ?? alarm;
       }
@@ -305,20 +343,22 @@ bool _sameSeriesAlarm(
 
 DateTime? _scheduledAlarm(
   SourceCalendarParts source,
-  CalendarSchedule schedule,
+  CalendarSchedule? schedule,
   ICalContentLine trigger,
   CalendarDuration offset,
   bool end,
   String? localTimeZoneId,
 ) {
-  final line = end ? schedule.due ?? schedule.start : schedule.start;
+  final due = schedule == null ? _single(source, 'DUE') : schedule.due;
+  final startLine = schedule == null ? source.dtstartLine : schedule.start;
+  final line = end ? due ?? startLine : startLine;
   if (line == null) return null;
-  final date = parseDateLine(line)!;
-  final fields = parseCalendarFields(date.value)!;
-  final duration = end && schedule.due == null
-      ? _single(source, 'DURATION')
-      : null;
-  if (end && schedule.due == null && duration == null) return null;
+  final date = parseDateLine(line);
+  if (date == null) return null;
+  final fields = parseCalendarFields(date.value);
+  if (fields == null) return null;
+  final duration = end && due == null ? _single(source, 'DURATION') : null;
+  if (end && due == null && duration == null) return null;
   final span = duration == null ? null : parseContentLine(duration)!.rawValue;
   if (date.kind == ICalDateKind.date) {
     return dateAlarmInstant(
@@ -352,20 +392,19 @@ bool _sameTimedMaster(
     final after = _single(actual, name);
     if (after == null ||
         !_sameDate(before, after) ||
-        !_validTimedAnchor(after)) {
-      return false;
-    }
-    final id = parseDateLine(after)?.tzid;
-    if (name == 'DTSTART' &&
-        id != null &&
-        !_sameMasterZone(original, actual, id)) {
+        !_validTimedAnchor(after, original, actual)) {
       return false;
     }
   }
   return original.reminderTriggerLine == actual.reminderTriggerLine;
 }
 
-bool _validTimedAnchor(String line) {
+bool _validTimedAnchor(
+  String line,
+  SourceCalendarParts original,
+  SourceCalendarParts actual, {
+  Task? advance,
+}) {
   final field = parseContentLine(line)!;
   final id = field.parameter('TZID');
   return field.rawValue.length != 8 &&
@@ -374,7 +413,10 @@ bool _validTimedAnchor(String line) {
       !field.hasRepeatedParameter('VALUE') &&
       (field.parameter('VALUE') ?? 'DATE-TIME').toUpperCase() == 'DATE-TIME' &&
       !field.hasRepeatedParameter('TZID') &&
-      (id == null || id.trim().isNotEmpty && !field.rawValue.endsWith('Z'));
+      (id == null ||
+          id.trim().isNotEmpty &&
+              !field.rawValue.endsWith('Z') &&
+              _sameMasterZone(original, actual, id, advance: advance));
 }
 
 // The writer adds its definition to a bare TZID. A server-supplied
@@ -382,43 +424,90 @@ bool _validTimedAnchor(String line) {
 bool _sameMasterZone(
   SourceCalendarParts original,
   SourceCalendarParts actual,
-  String id,
-) {
+  String id, {
+  Task? advance,
+}) {
   final prior = original.timezones.where((zone) => zone.tzid == id);
   final saved = actual.timezones.where((zone) => zone.tzid == id);
   if (prior.length > 1 || saved.length > 1) return false;
   if (prior.isEmpty) {
     return saved.isEmpty || isGeneratedCalendarZone(id, saved.single.lines);
   }
-  return saved.isNotEmpty &&
-      prior.single.lines.join('\n') == saved.single.lines.join('\n');
+  if (saved.isNotEmpty &&
+      prior.single.lines.join('\n') == saved.single.lines.join('\n')) {
+    return true;
+  }
+  return advance != null &&
+      _canReplaceAdvanceZone(original, actual, advance, prior.single);
 }
 
 bool _sameMasterDay(String? original, String? actual) {
-  if (actual == null || !_sameDate(original, actual)) return false;
+  if (original == null || actual == null || !_sameDate(original, actual)) {
+    return false;
+  }
   // Legacy bare dates can acquire VALUE=DATE. The lenient reader also
   // infers DATE from eight digits even if a conflicting type was supplied.
-  final field = parseContentLine(actual)!;
-  return !field.hasRepeatedParameter('VALUE') &&
-      (field.parameter('VALUE') ?? 'DATE').toUpperCase() == 'DATE' &&
-      field.parameter('TZID') == null;
+  bool validDay(String line) {
+    final field = parseContentLine(line)!;
+    return field.rawValue.length == 8 &&
+        parseCalendarFields(field.rawValue) != null &&
+        !field.hasRepeatedParameter('VALUE') &&
+        (field.parameter('VALUE') ?? 'DATE').toUpperCase() == 'DATE' &&
+        field.parameter('TZID') == null;
+  }
+
+  return validDay(original) && validDay(actual);
+}
+
+CalendarSchedule _writeSchedule(
+  Task task,
+  SourceCalendarParts source,
+  String? localTimeZoneId,
+) => CalendarSchedule.forTask(
+  task,
+  source,
+  deviceZone: task.dueAt == null || task.dueIsDateOnly
+      ? null
+      : calendarWriteZone(source, localTimeZoneId ?? detectDeviceTimeZoneId()),
+);
+
+// A one-off task can have a hidden start even when it has a deadline.
+// Only a queued edit still has the old source. A new deadline may have
+// required the writer to move that start or change its value type.
+bool _retainsHiddenStart(
+  SourceCalendarParts before,
+  SourceCalendarParts after,
+  Task task,
+  String? localTimeZoneId,
+) {
+  if (before.dtstartLine == null ||
+      task.repeatStartDate != null ||
+      task.dueAt != null && task.recurrenceRule != null) {
+    return true;
+  }
+  final start = _single(after, 'DTSTART');
+  if (start == null) return false;
+  final expected =
+      task.dueAt != null && task.syncStatus == TaskSyncStatus.pendingUpdate
+      ? _writeSchedule(task, before, localTimeZoneId).start
+      : _single(before, 'DTSTART');
+  if (parseDateLine(start)?.kind == ICalDateKind.date) {
+    return _sameMasterDay(expected, start);
+  }
+  return expected != null &&
+      _sameDate(expected, start) &&
+      _validTimedAnchor(expected, before, before) &&
+      _validTimedAnchor(start, before, after);
 }
 
 bool _retainsDetails(
   SourceCalendarParts before,
   SourceCalendarParts after,
-  Task task,
-) {
-  // A start without a deadline can be the only date in the resource. The
-  // editable fields already compare all-day repeat starts, which may have
-  // advanced since the cached source was read.
-  if (task.dueAt == null &&
-      task.repeatStartDate == null &&
-      before.dtstartLine != null &&
-      !_sameDate(before.dtstartLine, after.dtstartLine)) {
-    return false;
-  }
-
+  Task task, {
+  String? localTimeZoneId,
+  Set<String> generatedZones = const {},
+  bool matchedAdvance = false,
+}) {
   Iterable<String> details(SourceCalendarParts source) sync* {
     for (final line in source.calendarProperties) {
       final name = parseContentLine(line)?.name;
@@ -445,11 +534,22 @@ bool _retainsDetails(
       }
     }
     for (final (index, child) in source.children.indexed) {
-      if (index != source.reminderChildIndex) yield child.join('\n');
+      if (index != source.reminderChildIndex) {
+        yield child.join('\n');
+      } else if (identical(source, before) &&
+          matchedAdvance &&
+          _replacedGeneratedAlarm(before, after, task, child)) {
+        continue;
+      } else if (identical(source, after) ||
+          before.reminderTriggerLine == after.reminderTriggerLine ||
+          _keepsSelectedAlarm(before, task, localTimeZoneId)) {
+        yield* _alarmDetails(child);
+      }
     }
     for (final zone in source.timezones) {
       if (identical(source, before) &&
-          _canReplaceAdvanceZone(before, after, task, zone)) {
+          (generatedZones.contains(zone.tzid) ||
+              _canReplaceAdvanceZone(before, after, task, zone))) {
         continue;
       }
       yield zone.lines.join('\n');
@@ -470,6 +570,120 @@ bool _retainsDetails(
     available[part] = count - 1;
   }
   return true;
+}
+
+// On concurrent completion Reminders can rebuild Orlin's basic DISPLAY
+// alarm with its own text and identifier. _sameAdvance already verified the
+// one-second repair and offset. Never waive custom text or other details.
+bool _replacedGeneratedAlarm(
+  SourceCalendarParts before,
+  SourceCalendarParts after,
+  Task task,
+  List<String> alarm,
+) {
+  final title = escapeICalendarText(task.title);
+  if (task.dueIsDateOnly ||
+      !before.calendarProperties.contains('PRODID:-//Orlin//Orlin Tasks//EN') ||
+      _single(before, 'SUMMARY') != 'SUMMARY:$title' ||
+      alarm.length != 5 ||
+      alarm[1] != 'ACTION:DISPLAY' ||
+      alarm[2] != 'DESCRIPTION:$title' ||
+      !alarm[3].startsWith('TRIGGER;RELATED=END:') ||
+      !_sameDate(after.dtstartLine, _single(after, 'DUE')) ||
+      after.reminderChildIndex < 0) {
+    return false;
+  }
+  final saved = _alarmDetails(after.children[after.reminderChildIndex]);
+  bool hasText(String prefix) {
+    final line = saved.where((part) => part.startsWith(prefix)).singleOrNull;
+    return line != null && line.substring(prefix.length).trim().isNotEmpty;
+  }
+
+  return hasText('VALARM/DESCRIPTION:') && hasText('VALARM/X-WR-ALARMUID:');
+}
+
+// A verification GET already has the submitted calendar. A queued edit
+// still has the old source. The writer keeps the entire selected alarm if
+// the reminder matches either the old or the newly scheduled trigger.
+bool _keepsSelectedAlarm(
+  SourceCalendarParts source,
+  Task task,
+  String? localTimeZoneId,
+) {
+  // An exceptional series advances by adding exclusions. The master
+  // alarm stays in place even when its displayed occurrence has moved.
+  if (task.syncStatus != TaskSyncStatus.pendingUpdate ||
+      task.recurrenceRule != null && hasOccurrenceReferences(source)) {
+    return true;
+  }
+  final reminder = task.reminderAt;
+  final original = parseContentLine(source.reminderTriggerLine!)!;
+  final offset = CalendarDuration.tryParse(original.rawValue);
+  if (offset == null) {
+    final value = original.rawValue;
+    final fields = parseCalendarFields(value);
+    // Preserve an unreadable trigger on an unrelated edit.
+    if (fields == null) return true;
+    if (value.endsWith('Z') || value.length == 8) return fields == reminder;
+    // The writer normalises imported local or named absolute alarms to UTC.
+    final id = original.parameter('TZID');
+    if (id == null) return DateTime.tryParse(value)?.toUtc() == reminder;
+    final zone = source.resolveZone(id);
+    return zone == null || importedCalendarInstant(zone, fields) == reminder;
+  }
+  final zoneId = localTimeZoneId ?? detectDeviceTimeZoneId();
+  DateTime? at(CalendarSchedule? schedule) {
+    final repaired = schedule?.repairedTrigger;
+    final trigger = repaired == null ? original : parseContentLine(repaired)!;
+    return _scheduledAlarm(
+      source,
+      schedule,
+      trigger,
+      offset,
+      trigger.parameter('RELATED')?.toUpperCase() == 'END',
+      zoneId,
+    );
+  }
+
+  if (at(null) == reminder) return true;
+  if (reminder == null) return false;
+  final schedule = CalendarSchedule.forTask(
+    task,
+    source,
+    deviceZone: calendarWriteZone(source, zoneId),
+  );
+  return at(schedule) == reminder;
+}
+
+// Only the direct TRIGGER is editable. Count direct fields independently
+// so that reordering is harmless, but keep each nested component intact.
+Iterable<String> _alarmDetails(List<String> alarm) sync* {
+  var depth = 0;
+  var start = 0;
+  for (var i = 1; i < alarm.length - 1; i++) {
+    final line = alarm[i];
+    final prefix = (line.length > 6 ? line.substring(0, 6) : line)
+        .toUpperCase();
+    if (prefix == 'BEGIN:') {
+      if (depth++ == 0) start = i;
+    } else if (prefix.startsWith('END:')) {
+      if (--depth == 0) {
+        yield 'VALARM/${alarm.sublist(start, i + 1).join('\n')}';
+      }
+    } else if (depth == 0) {
+      final field = parseContentLine(line);
+      if (field == null) {
+        yield 'VALARM/$line';
+      } else if (field.name == 'DESCRIPTION') {
+        yield 'VALARM/${_metadataValues(field, 'TEXT').single}';
+      } else if (field.name != 'TRIGGER') {
+        final value = field.name == 'ACTION'
+            ? field.withRawValue('DISPLAY')
+            : line;
+        yield 'VALARM/${field.name}${value.substring(field.name.length)}';
+      }
+    }
+  }
 }
 
 // Direct VTODO details the writer preserves without editing. Revision
@@ -621,6 +835,13 @@ bool _sameAdvance(
   final due = _single(actual, 'DUE');
   if (!_sameDate(expected.due, due)) return false;
   final start = _single(actual, 'DTSTART');
+  if (!draft.dueIsDateOnly &&
+      (start == null ||
+          !_validTimedAnchor(start, original, actual, advance: draft) ||
+          due == null ||
+          !_validTimedAnchor(due, original, actual, advance: draft))) {
+    return false;
+  }
   var alarm = actual.reminderTriggerLine;
   if (!_sameDate(expected.start, start)) {
     // A second client can use the same zero-length form we repair on
@@ -641,8 +862,9 @@ bool _sameAdvance(
     return original.reminderTriggerLine == alarm;
   }
   if (draft.dueIsDateOnly) {
-    return !hasOccurrenceReferences(original) ||
-        original.reminderTriggerLine == actual.reminderTriggerLine;
+    return hasOccurrenceReferences(original)
+        ? original.reminderTriggerLine == actual.reminderTriggerLine
+        : _sameSeriesAlarm(original, expected, master, alarm, localTimeZoneId);
   }
   if (draft.reminderAt == null) return alarm == null;
   // An absolute trigger may fire at the expected time once, but will not

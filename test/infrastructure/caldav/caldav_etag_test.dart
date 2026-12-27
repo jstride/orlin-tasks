@@ -135,6 +135,27 @@ void main() {
     expect(serverHasTaskUpdate(remote, pending), matches);
   }
 
+  group('Batch 6AJ recurring deadlines on GET and REPORT', () {
+    const due = 'DUE:20270101T090000Z';
+    final pending = edit.copyWith(
+      dueAt: DateTime.utc(2027, 1, 1, 9),
+      recurrenceRule: 'FREQ=DAILY',
+      sourceTodoIndex: 0,
+      sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+        'END:VTODO',
+        'DTSTART:20270101T080000Z\r\n$due\r\nRRULE:FREQ=DAILY\r\nEND:VTODO',
+      ),
+    );
+    for (final (returned, matches) in [
+      ('DUE;TZID=Australia/Sydney:20270101T200000', false),
+      ('DUE;VALUE=DATE-TIME:20270101T090000Z', true),
+    ]) {
+      test('same instant with $returned', () async {
+        await checkStoredCopy(pending, due, returned, matches: matches);
+      });
+    }
+  });
+
   group('Batch 6AF recurring display alarms without exceptions', () {
     const relative = 'TRIGGER;RELATED=END:-PT15M';
     const fixed = 'TRIGGER;VALUE=DATE-TIME:20270101T084500Z';
