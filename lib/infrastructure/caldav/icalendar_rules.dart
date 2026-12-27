@@ -457,16 +457,17 @@ bool sameRuleParts(String? left, String? right) {
     if (other == null ||
         left.length > 256 ||
         a['FREQ']!.toUpperCase() != 'FREQ=MONTHLY' ||
-        (entry.key != 'BYDAY' && entry.key != 'BYSETPOS') ||
+        !const {'BYMONTHDAY', 'BYDAY', 'BYSETPOS'}.contains(entry.key) ||
         !_sameListValues(entry.value, other)) {
       return false;
     }
     reordered = true;
   }
   return !reordered ||
-      validMonthlyWeekdaySelectors(
-        a['BYDAY']?.substring('BYDAY='.length) ?? '',
-        a['BYSETPOS']?.substring('BYSETPOS='.length),
+      validMonthlySelectors(
+        byMonthDay: a['BYMONTHDAY']?.substring('BYMONTHDAY='.length),
+        byDay: a['BYDAY']?.substring('BYDAY='.length),
+        bySetPos: a['BYSETPOS']?.substring('BYSETPOS='.length),
       );
 }
 

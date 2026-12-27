@@ -96,6 +96,64 @@ END:VTODO''',
     );
   }
 
+  group('Batch 6O monthly date exceptions', () {
+    test('month ends count once across exclusions and extra dates', () {
+      final master = _series(
+        rule: 'FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=16,31,-1;COUNT=5',
+        before: _done,
+        extra:
+            'EXDATE;VALUE=DATE:20270216\n'
+            'RDATE;VALUE=DATE:20270120,20270228',
+      );
+      // The completed and excluded 16ths use two starts. December's
+      // 31 and -1 coincide, and the extra February date also overlaps.
+      final current = projectCalendarOccurrence(master);
+      expect(current.dueAt, DateTime.utc(2027, 1, 1));
+      final added = advanceExcludedOccurrence(current)!;
+      expect(added.pendingRepeatStart, DateTime.utc(2027, 1, 20));
+      final february = advanceExcludedOccurrence(added)!;
+      expect(february.dueAt, DateTime.utc(2027, 3, 1));
+      final last = advanceExcludedOccurrence(february)!;
+      expect(last.pendingRepeatStart, DateTime.utc(2027, 4, 16));
+      expect(advanceExcludedOccurrence(last), isNull);
+
+      final extra = <String>[];
+      final wire = calendarMasterForWrite(last, extraProperties: extra);
+      expect(extra, [
+        'EXDATE;VALUE=DATE:20261231',
+        'EXDATE;VALUE=DATE:20270120',
+        'EXDATE;VALUE=DATE:20270228',
+      ]);
+      expect(wire.pendingRepeatStart, isNull);
+      expect(wire.dueAt, master.dueAt);
+      expect(wire.recurrenceRule, master.recurrenceRule);
+      expect(wire.sourceCalendarData, master.sourceCalendarData);
+    });
+
+    test('UTC exclusions apply after weekday and position filters', () {
+      final master = _series(
+        timed: true,
+        rule:
+            'FREQ=MONTHLY;BYMONTHDAY=16,17,18,-1;BYDAY=MO,WE,TH;'
+            'BYSETPOS=1,-1;COUNT=4',
+        extra: 'EXDATE:20261216T235941Z,20261231T235941Z',
+      );
+      // December 17 is not promoted. January 18 is both first and last.
+      final current = projectCalendarOccurrence(master);
+      expect(current.dueAt, DateTime.utc(2027, 1, 19, 0, 10, 7));
+      final last = advanceExcludedOccurrence(current)!;
+      expect(last.pendingRepeatStart, DateTime.utc(2027, 2, 17, 23, 59, 41));
+      expect(last.dueAt, DateTime.utc(2027, 2, 18, 0, 10, 7));
+      expect(advanceExcludedOccurrence(last), isNull);
+
+      final extra = <String>[];
+      final wire = calendarMasterForWrite(last, extraProperties: extra);
+      expect(extra, ['EXDATE:20270118T235941Z']);
+      expect(wire.dueAt, master.dueAt);
+      expect(wire.recurrenceRule, master.recurrenceRule);
+    });
+  });
+
   group('Batch 6N monthly weekday exceptions', () {
     for (final selector in ['BYDAY=-1WE,3WE', 'BYDAY=WE;BYSETPOS=-1,3']) {
       test('an extra January start preserves the interval with $selector', () {

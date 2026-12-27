@@ -508,18 +508,36 @@ void main() {
     },
   );
 
-  group('Batch 6N multiple monthly weekdays', () {
-    const uid = 'phase6n-h13@orlin.invalid';
-    const selector = 'BYDAY=MO,WE;BYSETPOS=1,-1';
-    const reordered = 'BYSETPOS=-1,1;BYDAY=WE,MO';
+  // Both monthly fixtures contain four starts, each due the following day.
+  void checkMonthlySeries({
+    required String batch,
+    required String id,
+    required String selector,
+    required String reordered,
+    required String competingSelector,
+    required List<String> starts,
+  }) {
+    final uid = 'phase$batch-$id@orlin.invalid';
+    final objectName = '$id.ics';
+    final dates = starts
+        .map((day) => DateTime.parse('${day}T000000Z'))
+        .toList();
+    final deadlines = dates
+        .map((day) => day.add(const Duration(days: 1)))
+        .toList();
+    String dueLine(int index) {
+      final day = deadlines[index].toIso8601String().substring(0, 10);
+      return 'DUE;VALUE=DATE:${day.replaceAll('-', '')}';
+    }
+
     late _AccountFixture fixture;
 
     setUp(() async {
       fixture = await demoAccount();
-      final calendar = File('test/fixtures/phase6n-monthly.ics')
+      final calendar = File('test/fixtures/phase$batch-monthly.ics')
           .readAsStringSync();
       fixture.remoteCollection.addTask(
-        objectName: 'h13.ics',
+        objectName: objectName,
         calendarData: calendar,
       );
       await harness.syncService.syncAccount(fixture.account);
@@ -535,85 +553,104 @@ void main() {
       );
     }
 
-    test('two offline completions survive restart and reordered selectors', () async {
-      final history = [DateTime.utc(2027, 1, 5), DateTime.utc(2027, 1, 28)];
-      for (final date in history) {
-        await complete(harness.taskRepository, date);
-      }
-      final (repo, service) = harness.restartFromDisk();
-      final queued = _taskByUid(await repo.loadTasks(), uid);
-      expect(queued.pendingRepeatStart, DateTime.utc(2027, 3, 1));
-      expect(queued.recurrenceRule, contains('$selector;COUNT=2'));
-      harness.server.normalizeUpload = (body) =>
-          body.replaceFirst(selector, reordered);
-      final remote = fixture.remoteCollection;
-      for (final pushes in [3, 0]) {
-        final result = await service.syncAccount(fixture.account);
-        final summary = (result as Success<TaskSyncSummary>).value;
-        expect(summary.hasWarnings, isFalse);
-        expect(summary.pushedChanges, pushes);
-        final rows = (await repo.loadTasks() as Success<List<Task>>).value;
-        final saved = rows.singleWhere((t) => !t.isCompleted);
-        expect(saved.uid, uid);
-        expect(saved.dueAt, DateTime.utc(2027, 3, 2));
-        expect(saved.pendingRepeatStart, isNull);
-        expect(saved.conflictDraft, isNull);
-        expect(
-          rows.where((t) => t.isCompleted).map((t) => t.dueAt),
-          unorderedEquals(history),
-        );
-        expect(remote.objects, hasLength(3));
-        final body = remote.objects['h13.ics']!.calendarData;
-        expect(body, contains('DTSTART;VALUE=DATE:20270301'));
-        expect(
-          body,
-          contains('RRULE:FREQ=MONTHLY;INTERVAL=2;$reordered;COUNT=2'),
-        );
-      }
+    test(
+      'two offline completions survive restart and reordered selectors',
+      () async {
+        final history = deadlines.take(2);
+        for (final date in history) {
+          await complete(harness.taskRepository, date);
+        }
+        final (repo, service) = harness.restartFromDisk();
+        final queued = _taskByUid(await repo.loadTasks(), uid);
+        expect(queued.pendingRepeatStart, dates[2]);
+        expect(queued.recurrenceRule, contains('$selector;COUNT=2'));
+        harness.server.normalizeUpload = (body) =>
+            body.replaceFirst(selector, reordered);
+        final remote = fixture.remoteCollection;
+        for (final pushes in [3, 0]) {
+          final result = await service.syncAccount(fixture.account);
+          final summary = (result as Success<TaskSyncSummary>).value;
+          expect(summary.hasWarnings, isFalse);
+          expect(summary.pushedChanges, pushes);
+          final rows = (await repo.loadTasks() as Success<List<Task>>).value;
+          final saved = rows.singleWhere((t) => !t.isCompleted);
+          expect(saved.uid, uid);
+          expect(saved.dueAt, deadlines[2]);
+          expect(saved.pendingRepeatStart, isNull);
+          expect(saved.conflictDraft, isNull);
+          expect(
+            rows.where((t) => t.isCompleted).map((t) => t.dueAt),
+            unorderedEquals(history),
+          );
+          expect(remote.objects, hasLength(3));
+          final body = remote.objects[objectName]!.calendarData;
+          expect(body, contains('DTSTART;VALUE=DATE:${starts[2]}'));
+          expect(body, contains(dueLine(2)));
+          expect(body, contains('RRULE:FREQ=MONTHLY;$reordered;COUNT=2'));
+        }
 
-      // Continue with the server's order. The last March start is due in April.
-      await complete(repo, DateTime.utc(2027, 3, 2));
-      await complete(repo, DateTime.utc(2027, 4, 1));
-      for (final pushes in [2, 0]) {
-        final result = await service.syncAccount(fixture.account);
-        final summary = (result as Success<TaskSyncSummary>).value;
-        expect(summary.hasWarnings, isFalse);
-        expect(summary.pushedChanges, pushes);
-        final rows = (await repo.loadTasks() as Success<List<Task>>).value;
-        expect(rows.every((task) => task.isCompleted), isTrue);
-        expect(
-          rows.map((task) => task.dueAt),
-          unorderedEquals([
-            ...history,
-            DateTime.utc(2027, 3, 2),
-            DateTime.utc(2027, 4, 1),
-          ]),
-        );
-        expect(remote.objects, hasLength(4));
-      }
-    });
+        // Continue with the server's order until the count runs out.
+        await complete(repo, deadlines[2]);
+        await complete(repo, deadlines[3]);
+        for (final pushes in [2, 0]) {
+          final result = await service.syncAccount(fixture.account);
+          final summary = (result as Success<TaskSyncSummary>).value;
+          expect(summary.hasWarnings, isFalse);
+          expect(summary.pushedChanges, pushes);
+          final rows = (await repo.loadTasks() as Success<List<Task>>).value;
+          expect(rows.every((task) => task.isCompleted), isTrue);
+          expect(rows.map((task) => task.dueAt), unorderedEquals(deadlines));
+          expect(remote.objects, hasLength(4));
+        }
+      },
+    );
 
     test(
-      'a different weekday needs review despite an identical next date',
+      'a changed selector needs review despite an identical next date',
       () async {
-        await complete(harness.taskRepository, DateTime.utc(2027, 1, 5));
+        await complete(harness.taskRepository, deadlines[0]);
         final remote = fixture.remoteCollection;
         final competing = remote.putObject(
-          objectName: 'h13.ics',
-          calendarData: remote.objects['h13.ics']!.calendarData
-              .replaceFirst('20270104', '20270127')
-              .replaceFirst('20270105', '20270128')
+          objectName: objectName,
+          calendarData: remote.objects[objectName]!.calendarData
+              .replaceFirst(dueLine(0), dueLine(1))
+              .replaceFirst(
+                'DTSTART;VALUE=DATE:${starts[0]}',
+                'DTSTART;VALUE=DATE:${starts[1]}',
+              )
               .replaceFirst('COUNT=4', 'COUNT=3')
-              .replaceFirst('MO,WE', 'TU,WE'),
+              .replaceFirst(selector, competingSelector),
         );
         final result = await harness.syncService.syncAccount(fixture.account);
         expect((result as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
         final saved = _taskByUid(await harness.taskRepository.loadTasks(), uid);
-        expect(saved.dueAt, DateTime.utc(2027, 1, 28));
-        expect(saved.recurrenceRule, contains('BYDAY=TU,WE'));
+        expect(saved.dueAt, deadlines[1]);
+        expect(saved.recurrenceRule, contains(competingSelector));
         expect(saved.conflictDraft!.recurrenceRule, contains(selector));
-        expect(remote.objects['h13.ics'], same(competing));
+        expect(remote.objects[objectName], same(competing));
       },
+    );
+  }
+
+  group('Batch 6N multiple monthly weekdays', () {
+    checkMonthlySeries(
+      batch: '6n',
+      id: 'h13',
+      selector: 'INTERVAL=2;BYDAY=MO,WE;BYSETPOS=1,-1',
+      reordered: 'INTERVAL=2;BYSETPOS=-1,1;BYDAY=WE,MO',
+      competingSelector: 'INTERVAL=2;BYDAY=TU,WE;BYSETPOS=1,-1',
+      starts: ['20270104', '20270127', '20270301', '20270331'],
+    );
+  });
+
+  group('Batch 6O monthly calendar days', () {
+    checkMonthlySeries(
+      batch: '6o',
+      id: 'h14',
+      selector: 'BYMONTHDAY=30,-1',
+      reordered: 'BYMONTHDAY=-1,30',
+      competingSelector: 'BYMONTHDAY=29,-1',
+      starts: ['20270130', '20270131', '20270228', '20270330'],
     );
   });
 

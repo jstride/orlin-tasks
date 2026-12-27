@@ -1117,21 +1117,24 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   the local start time across daylight saving changes. The deadline moves
   by the same elapsed interval and a due-relative reminder keeps its offset.
   See [RFC 5545 §3.8.5.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3).
-- **Complete monthly weekday rules without rewriting the pattern.**
+- **Complete monthly rules without rewriting the pattern.**
   For `FREQ=MONTHLY`, scan at most 31 days per month. Plain weekdays
   match every occurrence. Ordinals count within each weekday, so
-  `BYDAY=1MO,-1FR` selects the first Monday and last Friday. Combine
-  all matches in date order, counting each date once. Apply `BYSETPOS`
+  `BYDAY=1MO,-1FR` selects the first Monday and last Friday.
+  `BYMONTHDAY` selects dates from the start or end of the month.
+  For example, `30,-1` matches twice in January and only once in
+  February and April. If both selectors appear, keep only dates
+  matching both. Count weekday ordinals across the full month.
+  Collect matches in date order, counting each date once. Apply `BYSETPOS`
   to that full list, counting negative positions from the end. For
   example, `BYDAY=MO,WE;BYSETPOS=1,-1` selects the first and last
   dates that fall on either Monday or Wednesday.
   Require `DTSTART` to match even for the last occurrence. Use any
   later match in the same month before stepping by `INTERVAL`.
-  Skip months without a match without consuming `COUNT`. Keep rules
-  combining weekdays with `BYMONTHDAY` protected. The picker shows
-  **Custom repeat** for monthly weekday rules.
+  Skip months without a match without consuming `COUNT`. The picker
+  keeps showing **Custom repeat** for patterns it cannot edit exactly.
   When comparing a returned monthly rule, accept reordered values of
-  valid `BYDAY` and `BYSETPOS` lists. Keep the original tokens, including
+  valid `BYMONTHDAY`, `BYDAY` and `BYSETPOS` lists. Keep the original tokens, including
   signs and duplicate counts, and compare all other rule parts exactly.
   See [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10).
 - **Keep one active series.** A simple series retains its UID, source,

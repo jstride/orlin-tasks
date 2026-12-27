@@ -205,7 +205,7 @@ void main() {
         'TH;BYSETPOS=3,-367',
         'TH;BYSETPOS=3,',
         'TH;BYSETPOS=3,++1',
-        'TH,FR;BYMONTHDAY=17',
+        'TH,FR;BYMONTHDAY=18',
       ]) {
         expect(
           () => nextRecurrence(
@@ -214,6 +214,121 @@ void main() {
           ),
           throwsFormatException,
           reason: selector,
+        );
+      }
+    });
+  });
+
+  group('Batch 6O monthly calendar days', () {
+    test('RFC 5545 first and last day with a partial first month', () {
+      var rule = 'FREQ=MONTHLY;COUNT=10;BYMONTHDAY=1,-1';
+      var start = DateTime.utc(1997, 9, 30, 9);
+      for (final date in [
+        '19971001',
+        '19971031',
+        '19971101',
+        '19971130',
+        '19971201',
+        '19971231',
+        '19980101',
+        '19980131',
+        '19980201',
+      ]) {
+        final next = nextRecurrence(start: start, rule: rule)!;
+        start = next.start;
+        rule = next.rule;
+        expect(start, DateTime.parse('${date}T090000Z'));
+      }
+      expect(rule, 'FREQ=MONTHLY;COUNT=1;BYMONTHDAY=1,-1');
+      expect(nextRecurrence(start: start, rule: rule), isNull);
+    });
+
+    test('negative days follow month length, including leap years', () {
+      for (final (year, day) in [(2027, 26), (2028, 27), (2100, 26)]) {
+        const rule = 'FREQ=MONTHLY;BYMONTHDAY=-3';
+        final next = nextRecurrence(
+          start: DateTime.utc(year, 1, 29),
+          rule: rule,
+        )!;
+        expect(next.start, DateTime.utc(year, 2, day));
+      }
+    });
+
+    test('ignore missing days and count overlapping dates only once', () {
+      const rule = 'FREQ=MONTHLY;BYMONTHDAY=-31,+31,31;COUNT=3';
+      final second = nextRecurrence(start: DateTime.utc(2027, 1), rule: rule)!;
+      expect(second.start, DateTime.utc(2027, 1, 31));
+      final last = nextRecurrence(start: second.start, rule: second.rule)!;
+      expect(last.start, DateTime.utc(2027, 3));
+      expect(last.rule, 'FREQ=MONTHLY;BYMONTHDAY=-31,+31,31;COUNT=1');
+      expect(nextRecurrence(start: last.start, rule: last.rule), isNull);
+    });
+
+    test('RFC 5545 Saturday between the seventh and thirteenth', () {
+      const rule = 'FREQ=MONTHLY;BYDAY=SA;BYMONTHDAY=7,8,9,10,11,12,13';
+      var start = DateTime.utc(1997, 9, 13, 9);
+      for (final (month, day) in [(10, 11), (11, 8), (12, 13)]) {
+        start = nextRecurrence(start: start, rule: rule)!.start;
+        expect(start, DateTime.utc(1997, month, day, 9));
+      }
+    });
+
+    test('weekday ordinals refer to the whole month before BYSETPOS', () {
+      const rule =
+          'FREQ=MONTHLY;BYMONTHDAY=17,18,19,20,21;BYDAY=3TH,3FR;BYSETPOS=1';
+      final next = nextRecurrence(start: thursday, rule: rule)!;
+      // January's third Friday is the 15th and falls outside the range.
+      expect(next.start, DateTime.utc(2027, 1, 21, 9, 30));
+    });
+
+    test('skip months until the seventeenth matches the weekday', () {
+      for (final days in ['3TH', 'TH,FR']) {
+        final next = nextRecurrence(
+          start: thursday,
+          rule: 'FREQ=MONTHLY;BYDAY=$days;BYMONTHDAY=17',
+        )!;
+        expect(next.start, DateTime.utc(2027, 6, 17, 9, 30));
+      }
+    });
+
+    test('positions use the full set before interval and inclusive UNTIL', () {
+      const rule =
+          'freq=monthly;interval=2;bymonthday=-1,+01,12;bysetpos=1,-1;until=20270301';
+      final second = nextRecurrence(start: DateTime.utc(2027), rule: rule)!;
+      expect(second.start, DateTime.utc(2027, 1, 31));
+      final last = nextRecurrence(start: second.start, rule: rule)!;
+      expect(last.start, DateTime.utc(2027, 3));
+      expect(last.rule, rule);
+      expect(nextRecurrence(start: last.start, rule: rule), isNull);
+    });
+
+    test('reject invalid or mismatched selectors even at COUNT=1', () {
+      for (final part in [
+        '',
+        '17,',
+        ',17',
+        '17,,18',
+        '17,0',
+        '17,-0',
+        '17,32',
+        '17,-32',
+        '17,+',
+        '17,001',
+        '17, 1',
+        '17,1.0',
+        '17,++2',
+        '16,18',
+        '17;BYDAY=FR',
+        '17,18;BYSETPOS=-1',
+        '17;BYMONTHDAY=17',
+      ]) {
+        expect(
+          () => nextRecurrence(
+            start: thursday,
+            rule: 'FREQ=MONTHLY;BYMONTHDAY=$part;COUNT=1',
+          ),
+          throwsFormatException,
+          reason: part,
         );
       }
     });
@@ -270,7 +385,8 @@ void main() {
       'FREQ=MONTHLY;BYDAY=TH;BYSETPOS=-1;COUNT=1',
       'FREQ=MONTHLY;BYDAY=0TH',
       'FREQ=MONTHLY;BYDAY=6TH',
-      'FREQ=MONTHLY;BYDAY=3TH;BYMONTHDAY=17',
+      'FREQ=MONTHLY;BYDAY=3TH;BYMONTHDAY=18',
+      'FREQ=WEEKLY;BYMONTHDAY=17,18',
       'FREQ=MONTHLY;BYSETPOS=1',
       'FREQ=MONTHLY;BYDAY=TH;BYSETPOS=0',
       'FREQ=WEEKLY;BYDAY=TH;BYSETPOS=1',

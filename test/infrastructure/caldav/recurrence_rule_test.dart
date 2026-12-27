@@ -70,6 +70,36 @@ void main() {
     );
   });
 
+  test('Batch 6O compares valid monthly day lists without losing signs', () {
+    const original =
+        'FREQ=MONTHLY;BYMONTHDAY=+1,15,-1;BYDAY=MO,WE;BYSETPOS=1,-1';
+    const reordered =
+        'BYDAY=WE,MO;FREQ=MONTHLY;BYSETPOS=-1,1;BYMONTHDAY=-1,+1,15';
+    expect(sameRuleParts(original, reordered), isTrue);
+    for (final (before, after) in [
+      ('-1,+1,15', '+1,+1,15'),
+      ('1,1,2', '2,1,2'),
+      ('0,1', '1,0'),
+      ('-32,1', '1,-32'),
+      ('1,', ',1'),
+      ('1,15;BYDAY=XX', '15,1;BYDAY=XX'),
+      ('1,15;BYSETPOS=0', '15,1;BYSETPOS=0'),
+    ]) {
+      expect(
+        sameRuleParts(
+          'FREQ=MONTHLY;BYMONTHDAY=$before',
+          'FREQ=MONTHLY;BYMONTHDAY=$after',
+        ),
+        isFalse,
+        reason: before,
+      );
+    }
+    expect(
+      sameRuleParts('FREQ=YEARLY;BYMONTHDAY=1,2', 'FREQ=YEARLY;BYMONTHDAY=2,1'),
+      isFalse,
+    );
+  });
+
   test('puts FREQ first and keeps unrelated parts in original order', () {
     const rule =
         r'X-CLIENT=MiX\,A=B;BYDAY=MO,TH;freq=weekly;INTERVAL=2;WKST=SU';

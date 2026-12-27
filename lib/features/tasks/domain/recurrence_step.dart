@@ -31,11 +31,16 @@ const _weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
   final until = parts.remove('UNTIL');
   final weekStart = _weekday(parts.remove('WKST') ?? 'MO');
   final byDay = parts.remove('BYDAY');
-  final monthly = frequency == 'MONTHLY' && byDay != null
-      ? _MonthlyWeekdays.parse(byDay, parts.remove('BYSETPOS'))
+  final byMonthDay = frequency == 'MONTHLY' ? parts.remove('BYMONTHDAY') : null;
+  final monthly =
+      frequency == 'MONTHLY' && (byDay != null || byMonthDay != null)
+      ? _MonthlySelectors.parse(
+          byMonthDay: byMonthDay,
+          byDay: byDay,
+          bySetPos: parts.remove('BYSETPOS'),
+        )
       : null;
   final days = monthly == null ? byDay?.split(',').map(_weekday).toSet() : null;
-  final monthDay = parts.remove('BYMONTHDAY');
   if (parts.isNotEmpty ||
       (count != null && until != null) ||
       !const {'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'}.contains(frequency)) {
@@ -43,20 +48,12 @@ const _weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
   }
   // Moving an out-of-pattern DTSTART could change the meaning of the series.
   final currentMonth = monthly?.daysIn(start.year, start.month);
-  if (currentMonth != null &&
-      (monthDay != null || !currentMonth.contains(start.day))) {
+  if (currentMonth != null && !currentMonth.contains(start.day)) {
     throw _unsupported;
   }
   if (days != null) {
     if (frequency != 'DAILY' && frequency != 'WEEKLY') throw _unsupported;
     if (!days.contains(start.weekday)) throw _unsupported;
-  }
-  if (monthDay != null) {
-    if (frequency != 'MONTHLY') throw _unsupported;
-    final expected = monthDay == '-1'
-        ? DateTime.utc(start.year, start.month + 1, 0).day
-        : _positive(monthDay);
-    if (start.day != expected) throw _unsupported;
   }
   if (count == 1) return null;
 
@@ -70,8 +67,7 @@ const _weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
     _ => _monthly(
       start,
       frequency == 'YEARLY' ? interval * 12 : interval,
-      lastDay: monthDay == '-1',
-      weekdays: monthly,
+      monthly,
     ),
   };
   if (until != null) {
@@ -154,56 +150,87 @@ DateTime _weekly(DateTime start, int interval, Set<int> days, int weekStart) {
 
 /// Check selector syntax before accepting a reordered list from a server.
 /// Matching the actual DTSTART is a separate check in [nextRecurrence].
-bool validMonthlyWeekdaySelectors(String byDay, String? bySetPos) {
+bool validMonthlySelectors({
+  required String? byMonthDay,
+  required String? byDay,
+  required String? bySetPos,
+}) {
   try {
-    _MonthlyWeekdays.parse(byDay.toUpperCase(), bySetPos);
+    _MonthlySelectors.parse(
+      byMonthDay: byMonthDay,
+      byDay: byDay?.toUpperCase(),
+      bySetPos: bySetPos,
+    );
     return true;
   } on FormatException {
     return false;
   }
 }
 
-// Numbered weekdays count within their own weekday. BYSETPOS then
-// selects from the combined dates in calendar order (RFC 5545 §3.3.10).
-class _MonthlyWeekdays {
-  const _MonthlyWeekdays(this.days, this.positions);
+// Intersect BYMONTHDAY and BYDAY before applying BYSETPOS to the
+// ordered set of distinct calendar dates (RFC 5545 §3.3.10).
+class _MonthlySelectors {
+  const _MonthlySelectors(this.monthDays, this.weekdays, this.positions);
 
-  final Set<(int, int?)> days;
+  final Set<int>? monthDays;
+  final Set<(int, int?)> weekdays;
   final Set<int>? positions;
 
-  factory _MonthlyWeekdays.parse(String byDay, String? bySetPos) {
-    final days = <(int, int?)>{};
+  factory _MonthlySelectors.parse({
+    required String? byMonthDay,
+    required String? byDay,
+    required String? bySetPos,
+  }) {
+    if (byMonthDay == null && byDay == null) throw _unsupported;
+    final weekdays = <(int, int?)>{};
     final pattern = RegExp(r'^([+-]?\d{1,2})?([A-Z]{2})$');
-    for (final token in byDay.split(',')) {
+    for (final token in byDay?.split(',') ?? const <String>[]) {
       final match = pattern.firstMatch(token);
       if (match == null) throw _unsupported;
       final ordinal = match[1] == null ? null : int.parse(match[1]!);
       if (ordinal != null && (ordinal == 0 || ordinal.abs() > 5)) {
         throw _unsupported;
       }
-      days.add((_weekday(match[2]!), ordinal));
+      weekdays.add((_weekday(match[2]!), ordinal));
     }
-    if (bySetPos == null) return _MonthlyWeekdays(days, null);
-    final positions = <int>{};
-    for (final token in bySetPos.split(',')) {
-      if (!RegExp(r'^[+-]?\d{1,3}$').hasMatch(token)) throw _unsupported;
-      final position = int.parse(token);
-      if (position == 0 || position.abs() > 366) throw _unsupported;
-      positions.add(position);
+    return _MonthlySelectors(
+      _signedList(byMonthDay, RegExp(r'^[+-]?\d{1,2}$'), 31),
+      weekdays,
+      _signedList(bySetPos, RegExp(r'^[+-]?\d{1,3}$'), 366),
+    );
+  }
+
+  static Set<int>? _signedList(String? value, RegExp syntax, int limit) {
+    if (value == null) return null;
+    final numbers = <int>{};
+    for (final token in value.split(',')) {
+      if (!syntax.hasMatch(token)) throw _unsupported;
+      final number = int.parse(token);
+      if (number == 0 || number.abs() > limit) throw _unsupported;
+      numbers.add(number);
     }
-    return _MonthlyWeekdays(days, positions);
+    return numbers;
   }
 
   List<int> daysIn(int year, int month) {
     final last = DateTime.utc(year, month + 1, 0);
     final matches = <int>[];
+    final dates = monthDays;
     for (var day = 1; day <= last.day; day++) {
+      if (dates != null &&
+          !dates.contains(day) &&
+          !dates.contains(day - last.day - 1)) {
+        continue;
+      }
+      // Ordinals count from the edges of the full month, even when
+      // BYMONTHDAY has filtered out earlier or later weekdays.
       final weekday = (last.weekday - 1 + day - last.day) % 7 + 1;
       final fromStart = 1 + (day - 1) ~/ 7;
       final fromEnd = -1 - (last.day - day) ~/ 7;
-      if (days.contains((weekday, null)) ||
-          days.contains((weekday, fromStart)) ||
-          days.contains((weekday, fromEnd))) {
+      if (weekdays.isEmpty ||
+          weekdays.contains((weekday, null)) ||
+          weekdays.contains((weekday, fromStart)) ||
+          weekdays.contains((weekday, fromEnd))) {
         matches.add(day);
       }
     }
@@ -218,12 +245,7 @@ class _MonthlyWeekdays {
   }
 }
 
-DateTime _monthly(
-  DateTime start,
-  int months, {
-  required bool lastDay,
-  required _MonthlyWeekdays? weekdays,
-}) {
+DateTime _monthly(DateTime start, int months, _MonthlySelectors? selectors) {
   // Skip invalid dates (31 February, 29 February in a non-leap year).
   // Gregorian month lengths repeat within 400 years.
   for (var step = 1; step <= 4800; step++) {
@@ -232,14 +254,13 @@ DateTime _monthly(
     if (year > 9999) throw _unsupported;
     final month = offset % 12 + 1;
     final int day;
-    if (weekdays != null) {
-      final selected = weekdays.daysIn(year, month).firstOrNull;
-      if (selected == null) continue; // For example, no fifth Monday.
-      day = selected;
+    if (selectors == null) {
+      day = start.day;
+      if (day > DateTime.utc(year, month + 1, 0).day) continue;
     } else {
-      final last = DateTime.utc(year, month + 1, 0).day;
-      day = lastDay ? last : start.day;
-      if (day > last) continue;
+      final selected = selectors.daysIn(year, month).firstOrNull;
+      if (selected == null) continue;
+      day = selected;
     }
     return DateTime.utc(
       year,

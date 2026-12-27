@@ -63,6 +63,9 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
       [Batch 6N](TODO/CALDAV-COMPLIANCE.md#batch-6n-multiple-monthly-weekdays)
       handles several matching weekdays in the same month and checks
       offline completions against the server's copy.
+      [Batch 6O](TODO/CALDAV-COMPLIANCE.md#batch-6o-monthly-calendar-days)
+      advances monthly schedules with several numbered days, including
+      days counted from the end of the month and weekday filters.
       R20 stays open for the ambiguous exclusion and differences between clients.
 
 ## Open: device checks and store submission

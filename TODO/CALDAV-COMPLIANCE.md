@@ -21,7 +21,7 @@ Priority reflects the impact on users, independently of the RFC requirement.
 | 3 | Correct reminders and time zones | C13–C18 |
 | 4 | Improve WebDAV, discovery and recovery | C19–C22, R12–R15, R19 |
 | 5 | Complete attachment support and client checks | C23, R17–R18 |
-| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), [6L additional dates](#batch-6l-additional-dates), [6M monthly weekdays](#batch-6m-monthly-weekdays), [6N multiple monthly weekdays](#batch-6n-multiple-monthly-weekdays), R18, R20 |
+| 6 | Verify cross-client behaviour and remaining compliance gaps | [6A recurring tasks](#batch-6a-recurring-tasks), [6B time zones](#batch-6b-time-zones), [6C Reminders comparison](#batch-6c-reminders-comparison), [6D Reminders completion](#batch-6d-reminders-completion), [6E editing the returned series](#batch-6e-editing-the-returned-series), [6F verifying a repaired repeat](#batch-6f-verifying-a-repaired-repeat), [6G recovering a blocked rename](#batch-6g-recovering-a-blocked-rename), [6H recovering repeat details](#batch-6h-recovering-repeat-details), [6I reverting blocked details](#batch-6i-reverting-blocked-details), [6J UTC timed exceptions](#batch-6j-utc-timed-exceptions), [6K local timed exceptions](#batch-6k-local-timed-exceptions), [6L additional dates](#batch-6l-additional-dates), [6M monthly weekdays](#batch-6m-monthly-weekdays), [6N multiple monthly weekdays](#batch-6n-multiple-monthly-weekdays), [6O monthly calendar days](#batch-6o-monthly-calendar-days), R18, R20 |
 
 Phase 1 also covered C09, C19, C22 and R14. Batch 2A completed the local
 checks for C06–C08 and Batch 2B covered C10 and R08. Batch 2C addresses
@@ -47,6 +47,7 @@ Batch 6K checks [floating and named-zone repeats across daylight saving and trav
 Batch 6L checks [extra dates on repeating tasks](#batch-6l-additional-dates).
 Batch 6M checks [monthly repeats such as the third Monday](#batch-6m-monthly-weekdays).
 Batch 6N checks [several weekdays in one month](#batch-6n-multiple-monthly-weekdays).
+Batch 6O checks [monthly calendar days](#batch-6o-monthly-calendar-days).
 
 For each remaining change, reproduce the case in a regression test,
 verify the fix and record the test or evidence beside the item before ticking
@@ -442,6 +443,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       choose one weekday by position and preserves one-time UTC alarms.
       [Batch 6N](#batch-6n-multiple-monthly-weekdays) covers multiple
       matching weekdays, including more than one position per month.
+      [Batch 6O](#batch-6o-monthly-calendar-days) covers signed lists
+      of month days, including intersections with weekday rules.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -1233,6 +1236,51 @@ Leave H12 unchanged.
 the deadline advanced from 5 January to 28 January and then 2 March 2027.
 The screenshots show one active H13 due 2 March and both January deadlines
 under **Completed**. The remaining count in Betterbird is unverified.
+
+### Batch 6O monthly calendar days
+
+**R20 local regression tests.** The [H14 fixture](../test/fixtures/phase6o-monthly.ics)
+selects the 30th and the last day of each month (`BYMONTHDAY=30,-1`).
+Each task is due the following day. February has only one matching start.
+
+| Occurrence | Start | Due |
+| --- | --- | --- |
+| 1 | 30 Jan 2027 | 31 Jan 2027 |
+| 2 | 31 Jan 2027 | 1 Feb 2027 |
+| 3 | 28 Feb 2027 | 1 Mar 2027 |
+| 4 | 30 Mar 2027 | 31 Mar 2027 |
+
+- [x] Match the [RFC 5545 examples](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3)
+      for first and last days and Saturdays from the 7th to the 13th.
+      Check leap years, overlapping dates, weekday filters, positions,
+      invalid lists and starts outside the pattern.
+- [x] Respect exclusions, completed overrides and additional dates.
+      Preserve the schedule in the picker as **Custom repeat**.
+- [x] Complete H14 twice offline, reopen the database and sync twice.
+      Accept reordered month days, preserve two completed copies and
+      verify a single active task due 1 March. Finish with four completed
+      tasks and no fifth occurrence.
+- [x] Require review if the server changes the 30th to the 29th even
+      when the next deadline still matches.
+
+```powershell
+flutter test --no-pub test/features/tasks/domain/recurrence_step_test.dart test/features/tasks/application/task_sync_service_integration_test.dart test/infrastructure/caldav/icalendar_occurrences_test.dart test/infrastructure/caldav/recurrence_rule_test.dart --name 'Batch 6O'
+```
+
+**Optional Windows and Betterbird check.** Import
+[`test/fixtures/phase6o-monthly.ics`](../test/fixtures/phase6o-monthly.ics)
+once into a test list in Betterbird. Sync Orlin and check **Custom repeat**
+and a 31 January deadline. Go offline and complete H14 twice in Orlin.
+Check 1 February after the first completion and 1 March after the second.
+Restart Orlin offline, reconnect and sync twice. Expect one active H14 due
+1 March, two completed copies and no conflict. In Betterbird check the
+28 February start and two remaining occurrences. Leave H13 unchanged.
+
+**H14 on Windows · 27 December 2026.** The deadline advanced from
+31 January to 1 February and then 1 March 2027 while offline. After
+reconnecting, Orlin showed a successful sync, one active H14 due 1 March
+and both earlier dates under **Completed**. No conflict was reported.
+The remaining count in Betterbird is unverified.
 
 ### Repeat compatibility
 
