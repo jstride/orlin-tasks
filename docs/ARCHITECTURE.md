@@ -1119,8 +1119,8 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   See [RFC 5545 §3.8.5.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3).
 - **Apply daily and weekly filters to scheduled starts.** Daily rules
   intersect `BYMONTH`, signed `BYMONTHDAY` and unnumbered `BYDAY` on
-  each date reached by `INTERVAL`. There is at most one candidate per
-  day. Weekly rules use `WKST` (Monday by default) and either the
+  each date reached by `INTERVAL`. Weekly rules use `WKST` (Monday by
+  default) and either the
   selected weekdays or the weekday of `DTSTART`. Filter each date by
   month before applying `BYSETPOS` to the whole week, even when it
   spans two months or years. Take any later match in this week before
@@ -1154,6 +1154,24 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   do not consume `COUNT`. Limit the search to 4,800 monthly or 400 yearly
   steps. The picker shows **Custom repeat** for patterns it cannot edit
   exactly.
+  See [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10).
+- **Use one clock for simple series and exceptions.** `OccurrenceClock`
+  resolves named zones from the source and floating times from the device
+  zone used by sync. Skip generated local starts that do not exist, keeping
+  the original `COUNT`. Compare a UTC `UNTIL` only with real instants.
+  Missing starts count towards the 4,096-step search limit.
+- **Select times within a day.** For daily through yearly timed rules,
+  advance `BYSECOND`, then `BYMINUTE`, then `BYHOUR`. Reset smaller fields
+  to their earliest selected values and retain omitted fields from the
+  start. This avoids generating every combination. Ignore clock selectors
+  on date-only starts. Refuse to advance leap seconds or multi-time rules
+  with `BYSETPOS` because ranking dates alone could change the series.
+- **Count weeks within a week year.** For yearly `BYWEEKNO` with explicit
+  unnumbered weekdays, week one begins on the `WKST` on or before 4 January.
+  The fourth day of the current week determines its year. Count signed
+  week numbers against the actual 52 or 53 weeks and apply `BYSETPOS`
+  once to the ordered dates. Step by `INTERVAL` in week years. Leave
+  combinations with month, month-day or year-day selectors unsupported.
   See [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10).
 - **Verify the returned series after edits.** Accept reordered values
   in supported daily, weekly, monthly and yearly selector lists. Keep the original

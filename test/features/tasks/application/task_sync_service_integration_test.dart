@@ -508,30 +508,50 @@ void main() {
     },
   );
 
-  // Each calendar series has four starts, each due the following day.
+  // Each series has four starts. All-day tasks are due the following day.
   void checkCalendarSeries({
     required String batch,
     required String id,
     String frequency = 'MONTHLY',
     String? fixtureFile,
-    required String selector,
-    required String reordered,
+    String? selector,
+    String? reordered,
     required String competingSelector,
     required List<String> starts,
+    List<String>? timedDues,
+    String? tzid,
   }) {
     final uid = 'phase$batch-$id@orlin.invalid';
     final objectName = '$id.ics';
-    final dates = starts
-        .map((day) => DateTime.parse('${day}T000000Z'))
-        .toList();
-    final deadlines = dates
-        .map((day) => day.add(const Duration(days: 1)))
-        .toList();
-    String dueLine(int index) {
-      final day = deadlines[index].toIso8601String().substring(0, 10);
-      return 'DUE;VALUE=DATE:${day.replaceAll('-', '')}';
+    final allDay = timedDues == null;
+    final dates = [
+      for (final start in starts)
+        DateTime.parse(allDay ? '${start}T000000Z' : start),
+    ];
+    final deadlines =
+        timedDues?.map(DateTime.parse).toList() ??
+        dates.map((day) => day.add(const Duration(days: 1))).toList();
+    // The numeric offset in each test value pins the expected instant.
+    // The calendar itself transmits local clock readings with a TZID.
+    String field(String name, String value) {
+      if (allDay) return '$name;VALUE=DATE:$value';
+      if (tzid == null) return '$name:$value';
+      return '$name;TZID=$tzid:${value.substring(0, 15)}';
     }
 
+    String startLine(int index) => field('DTSTART', starts[index]);
+    String dueLine(int index) {
+      if (timedDues != null) return field('DUE', timedDues[index]);
+      final day = deadlines[index].toIso8601String().substring(0, 10);
+      return field('DUE', day.replaceAll('-', ''));
+    }
+
+    final rule = selector == null
+        ? 'FREQ=$frequency'
+        : 'FREQ=$frequency;$selector';
+    final normalized = reordered == null
+        ? 'COUNT=2;FREQ=$frequency'
+        : 'FREQ=$frequency;$reordered;COUNT=2';
     late _AccountFixture fixture;
 
     setUp(() async {
@@ -555,6 +575,7 @@ void main() {
     Future<void> complete(SqliteTaskRepository repo, DateTime due) async {
       final series = _taskByUid(await repo.loadTasks(), uid);
       expect(series.dueAt, due);
+      expect(series.dueIsDateOnly, allDay);
       expect(series.isCompleted, isFalse);
       expect(
         await setTaskCompletion(repo, series, completed: true, now: due),
@@ -563,7 +584,7 @@ void main() {
     }
 
     test(
-      'two offline completions survive restart and reordered selectors',
+      'two offline completions survive restart and reordered rule parts',
       () async {
         final history = deadlines.take(2);
         for (final date in history) {
@@ -572,9 +593,10 @@ void main() {
         final (repo, service) = harness.restartFromDisk();
         final queued = _taskByUid(await repo.loadTasks(), uid);
         expect(queued.pendingRepeatStart, dates[2]);
-        expect(queued.recurrenceRule, contains('$selector;COUNT=2'));
+        expect(queued.dueAt, deadlines[2]);
+        expect(queued.recurrenceRule, '$rule;COUNT=2');
         harness.server.normalizeUpload = (body) =>
-            body.replaceFirst(selector, reordered);
+            body.replaceFirst('RRULE:$rule;COUNT=2', 'RRULE:$normalized');
         final remote = fixture.remoteCollection;
         for (final pushes in [3, 0]) {
           final result = await service.syncAccount(fixture.account);
@@ -593,9 +615,10 @@ void main() {
           );
           expect(remote.objects, hasLength(3));
           final body = remote.objects[objectName]!.calendarData;
-          expect(body, contains('DTSTART;VALUE=DATE:${starts[2]}'));
+          expect(body, contains(startLine(2)));
           expect(body, contains(dueLine(2)));
-          expect(body, contains('RRULE:FREQ=$frequency;$reordered;COUNT=2'));
+          if (tzid != null) expect(body, contains('TZID:$tzid'));
+          expect(body, contains('RRULE:$normalized'));
         }
 
         // Continue with the server's order until the count runs out.
@@ -623,19 +646,18 @@ void main() {
           objectName: objectName,
           calendarData: remote.objects[objectName]!.calendarData
               .replaceFirst(dueLine(0), dueLine(1))
+              .replaceFirst(startLine(0), startLine(1))
               .replaceFirst(
-                'DTSTART;VALUE=DATE:${starts[0]}',
-                'DTSTART;VALUE=DATE:${starts[1]}',
-              )
-              .replaceFirst('COUNT=4', 'COUNT=3')
-              .replaceFirst(selector, competingSelector),
+                'RRULE:$rule;COUNT=4',
+                'RRULE:FREQ=$frequency;$competingSelector;COUNT=3',
+              ),
         );
         final result = await harness.syncService.syncAccount(fixture.account);
         expect((result as Success<TaskSyncSummary>).value.hasWarnings, isTrue);
         final saved = _taskByUid(await harness.taskRepository.loadTasks(), uid);
         expect(saved.dueAt, deadlines[1]);
         expect(saved.recurrenceRule, contains(competingSelector));
-        expect(saved.conflictDraft!.recurrenceRule, contains(selector));
+        expect(saved.conflictDraft!.recurrenceRule, '$rule;COUNT=3');
         expect(remote.objects[objectName], same(competing));
       },
     );
@@ -739,6 +761,69 @@ void main() {
       reordered: 'BYSETPOS=-1,1;BYDAY=FR,MO,SU;WKST=SU',
       competingSelector: 'WKST=SU;BYDAY=SU,MO,FR;BYSETPOS=2,-1',
       starts: ['20270131', '20270205', '20270207', '20270212'],
+    );
+  });
+
+  const vwxFixture = 'phase6vwx-repeats.ics';
+  group('Batch 6V skips the Sydney gap without consuming a start', () {
+    checkCalendarSeries(
+      batch: '6v',
+      id: 'h21',
+      frequency: 'DAILY',
+      fixtureFile: vwxFixture,
+      competingSelector: 'INTERVAL=2',
+      tzid: 'Australia/Sydney',
+      // The 02:30 start on 3 October does not exist, even though its
+      // deadline would be valid.
+      starts: [
+        '20271002T023000+1000',
+        '20271004T023000+1100',
+        '20271005T023000+1100',
+        '20271006T023000+1100',
+      ],
+      timedDues: [
+        '20271002T033000+1000',
+        '20271004T033000+1100',
+        '20271005T033000+1100',
+        '20271006T033000+1100',
+      ],
+    );
+  });
+
+  group('Batch 6W twice daily in UTC', () {
+    checkCalendarSeries(
+      batch: '6w',
+      id: 'h22',
+      frequency: 'DAILY',
+      fixtureFile: vwxFixture,
+      selector: 'BYHOUR=1,7;BYMINUTE=0',
+      reordered: 'BYMINUTE=0;BYHOUR=7,1',
+      competingSelector: 'BYHOUR=2,7;BYMINUTE=0',
+      starts: [
+        '20270120T010000Z',
+        '20270120T070000Z',
+        '20270121T010000Z',
+        '20270121T070000Z',
+      ],
+      timedDues: [
+        '20270120T013000Z',
+        '20270120T073000Z',
+        '20270121T013000Z',
+        '20270121T073000Z',
+      ],
+    );
+  });
+
+  group('Batch 6X signed week numbers', () {
+    checkCalendarSeries(
+      batch: '6x',
+      id: 'h23',
+      frequency: 'YEARLY',
+      fixtureFile: vwxFixture,
+      selector: 'BYWEEKNO=2,-2;BYDAY=MO',
+      reordered: 'BYDAY=MO;BYWEEKNO=-2,2',
+      competingSelector: 'BYWEEKNO=3,-2;BYDAY=MO',
+      starts: ['20270111', '20271220', '20280110', '20281218'],
     );
   });
 

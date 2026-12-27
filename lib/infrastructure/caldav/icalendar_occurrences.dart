@@ -171,7 +171,7 @@ bool _sameSchedule(Task task, Task other) =>
     task.completedAt?.copyWith(millisecond: 0, microsecond: 0) ==
         other.completedAt?.copyWith(millisecond: 0, microsecond: 0);
 
-const _unsupported = FormatException('Unsupported recurrence exceptions.');
+const _unsupported = FormatException('Unsupported recurrence schedule.');
 const _maxSteps = 4096;
 
 // Most cached tasks have no exceptions. Also allow the start of a folded
@@ -205,7 +205,7 @@ _Projection? _projection(
     final skipped = <DateTime>{};
     final additions = <DateTime>{};
     // Use the source's time basis, even when checking an edited draft.
-    final clock = _OccurrenceClock.forSeries(source, localTimeZoneId);
+    final clock = OccurrenceClock.forSeries(source, localTimeZoneId);
     if (floatingOnly && clock.kind != ICalDateKind.floating) return null;
     final fields = _fields(
       source.properties,
@@ -386,7 +386,7 @@ _dailyDates(SourceCalendarParts source, String uid) {
     excluded: excluded,
     plainDatesOnly: true,
   );
-  final due = _OccurrenceClock.date.read(fields['DUE']);
+  final due = OccurrenceClock.date.read(fields['DUE']);
   final first = due.subtract(const Duration(days: 1));
   final rule = fields['RRULE']?.rawValue.toUpperCase();
   if (fields['UID']?.value != uid ||
@@ -404,9 +404,9 @@ _dailyDates(SourceCalendarParts source, String uid) {
     throw _unsupported;
   }
   // Validate COUNT, duplicate parts and the next date with the stepper.
-  nextRecurrence(start: first, rule: rule);
+  nextRecurrence(start: first, rule: rule, dateOnly: true);
   return (
-    start: _OccurrenceClock.date.read(fields['DTSTART']),
+    start: OccurrenceClock.date.read(fields['DTSTART']),
     due: due,
     first: first,
     excluded: excluded,
@@ -422,15 +422,19 @@ _dailyDates(SourceCalendarParts source, String uid) {
 Iterable<DateTime> _occurrenceStarts(
   DateTime first,
   String rule,
-  _OccurrenceClock clock,
+  OccurrenceClock clock,
   List<DateTime> additions,
 ) sync* {
   var index = 0;
   var steps = 0;
+  void countStep() {
+    if (++steps > _maxSteps) throw _unsupported;
+  }
+
   ({DateTime start, String rule})? occurrence = (start: first, rule: rule);
   while (occurrence != null || index < additions.length) {
     // Bound expansion even for stale pending starts or large exclusion sets.
-    if (++steps > _maxSteps) throw _unsupported;
+    countStep();
     if (occurrence == null ||
         index < additions.length &&
             additions[index].isBefore(occurrence.start)) {
@@ -441,34 +445,18 @@ Iterable<DateTime> _occurrenceStarts(
       index++;
     }
     yield occurrence.start;
-
-    // Nonexistent local starts do not use up COUNT (RFC 5545 §3.3.10).
-    // Keep the old rule while crossing a gap. The provisional offset is
-    // only used for a UTC UNTIL, never for a displayed occurrence.
-    var cursor = occurrence.start;
-    final currentRule = occurrence.rule;
-    while (true) {
-      final next = nextRecurrence(
-        start: cursor,
-        rule: currentRule,
-        toUtc: (wall) => clock.zone == null
-            ? wall
-            : importedCalendarInstant(clock.zone!, wall),
-      );
-      if (next == null || clock.tryInstant(next.start) != null) {
-        occurrence = next;
-        break;
-      }
-      if (++steps > _maxSteps) throw _unsupported;
-      cursor = next.start;
-    }
+    occurrence = clock.next(
+      occurrence.start,
+      occurrence.rule,
+      onGap: countStep,
+    );
   }
 }
 
 _Projection _locate(
   Task master,
   DateTime first,
-  _OccurrenceClock clock,
+  OccurrenceClock clock,
   List<DateTime> additions,
   Set<DateTime> skipped,
   Map<DateTime, DateTime?> completed,
@@ -532,21 +520,22 @@ _Projection _locate(
 
 /// RRULE steps and exception identities are calendar fields. Only convert to
 /// instants when comparing deadlines, pending starts or a UTC UNTIL.
-class _OccurrenceClock {
-  const _OccurrenceClock(this.kind, {this.tzid, this.zone});
+class OccurrenceClock {
+  const OccurrenceClock._(this.kind, {this.tzid, this.zone});
 
-  static const date = _OccurrenceClock(ICalDateKind.date);
+  static const date = OccurrenceClock._(ICalDateKind.date);
 
-  factory _OccurrenceClock.forSeries(
+  factory OccurrenceClock.forSeries(
     SourceCalendarParts source,
-    String? device,
-  ) {
+    String? device, {
+    ICalDateLine? scheduledStart,
+  }) {
     final line = source.dtstartLine;
-    final start = line == null ? null : parseDateLine(line);
+    final start = scheduledStart ?? (line == null ? null : parseDateLine(line));
     if (start == null) throw _unsupported;
     final id = start.tzid;
     if (start.kind == ICalDateKind.zoned && id != null) {
-      return _OccurrenceClock(
+      return OccurrenceClock._(
         start.kind,
         tzid: id,
         zone: source.resolveZone(id) ?? (throw _unsupported),
@@ -558,12 +547,12 @@ class _OccurrenceClock {
       if (name == null && DateTime.now().timeZoneOffset != Duration.zero) {
         throw _unsupported;
       }
-      return _OccurrenceClock(
+      return OccurrenceClock._(
         start.kind,
         zone: resolveCalendarZone(name ?? 'UTC') ?? (throw _unsupported),
       );
     }
-    return _OccurrenceClock(start.kind);
+    return OccurrenceClock._(start.kind);
   }
 
   final ICalDateKind kind;
@@ -577,6 +566,30 @@ class _OccurrenceClock {
 
   DateTime instant(DateTime fields) =>
       tryInstant(fields) ?? (throw _unsupported);
+
+  /// Generated local times in a gap are absent from the recurrence set
+  /// (RFC 5545 §3.3.10). Advance the cursor but keep the same COUNT until
+  /// there is a real start. Charge skipped candidates to the projection
+  /// limit too, so a large set of exclusions cannot multiply the work.
+  ({DateTime start, String rule})? next(
+    DateTime cursor,
+    String rule, {
+    void Function()? onGap,
+  }) {
+    for (var step = 0; step < _maxSteps; step++) {
+      final next = nextRecurrence(
+        start: cursor,
+        rule: rule,
+        dateOnly: isDate,
+        // Only a real start can be compared with a UTC UNTIL.
+        toUtc: tryInstant,
+      );
+      if (next == null || tryInstant(next.start) != null) return next;
+      onGap?.call();
+      cursor = next.start;
+    }
+    throw _unsupported;
+  }
 
   DateTime read(ICalContentLine? field, {String? value}) {
     final type = isDate ? 'DATE' : 'DATE-TIME';
@@ -617,7 +630,7 @@ Map<String, ICalContentLine> _fields(
   List<String> lines, {
   Set<DateTime>? excluded,
   Set<DateTime>? added,
-  _OccurrenceClock clock = _OccurrenceClock.date,
+  OccurrenceClock clock = OccurrenceClock.date,
   bool plainDatesOnly = false,
 }) {
   final fields = <String, ICalContentLine>{};

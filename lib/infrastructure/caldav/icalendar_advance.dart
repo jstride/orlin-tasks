@@ -1,4 +1,3 @@
-import 'package:orlin_tasks/features/tasks/domain/recurrence_step.dart';
 import 'package:orlin_tasks/features/tasks/domain/task.dart';
 import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_duration.dart';
@@ -35,36 +34,15 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
   final rule = schedule.rule;
   if (start == null || rule == null) throw _unsafe;
   final wall = parseCalendarFields(start.value) ?? (throw _unsafe);
-  final location = start.tzid == null ? null : source.resolveZone(start.tzid!);
-
-  DateTime instant(DateTime fields) {
-    switch (start.kind) {
-      case ICalDateKind.date:
-      case ICalDateKind.utc:
-        return fields;
-      case ICalDateKind.zoned:
-        if (location == null) throw _unsafe;
-        return calendarInstant(location, fields) ?? (throw _unsafe);
-      case ICalDateKind.floating:
-        final local = DateTime(
-          fields.year,
-          fields.month,
-          fields.day,
-          fields.hour,
-          fields.minute,
-          fields.second,
-        );
-        if (formatFloatingDateTime(local) != formatFloatingDateTime(fields)) {
-          throw _unsafe;
-        }
-        return local.toUtc();
-    }
-  }
-
-  final step = nextRecurrence(start: wall, rule: rule, toUtc: instant);
+  final clock = OccurrenceClock.forSeries(
+    source,
+    zoneName,
+    scheduledStart: start,
+  );
+  final step = clock.next(wall, rule);
   if (step == null) return null;
-  final nextStart = instant(step.start);
-  final delta = nextStart.difference(instant(wall));
+  final nextStart = clock.instant(step.start);
+  final delta = nextStart.difference(clock.instant(wall));
   final due = task.dueAt;
   if (delta <= Duration.zero ||
       (due == null && start.kind != ICalDateKind.date)) {
@@ -117,9 +95,11 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
         offset != null &&
         offset.days != 0) {
       final field = parseContentLine(schedule.due!)!;
-      if (offset.addToTimed(due, field, source) == task.reminderAt) {
-        nextReminder =
-            offset.addToTimed(nextDue, field, source) ?? (throw _unsafe);
+      DateTime? at(DateTime anchor) => clock.kind == ICalDateKind.floating
+          ? offset.addTo(anchor, zone: clock.zone)
+          : offset.addToTimed(anchor, field, source);
+      if (at(due) == task.reminderAt) {
+        nextReminder = at(nextDue) ?? (throw _unsafe);
       }
     }
   }

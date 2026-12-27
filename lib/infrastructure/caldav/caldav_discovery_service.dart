@@ -378,7 +378,7 @@ Task _parseTaskFromCalendarData({
 }) {
   final source = SourceCalendarParts.parse(calendarData);
   final properties = _parseTaskProperties(source);
-  final floatingZone = hasFloatingExceptions(source) ? localTimeZoneId : null;
+  final floatingZone = hasFloatingRepeat(source) ? localTimeZoneId : null;
   final uid = properties['UID']?.value;
   if (uid == null || uid.trim().isEmpty) {
     throw const FormatException('Expected a VTODO with a UID.');
@@ -1366,7 +1366,11 @@ class HttpCalDavDiscoveryService
           (body != stored &&
               (recovered
                   ? !equivalentMoveData(body, stored, uid: task.uid)
-                  : !retainsCalendarExtras(submitted, value))) ||
+                  : !retainsCalendarExtras(
+                      submitted,
+                      value,
+                      localTimeZoneId: _resolvedLocalTimeZoneId,
+                    ))) ||
           (task.pendingRepeatStart != null &&
               !sameUploadedSchedule(
                 submitted,
@@ -1755,7 +1759,7 @@ class HttpCalDavDiscoveryService
       schedule = CalendarSchedule.forTask(
         task,
         source,
-        deviceZone: _dueZoneFor(task),
+        deviceZone: _dueZoneFor(task, source),
       );
     } on FormatException {
       return const Failure(invalidTaskSchedule);
@@ -1992,12 +1996,15 @@ class HttpCalDavDiscoveryService
   /// follows daylight saving. The zone must be one the time-zone database knows;
   /// if the device's cannot be resolved, UTC is written instead (valid, but a
   /// repeat then holds a fixed UTC time).
-  tz.Location? _dueZoneFor(Task task) {
+  tz.Location? _dueZoneFor(Task task, SourceCalendarParts source) {
     if (task.dueAt == null || task.dueIsDateOnly) {
       return null;
     }
     final zoneId = _resolvedLocalTimeZoneId;
-    if (zoneId == null) {
+    // A UTC device writes Z on new tasks. A floating repeat still needs
+    // the configured clock to reconstruct its local DTSTART and DUE.
+    if (zoneId == null ||
+        (zoneId == 'UTC' || zoneId == 'Etc/UTC') && !hasFloatingRepeat(source)) {
       return null;
     }
     final zone = resolveCalendarZone(zoneId);
@@ -2010,13 +2017,9 @@ class HttpCalDavDiscoveryService
   /// The configured zone id, else the device's, worked out from its offsets.
   String? get _resolvedLocalTimeZoneId {
     final configured = _localTimeZoneId?.trim();
-    final id = configured == null || configured.isEmpty
+    return configured == null || configured.isEmpty
         ? detectDeviceTimeZoneId()
         : configured;
-    if (id == null || id == 'UTC' || id == 'Etc/UTC') {
-      return null;
-    }
-    return id;
   }
 
   AppError? _failureForResponse(

@@ -152,7 +152,7 @@ extension _AlarmWriter on HttpCalDavDiscoveryService {
     };
     final reminder = task.reminderAt;
     final localTimeZoneId = _resolvedLocalTimeZoneId;
-    final floatingZone = hasFloatingExceptions(source) ? localTimeZoneId : null;
+    final floatingZone = hasFloatingRepeat(source) ? localTimeZoneId : null;
     final previous = _parseCalDavReminderAt(
       original,
       source: source,

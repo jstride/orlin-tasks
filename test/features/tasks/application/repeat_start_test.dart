@@ -88,6 +88,8 @@ void main() {
     ('6S', 'FREQ=DAILY;BYMONTHDAY=-1'),
     ('6T', 'FREQ=WEEKLY;BYMONTH=1,3;BYDAY=MO,FR'),
     ('6U', 'FREQ=WEEKLY;BYDAY=SU,MO,FR;BYSETPOS=1,-1'),
+    ('6W', 'FREQ=DAILY;BYHOUR=9,17;BYMINUTE=30;BYSECOND=5'),
+    ('6X', 'FREQ=YEARLY;BYWEEKNO=+1,-1;BYDAY=MO'),
   ]) {
     test('Batch $batch keeps $rule as a custom repeat', () {
       expect(editableRepeatParts(rule), isNull);

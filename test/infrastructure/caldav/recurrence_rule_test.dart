@@ -135,7 +135,7 @@ void main() {
     ]) {
       expect(sameRuleParts(rule, change), isFalse, reason: change);
     }
-    for (final extra in ['BYWEEKNO=1', 'BYMONTHDAY=32', 'BYMONTH=0']) {
+    for (final extra in ['BYWEEKNO=0', 'BYMONTHDAY=32', 'BYMONTH=0']) {
       expect(
         sameRuleParts(
           'FREQ=YEARLY;BYDAY=MO,WE;$extra',
@@ -171,7 +171,7 @@ void main() {
     const other = 'FREQ=DAILY;BYMONTH=3,1;BYDAY=WE,MO;BYMONTHDAY=-1,+1';
     expect(sameRuleParts(rule, other), isTrue);
     expect(sameRuleParts(rule, other.replaceFirst('+1', '-1')), isFalse);
-    for (final extra in ['BYYEARDAY=1', 'BYHOUR=10', 'BYSETPOS=0']) {
+    for (final extra in ['BYYEARDAY=1', 'BYHOUR=24', 'BYSETPOS=0']) {
       expect(sameRuleParts('$rule;$extra', '$other;$extra'), isFalse);
     }
   });
@@ -202,6 +202,25 @@ void main() {
         isFalse,
       );
     }
+  });
+
+  test(
+    'Batch 6W compares reordered time lists without ignoring changed times',
+    () {
+      const rule = 'FREQ=DAILY;BYHOUR=2,5;BYMINUTE=1,30;BYSECOND=0,10';
+      const other = 'FREQ=DAILY;BYSECOND=10,0;BYMINUTE=30,1;BYHOUR=5,2';
+      expect(sameRuleParts(rule, other), isTrue);
+      expect(sameRuleParts(rule, other.replaceFirst('5,2', '5,3')), isFalse);
+      expect(sameRuleParts('$rule;BYSETPOS=1', '$other;BYSETPOS=1'), isFalse);
+    },
+  );
+
+  test('Batch 6X compares signed week numbers and weekday lists', () {
+    const rule = 'FREQ=YEARLY;BYWEEKNO=1,-2;WKST=SU;BYDAY=MO,TH';
+    const other = 'WKST=SU;FREQ=YEARLY;BYDAY=TH,MO;BYWEEKNO=-2,1';
+    expect(sameRuleParts(rule, other), isTrue);
+    expect(sameRuleParts(rule, other.replaceFirst('-2', '+2')), isFalse);
+    expect(sameRuleParts(rule, other.replaceFirst('SU', 'MO')), isFalse);
   });
 
   test('puts FREQ first and keeps unrelated parts in original order', () {

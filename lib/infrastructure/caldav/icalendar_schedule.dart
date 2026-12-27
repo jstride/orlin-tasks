@@ -81,7 +81,7 @@ class CalendarSchedule {
               deadline.minute,
               deadline.second,
             );
-      final floatingZone = hasFloatingExceptions(source) ? deviceZone : null;
+      final floatingZone = hasFloatingRepeat(source) ? deviceZone : null;
       final retained = _unchangedDue(
         sourceDue,
         instant,
@@ -427,13 +427,16 @@ DateTime _earlierStart(
   throw _invalid;
 }
 
-/// Use the same device clock as the occurrence projector when restoring
-/// floating masters, even if the host has changed zone since sync began.
-bool hasFloatingExceptions(SourceCalendarParts source) {
+/// Use the same device clock to read, advance and write floating series,
+/// even if the host has changed zone since sync began.
+bool hasFloatingRepeat(SourceCalendarParts source) {
   final start = source.dtstartLine;
   return start != null &&
       parseDateLine(start)?.kind == ICalDateKind.floating &&
-      hasOccurrenceReferences(source);
+      (source.properties.any(
+            (line) => parseContentLine(line)?.name == 'RRULE',
+          ) ||
+          hasOccurrenceReferences(source));
 }
 
 Iterable<ICalContentLine> _startAlarms(SourceCalendarParts source) => source

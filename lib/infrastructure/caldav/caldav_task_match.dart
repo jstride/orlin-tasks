@@ -7,6 +7,7 @@ import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 /// Whether a server copy already contains the user's entire pending update.
 /// This is deliberately separate from the strict in-flight edit comparison.
@@ -120,7 +121,8 @@ bool _matchesUpdate(
         )) {
       return false;
     }
-    return !checkExtras || _retainsExtras(original, source, draft);
+    return !checkExtras ||
+        _retainsExtras(original, source, draft, localTimeZoneId);
   } on FormatException {
     return false;
   }
@@ -129,10 +131,19 @@ bool _matchesUpdate(
 /// A server may accept a recovery but omit calendar data on every write,
 /// including the conditional update after "Keep my changes". Check fields
 /// outside the editor before accepting a normalised copy or closing a review.
-bool retainsCalendarExtras(Task original, Task server) {
+bool retainsCalendarExtras(
+  Task original,
+  Task server, {
+  String? localTimeZoneId,
+}) {
   if (original.sourceCalendarData == null) return true;
   try {
-    return _retainsExtras(_source(original), _source(server), original);
+    return _retainsExtras(
+      _source(original),
+      _source(server),
+      original,
+      localTimeZoneId,
+    );
   } on FormatException {
     return false;
   }
@@ -142,9 +153,21 @@ bool _retainsExtras(
   SourceCalendarParts before,
   SourceCalendarParts after,
   Task task,
+  String? localTimeZoneId,
 ) =>
-    _matchesRepeatMaster(before, after, task, restoring: false) &&
+    _matchesRepeatMaster(
+      before,
+      after,
+      task,
+      restoring: false,
+      localTimeZoneId: localTimeZoneId,
+    ) &&
     _retainsDetails(before, after, task);
+
+// Preserve a named master's own zone. Only a floating repeat uses the
+// device clock selected for this sync.
+tz.Location? _floatingZone(SourceCalendarParts source, String? id) =>
+    id != null && hasFloatingRepeat(source) ? resolveCalendarZone(id) : null;
 
 // A projected deadline can match even if the master shifted. For an
 // advance, _sameAdvance checks the master and new exclusions together.
@@ -153,6 +176,7 @@ bool _matchesRepeatMaster(
   SourceCalendarParts after,
   Task task, {
   required bool restoring,
+  String? localTimeZoneId,
 }) {
   if (task.pendingRepeatStart != null || task.recurrenceRule == null) {
     return true;
@@ -165,7 +189,8 @@ bool _matchesRepeatMaster(
         _single(before, 'RRULE') == null) {
       return true;
     }
-    final expected = CalendarSchedule.forTask(task, before, deviceZone: null);
+    final zone = _floatingZone(before, localTimeZoneId);
+    final expected = CalendarSchedule.forTask(task, before, deviceZone: zone);
     final start = _single(after, 'DTSTART');
     if (task.dueIsDateOnly) return _sameMasterDay(expected.start, start);
     if (start == null || !_validTimedAnchor(start)) return false;
@@ -177,7 +202,7 @@ bool _matchesRepeatMaster(
         !_equivalentTimedStart(expected, start)) {
       return false;
     }
-    final repaired = CalendarSchedule.forTask(task, after, deviceZone: null);
+    final repaired = CalendarSchedule.forTask(task, after, deviceZone: zone);
     return _sameDate(expected.start, repaired.start);
   }
   final rule = _single(after, 'RRULE');
@@ -431,7 +456,8 @@ bool _sameAdvance(
   }
   // A pending advance uses its original zone. A submitted object already
   // carries the exact time basis selected by the writer.
-  final expected = CalendarSchedule.forTask(master, original, deviceZone: null);
+  final zone = _floatingZone(original, localTimeZoneId);
+  final expected = CalendarSchedule.forTask(master, original, deviceZone: zone);
   final due = _single(actual, 'DUE');
   if (!_sameDate(expected.due, due)) return false;
   final start = _single(actual, 'DTSTART');
@@ -445,7 +471,7 @@ bool _sameAdvance(
         !_equivalentTimedStart(expected, start)) {
       return false;
     }
-    final repaired = CalendarSchedule.forTask(server, actual, deviceZone: null);
+    final repaired = CalendarSchedule.forTask(server, actual, deviceZone: zone);
     if (!_sameDate(expected.start, repaired.start)) return false;
     // Only a START alarm needs conversion. An existing END alarm must
     // still pass the offset checks below, even when no repair was needed.
@@ -473,8 +499,11 @@ bool _sameAdvance(
   }
   final offset = CalendarDuration.tryParse(trigger.rawValue);
   final field = parseContentLine(due)!;
-  if (offset == null ||
-      offset.addToTimed(draft.dueAt!, field, actual) != draft.reminderAt) {
+  DateTime? reminder(CalendarDuration offset, SourceCalendarParts source) =>
+      zone == null
+      ? offset.addToTimed(draft.dueAt!, field, source)
+      : offset.addTo(draft.dueAt!, zone: zone);
+  if (offset == null || reminder(offset, actual) != draft.reminderAt) {
     return false;
   }
   // A server can replace -P1D with -PT24H and still agree on this
@@ -484,8 +513,7 @@ bool _sameAdvance(
   final previous = prior == null ? null : parseContentLine(prior);
   if (previous?.parameter('RELATED')?.toUpperCase() == 'END') {
     final saved = CalendarDuration.tryParse(previous!.rawValue);
-    if (saved != null &&
-        saved.addToTimed(draft.dueAt!, field, original) == draft.reminderAt) {
+    if (saved != null && reminder(saved, original) == draft.reminderAt) {
       return saved.days == offset.days;
     }
   }

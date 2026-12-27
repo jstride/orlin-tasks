@@ -193,6 +193,92 @@ END:VTODO''',
     expect(wire.sourceCalendarData, master.sourceCalendarData);
   });
 
+  test('Batch 6W DATE exceptions ignore clock selectors but keep the rule', () {
+    final master = _series(
+      rule: 'FREQ=DAILY;BYHOUR=17,09;BYMINUTE=30;BYSECOND=05;COUNT=3',
+      extra:
+          'EXDATE;VALUE=DATE:20261216\n'
+          'RDATE;VALUE=DATE:20261217,20261219',
+    );
+    // The duplicate December 17 occurs once. December 19 is beyond COUNT.
+    final current = projectCalendarOccurrence(master);
+    expect(current.dueIsDateOnly, isTrue);
+    expect(current.dueAt, DateTime.utc(2026, 12, 18));
+    final next = advanceExcludedOccurrence(current)!;
+    expect(next.pendingRepeatStart, DateTime.utc(2026, 12, 18));
+    final added = advanceExcludedOccurrence(next)!;
+    expect(added.pendingRepeatStart, DateTime.utc(2026, 12, 19));
+    expect(added.dueAt, DateTime.utc(2026, 12, 20));
+    expect(advanceExcludedOccurrence(added), isNull);
+
+    final extra = <String>[];
+    final wire = calendarMasterForWrite(added, extraProperties: extra);
+    expect(extra, ['EXDATE;VALUE=DATE:20261217', 'EXDATE;VALUE=DATE:20261218']);
+    expect(wire.pendingRepeatStart, isNull);
+    expect(wire.dueAt, master.dueAt);
+    expect(wire.recurrenceRule, master.recurrenceRule);
+    expect(wire.sourceCalendarData, master.sourceCalendarData);
+  });
+
+  test('Batch 6W UTC exclusions distinguish starts within the same minute', () {
+    final master = _series(
+      timed: true,
+      rule: 'FREQ=DAILY;BYHOUR=23,8;BYMINUTE=59,0;BYSECOND=45,41;COUNT=6',
+      extra: 'EXDATE:20261216T235941Z,20261216T235945Z,20261217T080045Z',
+      trigger: 'TRIGGER;RELATED=END:-PT5M',
+      reminder: DateTime.utc(2026, 12, 17, 0, 5, 7),
+    );
+    // Two starts on December 16 and four on December 17 consume COUNT.
+    final current = projectCalendarOccurrence(master);
+    expect(current.dueAt, DateTime.utc(2026, 12, 17, 8, 11, 7));
+    expect(current.reminderAt, DateTime.utc(2026, 12, 17, 8, 6, 7));
+    final next = advanceExcludedOccurrence(current)!;
+    expect(next.pendingRepeatStart, DateTime.utc(2026, 12, 17, 8, 59, 41));
+    final last = advanceExcludedOccurrence(next)!;
+    expect(last.pendingRepeatStart, DateTime.utc(2026, 12, 17, 8, 59, 45));
+    expect(last.dueAt, DateTime.utc(2026, 12, 17, 9, 10, 11));
+    expect(last.reminderAt, DateTime.utc(2026, 12, 17, 9, 5, 11));
+    expect(advanceExcludedOccurrence(last), isNull);
+
+    final extra = <String>[];
+    final wire = calendarMasterForWrite(last, extraProperties: extra);
+    expect(extra, ['EXDATE:20261217T080041Z', 'EXDATE:20261217T085941Z']);
+    expect(wire.dueAt, master.dueAt);
+    expect(wire.reminderAt, master.reminderAt);
+    expect(wire.recurrenceRule, master.recurrenceRule);
+    expect(wire.sourceCalendarData, master.sourceCalendarData);
+  });
+
+  test('Batch 6X yearly week numbers keep exceptions across New Year', () {
+    final master = withDates(
+      _series(
+        rule: 'FREQ=YEARLY;BYWEEKNO=+1,-1;BYDAY=MO;COUNT=4',
+        before: _done,
+        extra:
+            'EXDATE;VALUE=DATE:20261228\n'
+            'RDATE;VALUE=DATE:20260701',
+      ),
+      '20251222',
+      '20251223',
+    );
+    // Week 1 of 2026 starts in December 2025. Its week 53 is excluded.
+    final current = projectCalendarOccurrence(master);
+    expect(current.dueAt, DateTime.utc(2025, 12, 30));
+    final added = advanceExcludedOccurrence(current)!;
+    expect(added.pendingRepeatStart, DateTime.utc(2026, 7, 1));
+    final last = advanceExcludedOccurrence(added)!;
+    expect(last.pendingRepeatStart, DateTime.utc(2027, 1, 4));
+    expect(last.dueAt, DateTime.utc(2027, 1, 5));
+    expect(advanceExcludedOccurrence(last), isNull);
+
+    final extra = <String>[];
+    final wire = calendarMasterForWrite(last, extraProperties: extra);
+    expect(extra, ['EXDATE;VALUE=DATE:20251229', 'EXDATE;VALUE=DATE:20260701']);
+    expect(wire.dueAt, master.dueAt);
+    expect(wire.recurrenceRule, master.recurrenceRule);
+    expect(wire.sourceCalendarData, master.sourceCalendarData);
+  });
+
   test('Batch 6P month filters keep the monthly interval after exclusions', () {
     final master = _series(
       rule: 'FREQ=MONTHLY;INTERVAL=2;BYMONTH=1,2,6,12;COUNT=4',
@@ -858,7 +944,8 @@ END:VTODO''';
             'RECURRENCE-ID;RANGE=THISANDFUTURE:',
           ),
         ),
-        _series(timed: true, rule: 'FREQ=DAILY;BYHOUR=23'),
+        _series(timed: true, rule: 'FREQ=DAILY;BYHOUR=22'),
+        _series(timed: true, rule: 'FREQ=DAILY;BYHOUR=24'),
         _series(timed: true, rule: 'FREQ=DAILY;UNTIL=20261217'),
         _series(timed: true, rule: 'FREQ=DAILY;UNTIL=20261217T235941'),
       ]) {
@@ -1198,7 +1285,7 @@ END:VTODO''';
         _series(extra: 'EXDATE;VALUE=DATE:20260230'),
         _series(extra: 'EXDATE:20261216T100000Z'),
         _series(extra: 'EXDATE;VALUE=DATE:20261216\nRDATE:20261217'),
-        _series(rule: 'FREQ=DAILY;BYHOUR=9'),
+        _series(rule: 'FREQ=YEARLY;BYWEEKNO=0;BYDAY=WE'),
         _series(after: _done.replaceFirst('UID:series', 'UID:other')),
         _series(
           after: _done.replaceFirst('STATUS:COMPLETED', 'STATUS:NEEDS-ACTION'),
