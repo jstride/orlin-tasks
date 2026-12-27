@@ -480,6 +480,124 @@ void main() {
     );
   });
 
+  group('Batch 6S daily calendar filters', () {
+    test('skip filtered days without resetting the original interval', () {
+      checkSeries('FREQ=DAILY;INTERVAL=2;BYMONTH=1,3', [
+        '20270131',
+        '20270302',
+        '20270304',
+      ]);
+      checkSeries('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=29', [
+        '20960229',
+        '21040229',
+      ]);
+    });
+
+    test('intersect plain weekdays and signed days without duplicates', () {
+      checkSeries('FREQ=DAILY;BYMONTHDAY=-1,31;BYDAY=SU,WE;BYSETPOS=1,-1', [
+        '20270131',
+        '20270228',
+        '20270331',
+      ]);
+    });
+  });
+
+  group('Batch 6T weekly month filters', () {
+    test('inherit the weekday and keep the fortnight across skipped weeks', () {
+      checkSeries('FREQ=WEEKLY;INTERVAL=2;BYMONTH=1,3', [
+        '20270125',
+        '20270308',
+        '20270322',
+      ]);
+    });
+
+    test('filter each date within the week across a year boundary', () {
+      checkSeries('FREQ=WEEKLY;BYDAY=MO,FR;BYMONTH=12;INTERVAL=2', [
+        '20261228',
+        '20271203',
+        '20271213',
+      ]);
+    });
+  });
+
+  group('Batch 6U weekly positions', () {
+    test('select from the full week after month filtering', () {
+      checkSeries(
+        'FREQ=WEEKLY;WKST=SU;INTERVAL=2;BYDAY=SU,MO,FR;BYMONTH=2;BYSETPOS=1',
+        ['20270201', '20270214', '20270228'],
+      );
+      checkSeries('FREQ=WEEKLY;BYMONTH=3;BYDAY=MO,FR;BYSETPOS=-1', [
+        '20270326',
+        '20270329',
+        '20280303',
+      ]);
+    });
+
+    test(
+      'use each matching date once and keep earlier days in the ranking',
+      () {
+        checkSeries('FREQ=WEEKLY;WKST=SU;BYDAY=FR,SU,MO,MO;BYSETPOS=2,-2,-1', [
+          '20270125',
+          '20270129',
+          '20270201',
+          '20270205',
+        ]);
+        checkSeries('FREQ=WEEKLY;BYDAY=TH;BYSETPOS=1', [
+          '20261217',
+          '20261224',
+        ]);
+      },
+    );
+
+    test('respect an inclusive end across skipped weeks', () {
+      const rule =
+          'FREQ=WEEKLY;BYMONTH=1,3;BYDAY=MO,FR;BYSETPOS=1;UNTIL=20270301';
+      final next = nextRecurrence(
+        start: DateTime.utc(2027, 1, 25),
+        rule: rule,
+      )!;
+      expect(next.start, DateTime.utc(2027, 3, 1));
+      expect(nextRecurrence(start: next.start, rule: rule), isNull);
+    });
+
+    test('reject invalid selectors or a mismatched start even at COUNT=1', () {
+      for (final parts in [
+        'DAILY;BYMONTH=1,3',
+        'DAILY;BYMONTHDAY=16,-1',
+        'DAILY;BYMONTHDAY=0,17',
+        'DAILY;BYYEARDAY=351',
+        'DAILY;BYDAY=3TH',
+        'DAILY;BYDAY=TH;BYSETPOS=2',
+        'WEEKLY;BYMONTH=13,12',
+        'WEEKLY;BYDAY=MO,TH;BYSETPOS=1',
+        'WEEKLY;BYDAY=1TH',
+        'WEEKLY;BYMONTHDAY=17',
+        'WEEKLY;BYYEARDAY=351',
+        'WEEKLY;BYSETPOS=1',
+      ]) {
+        expect(
+          () => nextRecurrence(start: thursday, rule: 'FREQ=$parts;COUNT=1'),
+          throwsFormatException,
+          reason: parts,
+        );
+      }
+    });
+
+    test('reject starts outside the calendar even in the same week', () {
+      for (final rule in [
+        'FREQ=WEEKLY;BYDAY=FR,SU;BYSETPOS=1,-1',
+        'FREQ=WEEKLY;INTERVAL=2147483647;BYMONTH=12',
+        'FREQ=DAILY;BYMONTHDAY=-1',
+      ]) {
+        expect(
+          () => nextRecurrence(start: DateTime.utc(9999, 12, 31), rule: rule),
+          throwsFormatException,
+          reason: rule,
+        );
+      }
+    });
+  });
+
   test('leap years preserve the clock and skip the 2100 exception', () {
     final next = nextRecurrence(
       start: DateTime.utc(2096, 2, 29, 13, 24, 45),
@@ -535,7 +653,7 @@ void main() {
       'FREQ=WEEKLY;BYMONTHDAY=17,18',
       'FREQ=MONTHLY;BYSETPOS=1',
       'FREQ=MONTHLY;BYDAY=TH;BYSETPOS=0',
-      'FREQ=WEEKLY;BYDAY=TH;BYSETPOS=1',
+      'FREQ=WEEKLY;BYDAY=TH;BYSETPOS=2',
       'FREQ=YEARLY;BYDAY=3TH',
       'FREQ=MONTHLY;BYMONTHDAY=-1',
       'FREQ=YEARLY;BYSETPOS=1',

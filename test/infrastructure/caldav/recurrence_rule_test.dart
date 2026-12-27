@@ -64,10 +64,6 @@ void main() {
         isFalse,
       );
     }
-    expect(
-      sameRuleParts('FREQ=WEEKLY;BYDAY=WE,MO', 'FREQ=WEEKLY;BYDAY=MO,WE'),
-      isFalse,
-    );
   });
 
   test('Batch 6O compares valid monthly day lists without losing signs', () {
@@ -166,6 +162,44 @@ void main() {
         sameRuleParts('${prefix}1,60,$invalid', '${prefix}60,1,$invalid'),
         isFalse,
         reason: invalid,
+      );
+    }
+  });
+
+  test('Batch 6S compares daily date filters without losing signs', () {
+    const rule = 'FREQ=DAILY;BYMONTHDAY=+1,-1;BYMONTH=1,3;BYDAY=MO,WE';
+    const other = 'FREQ=DAILY;BYMONTH=3,1;BYDAY=WE,MO;BYMONTHDAY=-1,+1';
+    expect(sameRuleParts(rule, other), isTrue);
+    expect(sameRuleParts(rule, other.replaceFirst('+1', '-1')), isFalse);
+    for (final extra in ['BYYEARDAY=1', 'BYHOUR=10', 'BYSETPOS=0']) {
+      expect(sameRuleParts('$rule;$extra', '$other;$extra'), isFalse);
+    }
+  });
+
+  test('Batch 6T accepts only equivalent weekly weekday and month lists', () {
+    expect(
+      sameRuleParts('FREQ=WEEKLY;BYDAY=WE,MO', 'FREQ=WEEKLY;BYDAY=MO,WE'),
+      isTrue,
+    );
+    const rule = 'FREQ=WEEKLY;BYDAY=MO,MO,FR;BYMONTH=1,3';
+    const other = 'FREQ=WEEKLY;BYMONTH=3,1;BYDAY=MO,FR,MO';
+    expect(sameRuleParts(rule, other), isTrue);
+    expect(sameRuleParts(rule, other.replaceFirst('MO', 'FR')), isFalse);
+    for (final extra in ['WKST=XX', 'BYWEEKNO=2', 'BYMONTHDAY=31']) {
+      expect(sameRuleParts('$rule;$extra', '$other;$extra'), isFalse);
+    }
+  });
+
+  test('Batch 6U compares weekly positions and keeps the week start', () {
+    const rule = 'FREQ=WEEKLY;WKST=SU;BYDAY=SU,MO,FR;BYSETPOS=1,-1';
+    const other = 'WKST=SU;BYSETPOS=-1,1;FREQ=WEEKLY;BYDAY=MO,FR,SU';
+    expect(sameRuleParts(rule, other), isTrue);
+    expect(sameRuleParts(rule, other.replaceFirst('SU', 'MO')), isFalse);
+    expect(sameRuleParts(rule, other.replaceFirst('-1', '-2')), isFalse);
+    for (final freq in ['DAILY', 'WEEKLY', 'HOURLY']) {
+      expect(
+        sameRuleParts('FREQ=$freq;BYDAY=1MO,FR', 'FREQ=$freq;BYDAY=FR,1MO'),
+        isFalse,
       );
     }
   });

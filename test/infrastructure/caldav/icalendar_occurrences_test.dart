@@ -96,6 +96,103 @@ END:VTODO''',
     );
   }
 
+  Task withDates(Task series, String start, String due) {
+    return series.copyWith(
+      dueAt: parseCalendarFields(
+        series.dueIsDateOnly ? due : '${due}T001007Z',
+      )!,
+      dueIsDateOnly: series.dueIsDateOnly,
+      sourceTodoIndex: series.sourceTodoIndex,
+      sourceCalendarData: series.sourceCalendarData!
+          .replaceAll('20261216', start)
+          .replaceAll('20261217', due),
+    );
+  }
+
+  test('Batch 6S daily filters allow an extra date in a skipped month', () {
+    final master = withDates(
+      _series(
+        rule: 'FREQ=DAILY;BYMONTH=1,3;BYMONTHDAY=1,-1;COUNT=4',
+        before: _done,
+        extra:
+            'EXDATE;VALUE=DATE:20270301\n'
+            'RDATE;VALUE=DATE:20270131,20270214',
+      ),
+      '20270101',
+      '20270102',
+    );
+    // January 31 occurs once. February 14 does not use up COUNT.
+    final current = projectCalendarOccurrence(master);
+    expect(current.dueAt, DateTime.utc(2027, 2, 1));
+    final added = advanceExcludedOccurrence(current)!;
+    expect(added.pendingRepeatStart, DateTime.utc(2027, 2, 14));
+    expect(added.dueAt, DateTime.utc(2027, 2, 15));
+    final last = advanceExcludedOccurrence(added)!;
+    expect(last.pendingRepeatStart, DateTime.utc(2027, 3, 31));
+    expect(last.dueAt, DateTime.utc(2027, 4, 1));
+    expect(advanceExcludedOccurrence(last), isNull);
+
+    final extra = <String>[];
+    final wire = calendarMasterForWrite(last, extraProperties: extra);
+    expect(extra, ['EXDATE;VALUE=DATE:20270131', 'EXDATE;VALUE=DATE:20270214']);
+    expect(wire.pendingRepeatStart, isNull);
+    expect(wire.dueAt, master.dueAt);
+    expect(wire.recurrenceRule, master.recurrenceRule);
+    expect(wire.sourceCalendarData, master.sourceCalendarData);
+  });
+
+  test('Batch 6T weekly month filters count excluded UTC starts', () {
+    final master = withDates(
+      _series(
+        timed: true,
+        rule: 'FREQ=WEEKLY;BYMONTH=1,3;BYDAY=MO,FR;COUNT=4',
+        extra: 'EXDATE:20270125T235941Z,20270301T235941Z',
+      ),
+      '20270125',
+      '20270126',
+    );
+    // Both Mondays use COUNT, leaving just the two Fridays.
+    final current = projectCalendarOccurrence(master);
+    expect(current.dueAt, DateTime.utc(2027, 1, 30, 0, 10, 7));
+    final last = advanceExcludedOccurrence(current)!;
+    expect(last.pendingRepeatStart, DateTime.utc(2027, 3, 5, 23, 59, 41));
+    expect(last.dueAt, DateTime.utc(2027, 3, 6, 0, 10, 7));
+    expect(advanceExcludedOccurrence(last), isNull);
+
+    final extra = <String>[];
+    final wire = calendarMasterForWrite(last, extraProperties: extra);
+    expect(extra, ['EXDATE:20270129T235941Z']);
+    expect(wire.dueAt, master.dueAt);
+    expect(wire.recurrenceRule, master.recurrenceRule);
+    expect(wire.sourceCalendarData, master.sourceCalendarData);
+  });
+
+  test('Batch 6U weekly positions are selected before exclusions', () {
+    final master = withDates(
+      _series(
+        rule: 'FREQ=WEEKLY;WKST=SU;BYDAY=SU,MO,FR;BYSETPOS=1,-1;COUNT=4',
+        before: _done,
+        extra: 'EXDATE;VALUE=DATE:20270207',
+      ),
+      '20270131',
+      '20270201',
+    );
+    // Neither the completed Sunday nor the excluded Sunday promotes Monday.
+    final current = projectCalendarOccurrence(master);
+    expect(current.dueAt, DateTime.utc(2027, 2, 6));
+    final last = advanceExcludedOccurrence(current)!;
+    expect(last.pendingRepeatStart, DateTime.utc(2027, 2, 12));
+    expect(last.dueAt, DateTime.utc(2027, 2, 13));
+    expect(advanceExcludedOccurrence(last), isNull);
+
+    final extra = <String>[];
+    final wire = calendarMasterForWrite(last, extraProperties: extra);
+    expect(extra, ['EXDATE;VALUE=DATE:20270205']);
+    expect(wire.dueAt, master.dueAt);
+    expect(wire.recurrenceRule, master.recurrenceRule);
+    expect(wire.sourceCalendarData, master.sourceCalendarData);
+  });
+
   test('Batch 6P month filters keep the monthly interval after exclusions', () {
     final master = _series(
       rule: 'FREQ=MONTHLY;INTERVAL=2;BYMONTH=1,2,6,12;COUNT=4',

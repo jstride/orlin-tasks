@@ -30,14 +30,27 @@ const _weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
   final count = countText == null ? null : _positive(countText);
   final until = parts.remove('UNTIL');
   final weekStart = _weekday(parts.remove('WKST') ?? 'MO');
-  if (count != null && until != null) throw _unsupported;
+  if (frequency == null || (count != null && until != null)) throw _unsupported;
+  final selectors = _CalendarSelectors.parse(parts, frequency: frequency);
 
   final DateTime next;
-  if (frequency == 'MONTHLY' || frequency == 'YEARLY') {
-    final selectors = _CalendarSelectors.parse(
-      parts,
-      yearly: frequency == 'YEARLY',
+  if (frequency == 'DAILY') {
+    if (!selectors.matchesDay(start)) throw _unsupported;
+    if (count == 1) return null;
+    next = selectors.nextDay(start, interval);
+  } else if (frequency == 'WEEKLY') {
+    final first = start.subtract(
+      Duration(days: (start.weekday - weekStart) % 7),
     );
+    final current = selectors.datesInWeek(first, start.weekday);
+    final index = current.indexOf(start);
+    if (index < 0) throw _unsupported;
+    if (count == 1) return null;
+    next = index + 1 < current.length
+        ? current[index + 1]
+        : selectors.nextWeek(first, start.weekday, interval);
+    if (next.year > 9999) throw _unsupported;
+  } else {
     final current = selectors.datesIn(start.year, start.month, start.day);
     final index = current.indexOf((start.month, start.day));
     // Moving an out-of-pattern DTSTART could change the meaning of the series.
@@ -51,17 +64,6 @@ const _weekdays = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
     } else {
       next = selectors.nextPeriod(start, interval);
     }
-  } else {
-    final days = parts.remove('BYDAY')?.split(',').map(_weekday).toSet();
-    if (parts.isNotEmpty ||
-        (frequency != 'DAILY' && frequency != 'WEEKLY') ||
-        (days != null && !days.contains(start.weekday))) {
-      throw _unsupported;
-    }
-    if (count == 1) return null;
-    next = frequency == 'DAILY'
-        ? _daily(start, interval, days)
-        : _weekly(start, interval, days ?? {start.weekday}, weekStart);
   }
   if (until != null) {
     final limit = _until(until);
@@ -121,34 +123,16 @@ DateTime _addDays(DateTime start, int days) {
   return result;
 }
 
-DateTime _daily(DateTime start, int interval, Set<int>? days) {
-  // The weekday repeats within seven steps, even with an interval.
-  for (var step = 1; step <= 7; step++) {
-    final day = _addDays(start, interval * step);
-    if (days == null || days.contains(day.weekday)) return day;
-  }
-  throw _unsupported;
-}
-
-DateTime _weekly(DateTime start, int interval, Set<int> days, int weekStart) {
-  final current = (start.weekday - weekStart) % 7;
-  var delta = interval * 7;
-  for (final weekday in days) {
-    final offset = (weekday - weekStart) % 7;
-    final distance = offset - current + (offset <= current ? interval * 7 : 0);
-    if (distance < delta) delta = distance;
-  }
-  return _addDays(start, delta);
-}
-
 /// Check selector syntax before accepting a reordered list from a server.
 /// Matching the actual DTSTART is a separate check in [nextRecurrence].
 bool validCalendarSelectors(
   Map<String, String> selectors, {
-  required bool yearly,
+  required String frequency,
+  String? weekStart,
 }) {
   try {
-    _CalendarSelectors.parse(selectors, yearly: yearly);
+    if (weekStart != null) _weekday(weekStart.toUpperCase());
+    _CalendarSelectors.parse(selectors, frequency: frequency);
     return true;
   } on FormatException {
     return false;
@@ -176,7 +160,7 @@ class _CalendarSelectors {
 
   factory _CalendarSelectors.parse(
     Map<String, String> parts, {
-    required bool yearly,
+    required String frequency,
   }) {
     const supported = {
       'BYMONTH',
@@ -185,7 +169,11 @@ class _CalendarSelectors {
       'BYDAY',
       'BYSETPOS',
     };
-    if (!parts.keys.every(supported.contains) ||
+    final yearly = frequency == 'YEARLY';
+    final shortPeriod = frequency == 'DAILY' || frequency == 'WEEKLY';
+    if ((!shortPeriod && frequency != 'MONTHLY' && !yearly) ||
+        !parts.keys.every(supported.contains) ||
+        (frequency == 'WEEKLY' && parts.containsKey('BYMONTHDAY')) ||
         (!yearly && parts.containsKey('BYYEARDAY')) ||
         (parts.length == 1 && parts.containsKey('BYSETPOS'))) {
       throw _unsupported;
@@ -199,7 +187,8 @@ class _CalendarSelectors {
       final match = pattern.firstMatch(token);
       if (match == null) throw _unsupported;
       final ordinal = match[1] == null ? null : int.parse(match[1]!);
-      if (ordinal != null && (ordinal == 0 || ordinal.abs() > ordinalLimit)) {
+      if (ordinal != null &&
+          (shortPeriod || ordinal == 0 || ordinal.abs() > ordinalLimit)) {
         throw _unsupported;
       }
       weekdays.add((_weekday(match[2]!), ordinal));
@@ -229,6 +218,56 @@ class _CalendarSelectors {
 
   static bool _includes(Set<int>? days, int day, int length) =>
       days == null || days.contains(day) || days.contains(day - length - 1);
+
+  // With no clock expansion a daily interval has at most one candidate.
+  bool matchesDay(DateTime date) =>
+      (months == null || months!.contains(date.month)) &&
+      (weekdays.isEmpty || weekdays.contains((date.weekday, null))) &&
+      (monthDays == null ||
+          _includes(
+            monthDays,
+            date.day,
+            DateTime.utc(date.year, date.month + 1, 0).day,
+          )) &&
+      _includes(positions, 1, 1);
+
+  // A full 400-year Gregorian cycle repeats both dates and weekdays.
+  static const _cycleDays = 146097;
+
+  DateTime nextDay(DateTime start, int interval) {
+    final limit = months == null && monthDays == null ? 7 : _cycleDays;
+    for (var step = 1; step <= limit; step++) {
+      final day = _addDays(start, interval * step);
+      if (matchesDay(day)) return day;
+    }
+    throw _unsupported;
+  }
+
+  // Include the entire WKST week, even across a month or year boundary.
+  // The month filter applies to each date before taking positions.
+  List<DateTime> datesInWeek(DateTime first, int startWeekday) {
+    final matches = <DateTime>[];
+    for (var offset = 0; offset < 7; offset++) {
+      final weekday = (first.weekday - 1 + offset) % 7 + 1;
+      if (weekdays.isEmpty
+          ? weekday != startWeekday
+          : !weekdays.contains((weekday, null))) {
+        continue;
+      }
+      final date = first.add(Duration(days: offset));
+      if (months == null || months!.contains(date.month)) matches.add(date);
+    }
+    return _byPosition(matches);
+  }
+
+  DateTime nextWeek(DateTime first, int startWeekday, int interval) {
+    for (var step = 1; step <= _cycleDays ~/ 7; step++) {
+      final week = _addDays(first, interval * step * 7);
+      final next = datesInWeek(week, startWeekday).firstOrNull;
+      if (next != null) return next;
+    }
+    throw _unsupported;
+  }
 
   List<(int, int)> datesIn(int year, int startMonth, int startDay) {
     final matches = <(int, int)>[];
@@ -266,6 +305,10 @@ class _CalendarSelectors {
         }
       }
     }
+    return _byPosition(matches);
+  }
+
+  List<T> _byPosition<T>(List<T> matches) {
     if (positions == null) return matches;
     return [
       for (final (index, date) in matches.indexed)

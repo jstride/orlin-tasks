@@ -1117,6 +1117,18 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   the local start time across daylight saving changes. The deadline moves
   by the same elapsed interval and a due-relative reminder keeps its offset.
   See [RFC 5545 §3.8.5.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3).
+- **Apply daily and weekly filters to scheduled starts.** Daily rules
+  intersect `BYMONTH`, signed `BYMONTHDAY` and unnumbered `BYDAY` on
+  each date reached by `INTERVAL`. There is at most one candidate per
+  day. Weekly rules use `WKST` (Monday by default) and either the
+  selected weekdays or the weekday of `DTSTART`. Filter each date by
+  month before applying `BYSETPOS` to the whole week, even when it
+  spans two months or years. Take any later match in this week before
+  advancing by the specified number of weeks. Skipped dates and empty
+  weeks leave `COUNT` unchanged. Bound the search by the number of
+  days or weeks in a 400-year Gregorian cycle. Reject unsupported
+  combinations and starts outside the pattern before advancing.
+  See [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10).
 - **Complete monthly and yearly rules without rewriting the pattern.**
   For `FREQ=MONTHLY`, `BYMONTH` filters the months reached by `INTERVAL`.
   Scan at most 31 days per matching month. Plain weekdays
@@ -1144,7 +1156,7 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   exactly.
   See [RFC 5545 §3.3.10](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.10).
 - **Verify the returned series after edits.** Accept reordered values
-  in supported monthly and yearly selector lists. Keep the original
+  in supported daily, weekly, monthly and yearly selector lists. Keep the original
   tokens, signs and duplicate counts. Compare other rule parts exactly.
   For a repeating task with a deadline and an existing start, verify
   the returned start against the writer's expected schedule even when

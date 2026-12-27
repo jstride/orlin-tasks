@@ -702,6 +702,46 @@ void main() {
     );
   });
 
+  const dailyWeeklyFixture = 'phase6stu-repeats.ics';
+  group('Batch 6S daily month and month day filters', () {
+    checkCalendarSeries(
+      batch: '6s',
+      id: 'h18',
+      frequency: 'DAILY',
+      fixtureFile: dailyWeeklyFixture,
+      selector: 'BYMONTH=1,3;BYMONTHDAY=1,-1',
+      reordered: 'BYMONTHDAY=-1,1;BYMONTH=3,1',
+      competingSelector: 'BYMONTH=1,4;BYMONTHDAY=1,-1',
+      starts: ['20270101', '20270131', '20270301', '20270331'],
+    );
+  });
+
+  group('Batch 6T weekly weekdays in selected months', () {
+    checkCalendarSeries(
+      batch: '6t',
+      id: 'h19',
+      frequency: 'WEEKLY',
+      fixtureFile: dailyWeeklyFixture,
+      selector: 'BYMONTH=1,3;BYDAY=MO,FR',
+      reordered: 'BYDAY=FR,MO;BYMONTH=3,1',
+      competingSelector: 'BYMONTH=1,3;BYDAY=TU,FR',
+      starts: ['20270125', '20270129', '20270301', '20270305'],
+    );
+  });
+
+  group('Batch 6U weekly first and last positions', () {
+    checkCalendarSeries(
+      batch: '6u',
+      id: 'h20',
+      frequency: 'WEEKLY',
+      fixtureFile: dailyWeeklyFixture,
+      selector: 'WKST=SU;BYDAY=SU,MO,FR;BYSETPOS=1,-1',
+      reordered: 'BYSETPOS=-1,1;BYDAY=FR,MO,SU;WKST=SU',
+      competingSelector: 'WKST=SU;BYDAY=SU,MO,FR;BYSETPOS=2,-1',
+      starts: ['20270131', '20270205', '20270207', '20270212'],
+    );
+  });
+
   group('Batch 6M monthly weekdays', () {
     Future<_AccountFixture> importMonthly(
       String selector, {

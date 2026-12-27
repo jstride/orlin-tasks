@@ -450,14 +450,12 @@ bool sameRuleParts(String? left, String? right) {
   final a = _ruleParts(left);
   final b = _ruleParts(right);
   if (a == null || b == null || a.length != b.length) return false;
-  final frequency = a['FREQ']!.toUpperCase();
   var reordered = false;
   for (final entry in a.entries) {
     final other = b[entry.key];
     if (entry.value == other) continue;
     if (other == null ||
         left.length > 256 ||
-        (frequency != 'FREQ=MONTHLY' && frequency != 'FREQ=YEARLY') ||
         !entry.key.startsWith('BY') ||
         !_sameListValues(entry.value, other)) {
       return false;
@@ -465,11 +463,15 @@ bool sameRuleParts(String? left, String? right) {
     reordered = true;
   }
   if (!reordered) return true;
-  return validCalendarSelectors({
-    for (final entry in a.entries)
-      if (entry.key.startsWith('BY'))
-        entry.key: entry.value.substring(entry.key.length + 1),
-  }, yearly: frequency == 'FREQ=YEARLY');
+  return validCalendarSelectors(
+    {
+      for (final entry in a.entries)
+        if (entry.key.startsWith('BY'))
+          entry.key: entry.value.substring(entry.key.length + 1),
+    },
+    frequency: a['FREQ']!.substring(5).toUpperCase(),
+    weekStart: a['WKST']?.substring(5),
+  );
 }
 
 // Ignore only order. Preserve spelling, signs and duplicate values.
