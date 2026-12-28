@@ -464,6 +464,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       reminder triggers and task details returned after an edit.
       [Batches 6AH to 6AJ](#batches-6ah-to-6aj) check alarm details,
       explicit starts and the time basis of recurring deadlines.
+      [Batches 6AN and 6AO](#batches-6an-and-6ao) check a repeat whose
+      start and deadline use different time zones.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -2036,6 +2038,70 @@ Use a disposable task list and import [the H36–H37 fixture](../test/fixtures/c
   The Betterbird export contained one H37 with `STATUS:COMPLETED`, `PERCENT-COMPLETE:100`, a completion timestamp and the original rule. The All view still labelled the series as repeating.
 - [ ] Sync twice and restart Orlin. Verify the results in both clients, with no duplicates or pending changes. Compare exports before and after if the clients disagree.
 - [ ] For 6AK, check a timed reminder against the system clock and zone label in Perth and a daylight-saving zone. Restore the original system zone after testing.
+
+### Batches 6AN and 6AO
+
+- [x] **6AN** Keep the start and deadline in their own zones through
+      [offline completions](../test/infrastructure/caldav/icalendar_schedule_preservation_test.dart).
+      Calculate a day before the deadline in its zone. Reject a new
+      deadline that would decode to the wrong occurrence of a repeated hour.
+- [x] **6AO** Check [both zones and the alarm](../test/infrastructure/caldav/caldav_etag_test.dart)
+      on a verification GET and a fresh REPORT after HTTP 412, even when the first
+      displayed times match. Check [each zone definition](../test/infrastructure/caldav/caldav_schedule_match_test.dart)
+      independently when another client advances the same series.
+
+**Local checks · 28 December 2026.** The focused tests below passed.
+Orlin also read the H38–H39 fixture through a local test server. H38 kept
+both zones and the alarm details after upload. Orlin blocked H39's next
+deadline before saving it.
+
+```powershell
+flutter test --no-pub `
+  test/infrastructure/caldav/icalendar_schedule_preservation_test.dart `
+  test/infrastructure/caldav/caldav_etag_test.dart `
+  test/infrastructure/caldav/caldav_schedule_match_test.dart `
+  --name 'Batch 6A[NO]'
+```
+
+#### Live check for H38–H39
+
+- [x] **Betterbird exports · 29 December 2026.** Compared by UID, H38
+      retained its identity and advanced from `COUNT=3` to `COUNT=2`. On
+      3 October 2027 it starts at 16:00 Perth and is due at 20:00 Sydney
+      (17:00 Perth). The alarm kept `TRIGGER;RELATED=END:-P1D`, `REPEAT:2`,
+      `DURATION:PT5M` and its custom details. One separate completed copy
+      was due on 2 October at 17:00 Perth. H39 remained unchanged at
+      `COUNT=2` with no completed copy.
+
+The exports confirm the saved schedules. Actual notification delivery,
+the offline restart, the warning and the local sync queue require direct
+observation.
+
+Import [caldav_6an_6ao.ics](../test/fixtures/caldav_6an_6ao.ics) once into
+an empty Betterbird test list. Set Windows to Perth and Orlin to **System**
+time. All dates below are in 2027. Only the last column uses Sydney time.
+
+| Task | Start | Due | First reminder | Sydney deadline in the active VTODO |
+| --- | --- | --- | --- | --- |
+| H38 before completion | 2 Oct 16:00 | 2 Oct 17:00 | 1 Oct 17:00 | 2 Oct 19:00 |
+| H38 after one completion | 3 Oct 16:00 | 3 Oct 17:00 | 2 Oct 18:00 | 3 Oct 20:00 |
+| H39 throughout | 2 Apr 23:30 | 3 Apr 00:30 | 3 Apr 00:15 | 3 Apr 03:30 |
+
+- [ ] **Sync both clients** and export the list. Check that both tasks
+      still use `Australia/Perth` for `DTSTART` and `Australia/Sydney`
+      for `DUE`. If the import changed a field, record it and leave that
+      part of the check open.
+- [ ] **Offline in Orlin**, complete H38 once. Sydney's clock moves
+      forward on 3 October, so the reminder is 23 hours before the new
+      deadline. Try completing H39 once. Its next deadline would be the
+      second 02:30 in Sydney on 4 April. Expect a warning and no change
+      to H39. Restart offline and check the table again.
+- [ ] **Reconnect**, sync twice, refresh Betterbird and export again.
+      Expect one active H38 with the original UID, both original zones,
+      `RRULE:FREQ=DAILY;COUNT=2`, `TRIGGER;RELATED=END:-P1D`, `REPEAT:2`,
+      `DURATION:PT5M` and `X-ORLIN-TEST:H38`. Its one completed copy
+      should have its own UID and no alarm or repeat. Expect one unchanged
+      H39, no H39 history and no conflicts or pending changes.
 
 ## Done
 

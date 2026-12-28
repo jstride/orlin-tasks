@@ -154,6 +154,7 @@ void main() {
     List<String> schedule, {
     List<String> zone = const [],
     String trigger = 'TRIGGER;RELATED=END:-PT15M',
+    List<String> alarmDetails = const [],
   }) {
     remote.addTask(
       objectName: 'series.ics',
@@ -171,6 +172,7 @@ void main() {
         'ACTION:DISPLAY',
         'DESCRIPTION:Reminder',
         trigger,
+        ...alarmDetails,
         'END:VALARM',
         'END:VTODO',
         'END:VCALENDAR',
@@ -178,6 +180,106 @@ void main() {
     );
     return load();
   }
+
+  group('Batch 6AN separate start and deadline zones', () {
+    const perth = 'Australia/Perth';
+    const trigger = 'TRIGGER;RELATED=END:-P1D';
+    const details = ['REPEAT:2', 'DURATION:PT5M', 'X-ALARM:Keep'];
+
+    for (final day in [4, 5]) {
+      test('offline advance to $day October preserves both zones', () async {
+        final task = await seed(
+          [
+            'DTSTART;TZID=$perth:20261003T160000',
+            'DUE;TZID=Australia/Sydney:20261003T190000',
+            'RRULE:FREQ=DAILY;COUNT=3',
+          ],
+          zone: sydney,
+          trigger: trigger,
+          alarmDetails: details,
+        );
+        Task advance(Task task) =>
+            advanceCalendarTask(task, localTimeZoneId: perth)!;
+        // The task lasts one hour. Sydney's clock moves ahead on 4 October,
+        // so the reminder one local day before that deadline is 23 hours early.
+        final second = advance(task);
+        expect(second.reminderAt, DateTime.utc(2026, 10, 3, 10));
+        final pending = (day == 4 ? second : advance(second)).copyWith(
+          syncStatus: TaskSyncStatus.pendingUpdate,
+        );
+        expect(pending.pendingRepeatStart, DateTime.utc(2026, 10, day, 8));
+        expect(pending.dueAt, DateTime.utc(2026, 10, day, 9));
+        if (day == 5) {
+          expect(pending.reminderAt, DateTime.utc(2026, 10, 4, 9));
+          expect(advanceCalendarTask(pending, localTimeZoneId: perth), isNull);
+        }
+        server.normalizeUpload = (body) => body.replaceFirst(
+          'VERSION:2.0\r\n',
+          'VERSION:2.0\r\nX-WR-CALNAME:Test\r\n',
+        );
+        final result = await save(pending);
+        final body = server.requests.singleWhere((r) => r.method == 'PUT').body;
+        expect(body, contains('DTSTART;TZID=$perth:2026100${day}T160000'));
+        final due = 'DUE;TZID=Australia/Sydney:2026100${day}T200000';
+        expect(body, contains(due));
+        expect(body, contains('RRULE:FREQ=DAILY;COUNT=${6 - day}'));
+        expect(
+          body,
+          contains(['DESCRIPTION:Reminder', trigger, ...details].join('\r\n')),
+        );
+        expect(result, isA<Success<Task>>());
+        final stored = await load();
+        expect(stored.reminderAt, pending.reminderAt);
+        expect(stored.dueAt, pending.dueAt);
+        expect(
+          serverHasTaskUpdate(stored, pending, localTimeZoneId: perth),
+          isTrue,
+        );
+        final changed = stored.copyWith(
+          sourceCalendarData: stored.sourceCalendarData!.replaceFirst(
+            due,
+            'DUE;TZID=$perth:2026100${day}T170000',
+          ),
+          sourceTodoIndex: stored.sourceTodoIndex,
+        );
+        expect(
+          serverHasTaskUpdate(changed, pending, localTimeZoneId: perth),
+          isFalse,
+        );
+      });
+    }
+
+    test('reject the second pass through a repeated deadline hour', () async {
+      final task = await seed([
+        'DTSTART;TZID=$perth:20260403T233000',
+        'DUE;TZID=Australia/Sydney:20260404T033000',
+        'RRULE:FREQ=DAILY;COUNT=2',
+      ], zone: sydney);
+      // On 5 April the next deadline is 16:30Z on 4 April, the second
+      // 02:30 in Sydney. A local timestamp would select the first 02:30.
+      expect(
+        () => advanceCalendarTask(task, localTimeZoneId: perth),
+        throwsFormatException,
+      );
+    });
+
+    test('a fold in the start zone need not affect the deadline', () async {
+      final task = await seed([
+        'DTSTART;TZID=Australia/Sydney:20260404T013000',
+        'DUE;TZID=$perth:20260404T003000',
+        'RRULE:FREQ=DAILY;COUNT=2',
+      ], zone: sydney);
+      // This deadline is also the second 02:30 in Sydney, but is
+      // unambiguous in its own zone. Keep the two-hour elapsed span.
+      final next = advanceCalendarTask(task, localTimeZoneId: perth)!;
+      expect(next.pendingRepeatStart, DateTime.utc(2026, 4, 4, 14, 30));
+      expect(next.dueAt, DateTime.utc(2026, 4, 4, 16, 30));
+      expect(await save(next), isA<Success<Task>>());
+      final body = remote.objects.values.single.calendarData;
+      expect(body, contains('DTSTART;TZID=Australia/Sydney:20260405T013000'));
+      expect(body, contains('DUE;TZID=$perth:20260405T003000'));
+    });
+  });
 
   const allDay = [
     'DTSTART;X-SOURCE=client;VALUE=DATE:20261004',

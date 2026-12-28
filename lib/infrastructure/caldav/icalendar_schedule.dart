@@ -91,29 +91,42 @@ class CalendarSchedule {
         floatingZone,
       );
       final pending = task.pendingRepeatStart;
-      final zone = retained == null
-          ? _dueZone(
-              instant,
-              task.dueIsDateOnly,
-              pending != null && prior?.tzid != null ? null : deviceZone,
-              prior,
-              source,
-            )
-          : retained.tzid == null
+      // A completion moves both instants, but each keeps its own calendar.
+      // In particular, a nominal day before DUE follows the deadline's zone.
+      final movingStartId = pending == null || task.dueIsDateOnly
           ? null
-          : source.resolveZone(retained.tzid!);
-      final zoneId = retained?.tzid ?? zone?.name;
-      if (zone != null) zones[zoneId!] = zone;
+          : prior?.tzid;
+      final String? dueId;
+      if (movingStartId != null) {
+        dueId = sourceDue?.parameter('TZID') ?? movingStartId;
+      } else if (retained != null) {
+        dueId = retained.tzid;
+      } else {
+        dueId = _dueZone(
+          instant,
+          task.dueIsDateOnly,
+          deviceZone,
+          prior,
+          source,
+        )?.name;
+      }
+      final startId = movingStartId ?? dueId;
+      for (final id in {dueId, startId}.nonNulls) {
+        zones[id] = source.resolveZone(id) ?? (throw _invalid);
+      }
+      final startZone = zones[startId];
       final floating =
           !task.dueIsDateOnly &&
           (retained?.kind ?? prior?.kind) == ICalDateKind.floating;
       final clock = floating ? _localClock(instant, floatingZone) : instant;
       String property(String name, DateTime value) {
         if (task.dueIsDateOnly) return '$name;VALUE=DATE:${_day(value)}';
-        if (zone != null) {
-          final wall = wallClockIn(zone, value);
-          if (calendarInstant(zone, wall) != value) throw _invalid;
-          return '$name;TZID=${encodeICalendarParameter(zoneId!)}:${formatFloatingDateTime(wall)}';
+        final zoneId = name == 'DUE' ? dueId : startId;
+        if (zoneId != null) {
+          final location = zones[zoneId]!;
+          final wall = wallClockIn(location, value);
+          if (calendarInstant(location, wall) != value) throw _invalid;
+          return '$name;TZID=${encodeICalendarParameter(zoneId)}:${formatFloatingDateTime(wall)}';
         }
         return '$name:${formatFloatingDateTime(value)}${floating ? '' : 'Z'}';
       }
@@ -139,7 +152,7 @@ class CalendarSchedule {
         if (_excludesStart(_readDate(start), parts, null)) {
           start = property(
             'DTSTART',
-            _earlierStart(clock, task.dueIsDateOnly, zone, parts),
+            _earlierStart(clock, task.dueIsDateOnly, startZone, parts),
           );
         }
       } else if (prior == null
@@ -159,7 +172,12 @@ class CalendarSchedule {
                   parts,
                   sourceDue == null ? null : sourceRule,
                 )) {
-        final first = _earlierStart(clock, task.dueIsDateOnly, zone, parts);
+        final first = _earlierStart(
+          clock,
+          task.dueIsDateOnly,
+          startZone,
+          parts,
+        );
         start = property('DTSTART', first);
       }
     }

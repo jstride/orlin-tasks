@@ -1001,6 +1001,8 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   across daylight saving. The writer retains supplied zone definitions and
   adds missing known definitions for both the start and deadline. Existing
   UTC and floating starts keep their corresponding deadline forms.
+  A timed repeat can have different named zones for its start and deadline.
+  Keep both identifiers and resolve each field against its own definition.
 - **Resolve a time zone within its calendar.** A matching `VTIMEZONE` takes
   precedence even when its ID names a known city. Each resource has its own
   [resolver](../lib/infrastructure/caldav/icalendar_observances.dart).
@@ -1019,14 +1021,16 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   mapping, including the corresponding daylight name. A rename keeps the
   incoming identifier when supplying a missing definition. See
   [database maintenance](DEVELOPMENT.md#time-zone-data).
-- **Use the same clock throughout a series.** On import a repeated time
+- **Keep each field's clock throughout a series.** On import a repeated time
   means the first occurrence and a missing time uses the preceding offset
   ([RFC 5545 §3.3.5](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.5)).
   New values must round-trip. Repeat end dates use the start's zone.
   Imported day and week alarm offsets follow the anchor's calendar across
   clock changes, so a day before 09:00 can differ from 24 hours before it.
-  A concurrent advance may omit a generated definition only when the
-  original matches the named zone's generated component in full.
+  A verification GET must retain the submitted zone definitions. On a
+  concurrent advance, check each zone separately. Accept a missing
+  definition only if the start or deadline uses that zone and the original
+  definition matches Orlin's generated component in full.
   Reminders can also replace this baseline with the last historical clock
   change. For a timed advance without exceptions, Orlin accepts that
   replacement only if both definitions have a single STANDARD transition
@@ -1140,7 +1144,13 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   rules include daily, weekly with selected weekdays, monthly and
   yearly repeats. Invalid calendar dates are skipped. A named zone keeps
   the local start time across daylight saving changes. The deadline moves
-  by the same elapsed interval and a due-relative reminder keeps its offset.
+  by the same elapsed interval. For a simple repeat, write each new date
+  in its original zone, including on a second completion while offline.
+  Calculate an imported `RELATED=END` day offset in the deadline's zone.
+  A one-day reminder can therefore precede the deadline by 23 or 25 hours
+  even if the start's zone has no clock change. If the new deadline falls
+  in the second pass through a repeated hour, its local value would decode
+  to the first pass. Stop before saving either the series or its history.
   See [RFC 5545 §3.8.5.3](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.8.5.3).
 - **Apply daily and weekly filters to scheduled starts.** Daily rules
   intersect `BYMONTH`, signed `BYMONTHDAY` and unnumbered `BYDAY` on
@@ -1293,10 +1303,12 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   its identity. Independent edits stay available for review. A pending
   change on the destination itself prevents replacement.
 - **Verify the next occurrence.** After a conditional update fails or a PUT
-  returns no strong ETag, check the expected start, deadline, time zone,
-  exclusions and overrides for an advanced series. A relative reminder
-  must still repeat at the same offset. If the server schedule differs, retain
-  both versions for review.
+  returns no strong ETag, check the expected start and deadline, their
+  individual time zones, exclusions and overrides for an advanced series.
+  A relative reminder must keep its anchor and offset. Replacing a day
+  with 23 elapsed hours can match the first alert and shift subsequent
+  alerts. If the server schedule differs, retain both versions for review.
+  See [Batches 6AN and 6AO](../TODO/CALDAV-COMPLIANCE.md#batches-6an-and-6ao).
   If another client sets the start equal to the deadline, accept the
   equivalent one-second correction only on the same calendar day in the
   same time zone. A rule with an inclusive `UNTIL` needs review because

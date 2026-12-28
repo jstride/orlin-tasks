@@ -95,8 +95,9 @@ void main() {
     late String stored;
     respond = (request) {
       if (request.method == 'PUT') {
+        if (requests.length > 1) return http.Response('', 412);
         stored = request.body.replaceFirst(sent, returned);
-        return http.Response('', requests.length == 1 ? 204 : 412);
+        return http.Response('', 204);
       }
       if (request.method == 'GET') {
         return http.Response.bytes(
@@ -131,9 +132,51 @@ void main() {
     expect((stale as Failure<Task>).error.code, AppErrorCode.syncConflict);
     final remote = ((await load()) as Success<List<Task>>).value.single;
     expect(requests.map((r) => r.method), ['PUT', 'GET', 'PUT', 'REPORT']);
+    expect(remote.dueAt, pending.dueAt);
     expect(remote.reminderAt, pending.reminderAt);
     expect(serverHasTaskUpdate(remote, pending), matches);
   }
+
+  group('Batch 6AO separate zones on an advance, GET and retry', () {
+    const start = 'DTSTART;TZID=Australia/Perth:20261004T160000';
+    const due = 'DUE;TZID=Australia/Sydney:20261004T200000';
+    const alarm = 'TRIGGER;RELATED=END:-P1D';
+    // Across the Sydney clock change this alarm fires 23 hours before
+    // the deadline. Neither the start nor the duration has moved in Perth.
+    final pending = edit.copyWith(
+      pendingRepeatStart: DateTime.utc(2026, 10, 4, 8),
+      dueAt: DateTime.utc(2026, 10, 4, 9),
+      reminderAt: DateTime.utc(2026, 10, 3, 10),
+      recurrenceRule: 'FREQ=DAILY;COUNT=2',
+      sourceTodoIndex: 0,
+      sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+        'END:VTODO',
+        'DTSTART;TZID=Australia/Perth:20261003T160000\r\n'
+            'DUE;TZID=Australia/Sydney:20261003T190000\r\n'
+            'RRULE:FREQ=DAILY;COUNT=3\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n'
+            'DESCRIPTION:Alert\r\n$alarm\r\nEND:VALARM\r\nEND:VTODO',
+      ),
+    );
+
+    for (final (sent, returned, matches) in [
+      (start, 'DTSTART;TZID=Asia/Singapore:20261004T160000', false),
+      (due, 'DUE;TZID=Australia/Melbourne:20261004T200000', false),
+      (alarm, 'TRIGGER;RELATED=END:-PT23H', false),
+      (alarm, 'TRIGGER;RELATED=START:-PT22H', false),
+      (alarm, 'TRIGGER;VALUE=DATE-TIME:20261003T100000Z', false),
+      (
+        start,
+        'DTSTART;VALUE=DATE-TIME;TZID=Australia/Perth:20261004T160000',
+        true,
+      ),
+      (due, 'DUE;VALUE=DATE-TIME;TZID=Australia/Sydney:20261004T200000', true),
+      (alarm, 'TRIGGER;VALUE=DURATION;RELATED=END:-P1D', true),
+    ]) {
+      test('same instants with $returned', () async {
+        await checkStoredCopy(pending, sent, returned, matches: matches);
+      });
+    }
+  });
 
   group('Batch 6AL task progress on GET and REPORT', () {
     const progress = 'PERCENT-COMPLETE;X-CLIENT=desk:45';

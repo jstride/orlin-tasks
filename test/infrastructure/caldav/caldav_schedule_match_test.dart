@@ -58,6 +58,52 @@ void main() {
     sourceTodoIndex: 0,
   );
 
+  group('Batch 6AO independent zone definitions on concurrent advance', () {
+    const sydney = 'Australia/Sydney';
+    const initial =
+        'DTSTART;TZID=$perth:20270101T160000\r\n'
+        'DUE;TZID=$sydney:20270101T200000';
+    const advanced =
+        'DTSTART;TZID=$perth:20270102T160000\r\n'
+        'DUE;TZID=$sydney:20270102T200000';
+    final draft = edit(initial, repeating: true).copyWith(
+      pendingRepeatStart: DateTime.utc(2027, 1, 2, 8),
+      dueAt: DateTime.utc(2027, 1, 2, 9),
+    );
+    final saved = stored(
+      draft,
+      initial,
+      advanced,
+    ).copyWith(clearPendingRepeatStart: true);
+
+    for (final id in [perth, sydney, 'Asia/Singapore']) {
+      test('only a generated zone used by an anchor may be omitted ($id)', () {
+        final generated = generatedZone(id);
+        for (final custom in [false, true]) {
+          final zone = custom
+              ? generated.replaceFirst(
+                  'END:VTIMEZONE',
+                  'X-KEEP:yes\r\nEND:VTIMEZONE',
+                )
+              : generated;
+          final pending = draft.copyWith(
+            sourceCalendarData: draft.sourceCalendarData!.replaceFirst(
+              'BEGIN:VTODO',
+              '$zone\r\nBEGIN:VTODO',
+            ),
+          );
+          expect(
+            serverHasTaskUpdate(saved, pending),
+            !custom && (id == perth || id == sydney),
+          );
+          // A verification GET must still retain the submitted definition.
+          final sent = stored(saved, 'BEGIN:VTODO', '$zone\r\nBEGIN:VTODO');
+          expect(retainsCalendarExtras(sent, saved), isFalse);
+        }
+      });
+    }
+  });
+
   group('Batch 6AI explicit starts with deadlines', () {
     for (final (first, last) in [(start, due), (day, deadline)]) {
       test('only a missing $first can be restored from the draft', () {

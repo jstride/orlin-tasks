@@ -809,15 +809,18 @@ bool _canReplaceAdvanceZone(
   final advance = task.pendingRepeatStart;
   final start = after.dtstartLine;
   final id = zone.tzid;
-  if (advance == null || start == null || parseDateLine(start)?.tzid != id) {
-    return false;
-  }
-  if (!after.timezones.any((other) => other.tzid == id)) {
-    return isGeneratedCalendarZone(id, zone.lines);
-  }
+  if (advance == null || start == null) return false;
   final due = _single(after, 'DUE');
-  if (due == null ||
-      parseDateLine(due)?.tzid != id ||
+  final usedByStart = parseDateLine(start)?.tzid == id;
+  final usedByDue = due != null && parseDateLine(due)?.tzid == id;
+  if (!after.timezones.any((other) => other.tzid == id)) {
+    // Either anchor can rely on its own named zone if the definition
+    // was generated. A replacement baseline must still cover both.
+    return (usedByStart || usedByDue) &&
+        isGeneratedCalendarZone(id, zone.lines);
+  }
+  if (!usedByStart ||
+      !usedByDue ||
       hasOccurrenceReferences(before) ||
       hasOccurrenceReferences(after)) {
     return false;
