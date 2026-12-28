@@ -135,6 +135,80 @@ void main() {
     expect(serverHasTaskUpdate(remote, pending), matches);
   }
 
+  group('Batch 6AL task progress on GET and REPORT', () {
+    const progress = 'PERCENT-COMPLETE;X-CLIENT=desk:45';
+    final pending = edit.copyWith(
+      title: 'Renamed',
+      status: TaskStatus.inProcess,
+      sourceTodoIndex: 0,
+      sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+        'END:VTODO',
+        'STATUS:IN-PROCESS\r\n$progress\r\nEND:VTODO',
+      ),
+    );
+
+    for (final (label, returned, matches) in [
+      ('missing', '', false),
+      ('reset', 'PERCENT-COMPLETE;X-CLIENT=desk:0', false),
+      ('lost parameter', 'PERCENT-COMPLETE:45', false),
+      ('ambiguous', '$progress\r\nPERCENT-COMPLETE:50', false),
+      ('equivalent', 'percent-complete;VALUE=INTEGER;X-CLIENT=desk:045', true),
+    ]) {
+      test('a rename verifies partial progress ($label)', () async {
+        await checkStoredCopy(
+          pending,
+          '$progress\r\n',
+          returned.isEmpty ? '' : '$returned\r\n',
+          matches: matches,
+        );
+      });
+    }
+
+    test('an exhausted series keeps its unfinished master progress', () async {
+      const rule = 'FREQ=DAILY;COUNT=1';
+      final exhausted = pending.copyWith(
+        status: TaskStatus.completed,
+        dueAt: DateTime.utc(2027, 1, 2),
+        dueIsDateOnly: true,
+        recurrenceRule: rule,
+        sourceTodoIndex: 0,
+        sourceCalendarData: pending.sourceCalendarData!.replaceFirst(
+          'END:VTODO',
+          'DTSTART;VALUE=DATE:20270101\r\nDUE;VALUE=DATE:20270102\r\n'
+              'RRULE:$rule\r\nEXDATE;VALUE=DATE:20270101\r\nEND:VTODO',
+        ),
+      );
+      await checkStoredCopy(
+        exhausted,
+        progress,
+        'PERCENT-COMPLETE;X-CLIENT=desk:100',
+        matches: false,
+      );
+    });
+
+    for (final completing in [true, false]) {
+      final percent = completing ? '100' : '0';
+      test('changing completion writes $percent percent', () async {
+        final change = pending.copyWith(
+          status: completing ? TaskStatus.completed : TaskStatus.needsAction,
+          completedAt: completing ? pending.updatedAt : null,
+          sourceTodoIndex: 0,
+          sourceCalendarData: completing
+              ? pending.sourceCalendarData
+              : pending.sourceCalendarData!
+                    .replaceFirst('STATUS:IN-PROCESS', 'STATUS:COMPLETED')
+                    .replaceFirst('desk:45', 'desk:100'),
+        );
+        await checkStoredCopy(
+          change,
+          'PERCENT-COMPLETE;X-CLIENT=desk:$percent',
+          'PERCENT-COMPLETE;VALUE=INTEGER;X-CLIENT=desk:$percent',
+          matches: true,
+        );
+      });
+    }
+  });
+
   group('Batch 6AJ recurring deadlines on GET and REPORT', () {
     const due = 'DUE:20270101T090000Z';
     final pending = edit.copyWith(

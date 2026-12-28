@@ -2021,6 +2021,22 @@ the updated build. Use disposable tasks.
       The [published DELETE handler](https://github.com/forwardemail/forwardemail.net/blob/972c0bb9076e018c0c42bb2e7cc460493ea51634/caldav-server.js#L4275-L4361)
       appears to ignore If-Match. Keep concurrent deletion tests on a disposable account.
 
+### Batches 6AK–6AM
+
+- [x] **6AK** Check candidate time zones against the device clock on both sides of transitions. Leave ambiguous names unresolved when the offsets disagree.
+- [x] **6AL** Check that a title edit preserves partial progress and that an unexpected change in progress cannot silently pass write verification.
+- [x] **6AM** Stop recurrence searches at the inclusive end of the rule. Apply positional selection to the whole interval before checking the selected start against the end date.
+
+#### Live check for H36–H37
+
+Use a disposable task list and import [the H36–H37 fixture](../test/fixtures/caldav_6al_6am.ics) once in Betterbird. Sync both clients and check the original tasks before going offline.
+
+- [x] H36 starts at 40% in progress. Rename it in Orlin while offline. After reconnecting and syncing, check the new title and 40% in Betterbird.
+- [x] H37 starts on 31 January 2027 and is due 1 February. Complete it once in Orlin while offline. Its next monthly start would be 28 February, past the 15 February cutoff. Expect one completed task and no active successor.
+  The Betterbird export contained one H37 with `STATUS:COMPLETED`, `PERCENT-COMPLETE:100`, a completion timestamp and the original rule. The All view still labelled the series as repeating.
+- [ ] Sync twice and restart Orlin. Verify the results in both clients, with no duplicates or pending changes. Compare exports before and after if the clients disagree.
+- [ ] For 6AK, check a timed reminder against the system clock and zone label in Perth and a daylight-saving zone. Restore the original system zone after testing.
+
 ## Done
 
 Earlier write-side review, retained as implementation history. The open

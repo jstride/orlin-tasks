@@ -17,6 +17,8 @@ current checklist live in `TODO/TODO.md`; earlier checklists are archived in
 
 ## CalDAV compliance
 
+See [batches 6AK–6AM](TODO/CALDAV-COMPLIANCE.md#batches-6ak6am) for device zone checks, partial progress and the final occurrence of a repeat.
+
 - [ ] Work through the [CalDAV compliance checklist](TODO/CALDAV-COMPLIANCE.md).
       Phase 1 and Batches 2A–2E, 3A–3C and 4A–4F passed local checks.
       Phase 4 covers safe retries, server errors, authentication, calendar

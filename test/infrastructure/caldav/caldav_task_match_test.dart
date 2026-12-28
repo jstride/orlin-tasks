@@ -394,6 +394,51 @@ void main() {
     });
   });
 
+  test('Batch 6AL restore losses without overwriting server progress', () {
+    Task progress(Task task, String? percent) => task.copyWith(
+      status: TaskStatus.inProcess,
+      clearCompletedAt: true,
+      sourceTodoIndex: 0,
+      sourceCalendarData: data.replaceFirst(
+        'END:VTODO',
+        [
+          'STATUS:IN-PROCESS',
+          if (percent != null) 'PERCENT-COMPLETE:$percent',
+          'END:VTODO',
+        ].join('\r\n'),
+      ),
+    );
+    final pending = progress(draft, '45');
+    final missing = progress(server, null);
+    expect(serverHasTaskUpdate(missing, pending), isFalse);
+    expect(restoresDraftCalendar(missing, pending), isTrue);
+    for (final percent in ['0', '50', '45\r\nPERCENT-COMPLETE:50']) {
+      final changed = progress(server, percent);
+      expect(serverHasTaskUpdate(changed, pending), isFalse);
+      expect(restoresDraftCalendar(changed, pending), isFalse);
+    }
+
+    // A completion intentionally replaces 45 with 100. That change must
+    // not block recovery of an attachment lost in the same write.
+    final finishing = draft.copyWith(
+      sourceTodoIndex: 0,
+      sourceCalendarData: pending.sourceCalendarData!.replaceFirst(
+        'END:VTODO',
+        'ATTACH:https://example.test/file\r\nEND:VTODO',
+      ),
+    );
+    for (final percent in ['100', '45', '50']) {
+      final saved = server.copyWith(
+        sourceTodoIndex: 0,
+        sourceCalendarData: data.replaceFirst(
+          'END:VTODO',
+          'STATUS:COMPLETED\r\nPERCENT-COMPLETE:$percent\r\nEND:VTODO',
+        ),
+      );
+      expect(restoresDraftCalendar(saved, finishing), percent == '100');
+    }
+  });
+
   group('Batch 6AG standard task metadata', () {
     Task withDetails(Task task, List<String> lines) => task.copyWith(
       sourceCalendarData: data.replaceFirst(

@@ -38,6 +38,8 @@ const _clockParts = {'BYHOUR', 'BYMINUTE', 'BYSECOND'};
   if (frequency == null || (count != null && until != null)) throw _unsupported;
   if (dateOnly) parts.removeWhere((key, _) => _clockParts.contains(key));
   final selectors = _CalendarSelectors.parse(parts, frequency: frequency);
+  final limit = until == null ? null : _until(until);
+  final zonedLimit = until != null && until.endsWith('Z') && toUtc != null;
 
   final next = selectors.next(
     start,
@@ -45,13 +47,15 @@ const _clockParts = {'BYHOUR', 'BYMINUTE', 'BYSECOND'};
     interval,
     weekStart,
     last: count == 1,
+    // Local starts can fall a calendar day ahead of a UTC limit. Bound
+    // the period search conservatively, then compare the exact instant.
+    latestWall: zonedLimit ? limit!.add(const Duration(days: 1)) : limit,
     toUtc: dateOnly ? null : toUtc,
   );
   if (next == null) return null;
   if (next.year > 9999) throw _unsupported;
-  if (until != null) {
-    final limit = _until(until);
-    final value = until.endsWith('Z') && toUtc != null ? toUtc(next) : next;
+  if (limit != null) {
+    final value = zonedLimit ? toUtc(next) : next;
     if (value != null) {
       if (!value.isUtc) throw _unsupported;
       if (value.isAfter(limit)) return null;
@@ -298,6 +302,7 @@ class _CalendarSelectors {
     int interval,
     int weekStart, {
     required bool last,
+    DateTime? latestWall,
     DateTime? Function(DateTime wall)? toUtc,
   }) {
     // A missing local time can change the selected positions, even in an
@@ -317,21 +322,43 @@ class _CalendarSelectors {
       _ => 400,
     };
 
+    final offset = (start.weekday - weekStart) % 7;
+    // The fourth day determines the week year, even across New Year.
+    int weekYear(DateTime date) =>
+        date.add(Duration(days: 3 - (date.weekday - weekStart) % 7)).year;
+
+    // Only skip whole periods beyond UNTIL. Truncating the final period
+    // before BYSETPOS could change which starts its positions select.
+    int periodsUntil(DateTime end) {
+      if (yearly) {
+        return weekNumbers == null
+            ? end.year - start.year
+            : weekYear(end) - weekYear(start);
+      }
+      if (frequency == 'MONTHLY') {
+        return (end.year - start.year) * 12 + end.month - start.month;
+      }
+      final midnight = DateTime.utc(start.year, start.month, start.day);
+      final days = end.difference(midnight).inDays;
+      return frequency == 'DAILY' ? days : (days + offset) ~/ 7;
+    }
+
+    final lastStep = latestWall == null
+        ? null
+        : periodsUntil(latestWall) ~/ interval;
+
     List<DateTime> datesForStep(int step) {
       final distance = interval * step;
       if (frequency == 'DAILY') {
         final day = _addDays(start, distance);
         return matchesDay(day) ? [day] : const [];
       }
-      final offset = (start.weekday - weekStart) % 7;
       if (frequency == 'WEEKLY') {
         final first = start.subtract(Duration(days: offset));
         return datesInWeek(_addDays(first, distance * 7), start.weekday);
       }
       if (weekNumbers != null) {
-        // The fourth day determines the week year, even across New Year.
-        final year = start.add(Duration(days: 3 - offset)).year;
-        return datesInWeekYear(start, year + distance, weekStart);
+        return datesInWeekYear(start, weekYear(start) + distance, weekStart);
       }
       final month = start.month - 1 + distance * (yearly ? 12 : 1);
       final year = start.year + month ~/ 12;
@@ -349,6 +376,7 @@ class _CalendarSelectors {
       );
       if (last) return null;
       if (result != null) return result;
+      if (lastStep != null && step >= lastStep) return null;
     }
     throw _unsupported;
   }

@@ -150,6 +150,54 @@ void main() {
   });
 
   group('inferTimeZoneId', () {
+    group('Batch 6AK same-day clock changes', () {
+      test('an ambiguous name keeps Havana hours across both changes', () {
+        // Havana and New York agree at noon throughout the sample window.
+        // Between their clock changes even the offset differs.
+        final zone = infer('America/Havana', zoneName: 'GMT-05:00');
+        expect(zone, 'America/Havana');
+        final offset = deviceIn(zone!);
+        expect(offset(DateTime.utc(2027, 3, 14, 6)), const Duration(hours: -4));
+        expect(
+          offset(DateTime.utc(2027, 11, 7, 5, 30)),
+          const Duration(hours: -5),
+        );
+      });
+
+      test('a Windows key must match the hour the device changes', () {
+        for (final (id, staleKey) in [
+          ('America/New_York', 'Cuba Standard Time'),
+          ('America/Havana', 'Eastern Standard Time'),
+        ]) {
+          expect(
+            inferTimeZoneId(
+              now: now,
+              windowsKey: staleKey,
+              zoneName: id,
+              offsetAt: deviceIn(id),
+            ),
+            id,
+          );
+        }
+      });
+
+      test('a clock changing between the known rules stays unmatched', () {
+        final newYork = deviceIn('America/New_York');
+        final start = DateTime.utc(2027, 3, 14, 6);
+        final end = DateTime.utc(2027, 3, 14, 7);
+        expect(
+          inferTimeZoneId(
+            now: now,
+            zoneName: 'America/New_York',
+            offsetAt: (time) => !time.isBefore(start) && time.isBefore(end)
+                ? const Duration(hours: -4)
+                : newYork(time),
+          ),
+          isNull,
+        );
+      });
+    });
+
     test('recognises matching historical IANA names from the full data', () {
       expect(
         infer('Australia/Perth', zoneName: 'Australia/West'),

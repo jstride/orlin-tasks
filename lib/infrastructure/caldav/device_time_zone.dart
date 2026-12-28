@@ -79,16 +79,41 @@ String? inferTimeZoneId({
   String? windowsKey,
 }) {
   ensureTimeZonesInitialized();
-  final samples = _sampleInstants(now);
+  final firstYear = now.toUtc().year - 1;
+  final endYear = firstYear + 5;
+  final samples = [
+    now.toUtc(),
+    for (var year = firstYear; year < endYear; year++)
+      for (var month = 1; month <= 12; month++)
+        for (final day in const [1, 12, 24]) DateTime.utc(year, month, day, 12),
+  ];
   final deviceOffsets = [for (final instant in samples) offsetAt(instant)];
   if (deviceOffsets.every((offset) => offset == Duration.zero)) {
     return null;
   }
 
+  // Havana and New York change on the same dates but at different hours.
+  // Reuse the device readings for zones that share transition instants.
+  final start = DateTime.utc(firstYear).millisecondsSinceEpoch;
+  final end = DateTime.utc(endYear).millisecondsSinceEpoch;
+  final transitionOffsets = <int, Duration>{};
+  Duration deviceOffset(int ms) => transitionOffsets[ms] ??= offsetAt(
+    DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true),
+  );
+
   bool matchesDevice(tz.Location location) {
     for (var i = 0; i < samples.length; i++) {
       final zone = location.timeZone(samples[i].millisecondsSinceEpoch);
       if (zone.offset != deviceOffsets[i]) return false;
+    }
+    for (final at in location.transitionAt.reversed) {
+      if (at < start) break;
+      if (at >= end) continue;
+      final before = at - Duration.millisecondsPerSecond;
+      if (location.timeZone(before).offset != deviceOffset(before) ||
+          location.timeZone(at).offset != deviceOffset(at)) {
+        return false;
+      }
     }
     return true;
   }
@@ -145,17 +170,6 @@ String? inferTimeZoneId({
 }
 
 final _numericZone = RegExp(r'^(?:GMT|UTC)([+-]\d{1,2})(?::?00)?$');
-
-/// Three instants a month (1st, 12th, 24th) from a year before [now] to three
-/// years after, so the daylight saving dates of different regions tell apart.
-List<DateTime> _sampleInstants(DateTime now) {
-  final start = now.toUtc().year - 1;
-  return [
-    for (var year = start; year <= start + 4; year++)
-      for (var month = 1; month <= 12; month++)
-        for (final day in const [1, 12, 24]) DateTime.utc(year, month, day, 12),
-  ];
-}
 
 const _regionPrefixes = [
   'Africa/',

@@ -6,6 +6,7 @@ import 'package:orlin_tasks/infrastructure/caldav/icalendar_duration.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_occurrences.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_schedule.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_task_status.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_timezone.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -92,7 +93,13 @@ bool serverDroppedCalendarDetails(Task server, Task draft) {
         }
       }
     }
-    return _retainsDetails(after, before, server, generatedZones: added);
+    return _retainsDetails(
+      after,
+      before,
+      server,
+      generatedZones: added,
+      restoringDraft: draft,
+    );
   } on FormatException {
     return false;
   }
@@ -506,6 +513,7 @@ bool _retainsDetails(
   Task task, {
   String? localTimeZoneId,
   Set<String> generatedZones = const {},
+  Task? restoringDraft,
   bool matchedAdvance = false,
 }) {
   Iterable<String> details(SourceCalendarParts source) sync* {
@@ -518,11 +526,20 @@ bool _retainsDetails(
         yield 'VCALENDAR/$line';
       }
     }
+    ICalContentLine? progress;
+    var completed = false;
     for (final line in source.properties) {
       final field = parseContentLine(line);
       if (field == null) continue;
       final name = field.name;
-      if (name == 'EXDATE' || name == 'RDATE') {
+      if (name == 'STATUS') {
+        completed = calendarTaskStatus(field.value) == TaskStatus.completed;
+      } else if (name == 'PERCENT-COMPLETE') {
+        if (progress != null) {
+          throw const FormatException('Ambiguous progress.');
+        }
+        progress = field;
+      } else if (name == 'EXDATE' || name == 'RDATE') {
         yield* _recurrenceDates(field);
       } else if (_metadataTypes[name] case final type?) {
         yield* _metadataValues(field, type);
@@ -531,6 +548,31 @@ bool _retainsDetails(
           name == 'EXRULE' ||
           (name == 'DURATION' && task.dueAt == null)) {
         yield line;
+      }
+    }
+    if (progress != null) {
+      // Only the queued source predates completion or reopening. A series
+      // with every start excluded may look finished while its master is
+      // still in progress. Use the same master as the writer in that case.
+      final draft = identical(source, before) ? task : restoringDraft;
+      int? reset;
+      if (draft != null &&
+          draft.syncStatus == TaskSyncStatus.pendingUpdate &&
+          draft.isCompleted != completed) {
+        final master = calendarMasterForWrite(
+          draft,
+          localTimeZoneId: localTimeZoneId,
+        );
+        if (master.isCompleted != completed) {
+          reset = master.isCompleted ? 100 : 0;
+        }
+      }
+      final key = _progressDetail(progress, reset);
+      // Reminders can omit the generated zero on a concurrent advance.
+      if (!matchedAdvance ||
+          key != 'PERCENT-COMPLETE:0' ||
+          _single(after, 'PERCENT-COMPLETE') != null) {
+        yield key;
       }
     }
     for (final (index, child) in source.children.indexed) {
@@ -684,6 +726,18 @@ Iterable<String> _alarmDetails(List<String> alarm) sync* {
       }
     }
   }
+}
+
+String _progressDetail(ICalContentLine field, int? reset) {
+  var value = reset;
+  if (value == null) {
+    final raw = field.rawValue;
+    if (!RegExp(r'^[+-]?[0-9]+$').hasMatch(raw)) return field.line;
+    value = int.tryParse(raw, radix: 10);
+    if (value == null || value < 0 || value > 100) return field.line;
+  }
+  final normalized = parseContentLine(field.withRawValue('$value'))!;
+  return _metadataValues(normalized, 'INTEGER').single;
 }
 
 // Direct VTODO details the writer preserves without editing. Revision

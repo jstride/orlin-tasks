@@ -966,6 +966,13 @@ Initial dependency decisions:
 
 ## CalDAV implementation notes
 
+When resolving a device time zone, compare the system offset on both sides of
+candidate transitions. A matching display name alone cannot establish that the
+rules match. Preserve partial task progress across unrelated edits and include
+it in verification. For finite recurrence rules, bound the search by the
+inclusive `UNTIL` value while ranking `BYSETPOS` against a full interval. A
+cutoff partway through a month must not turn an earlier day into the last day.
+
 The CalDAV implementation should investigate:
 
 - RFC 4791 CalDAV
