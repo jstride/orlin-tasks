@@ -472,8 +472,11 @@ is valid. RFC links here explain the relevant data model or recommendation.
       start and deadline use different time zones.
       [Batches 6AP and 6AQ](#batches-6ap-and-6aq) also cover UTC paired
       with a named zone and a first occurrence excluded by `EXDATE`.
-      Batch 6AS preserves an unambiguous start-relative alarm when advancing
-      a series with an unchanged start-to-deadline interval.
+      [Batch 6AS](#batch-6as-start-relative-reminders) preserves a timed
+      start-relative alarm. [Batch 6AU](#batch-6au-all-day-start-reminders)
+      extends this to all-day repeats with the same span in calendar days.
+      [Batch 6AW](#batch-6aw-offline-sync-checks) verifies replay after a
+      SQLite restart.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -634,7 +637,8 @@ task names, URLs or credentials. The competing-edit case remains open.
       attachment and leaves no work for the next sync.
 - [ ] Round-trip sanitised fixtures from Betterbird, Thunderbird, Apple
       Reminders and Nextcloud. Compare the original data, the PUT and the
-      reloaded copy after a single edit.
+      reloaded copy after a single edit. [Batch 6AV](#batch-6av-client-examples)
+      covers synthetic examples. Actual exports are still needed.
 - [ ] Verify discovery, create, edit, complete, reopen, move and delete in
       isolated Radicale, Baïkal and Nextcloud accounts. Record server versions
       and results separately from the existing read-only smoke test.
@@ -2044,7 +2048,9 @@ Use a disposable task list and import [the H36–H37 fixture](../test/fixtures/c
 - [x] H36 starts at 40% in progress. Rename it in Orlin while offline. After reconnecting and syncing, check the new title and 40% in Betterbird.
 - [x] H37 starts on 31 January 2027 and is due 1 February. Complete it once in Orlin while offline. Its next monthly start would be 28 February, past the 15 February cutoff. Expect one completed task and no active successor.
   The Betterbird export contained one H37 with `STATUS:COMPLETED`, `PERCENT-COMPLETE:100`, a completion timestamp and the original rule. The All view still labelled the series as repeating.
-- [ ] Sync twice and restart Orlin. Verify the results in both clients, with no duplicates or pending changes. Compare exports before and after if the clients disagree.
+- [x] [Batch 6AW](#batch-6aw-offline-sync-checks) verifies the local queue,
+      restart and second sync with a simulated server. Repeat on device
+      only when investigating sync or recovery behaviour.
 - [ ] For 6AK, check a timed reminder against the system clock and zone label in Perth and a daylight-saving zone. Restore the original system zone after testing.
 
 ### Batches 6AN and 6AO
@@ -2081,9 +2087,9 @@ flutter test --no-pub `
       was due on 2 October at 17:00 Perth. H39 remained unchanged at
       `COUNT=2` with no completed copy.
 
-The exports confirm the saved schedules. Actual notification delivery,
-the offline restart, the warning and the local sync queue require direct
-observation.
+The exports confirm the saved schedules. [Batch 6AW](#batch-6aw-offline-sync-checks)
+checks the queue and restart locally. The on-screen warning and actual
+notification delivery still need direct observation.
 
 Import [caldav_6an_6ao.ics](../test/fixtures/caldav_6an_6ao.ics) once into
 an empty Betterbird test list. Set Windows to Perth and Orlin to **System**
@@ -2095,21 +2101,18 @@ time. All dates below are in 2027. Only the last column uses Sydney time.
 | H38 after one completion | 3 Oct 16:00 | 3 Oct 17:00 | 2 Oct 18:00 | 3 Oct 20:00 |
 | H39 throughout | 2 Apr 23:30 | 3 Apr 00:30 | 3 Apr 00:15 | 3 Apr 03:30 |
 
-- [ ] **Sync both clients** and export the list. Check that both tasks
-      still use `Australia/Perth` for `DTSTART` and `Australia/Sydney`
-      for `DUE`. If the import changed a field, record it and leave that
-      part of the check open.
-- [ ] **Offline in Orlin**, complete H38 once. Sydney's clock moves
-      forward on 3 October, so the reminder is 23 hours before the new
-      deadline. Try completing H39 once. Its next deadline would be the
-      second 02:30 in Sydney on 4 April. Expect a warning and no change
-      to H39. Restart offline and check the table again.
-- [ ] **Reconnect**, sync twice, refresh Betterbird and export again.
-      Expect one active H38 with the original UID, both original zones,
-      `RRULE:FREQ=DAILY;COUNT=2`, `TRIGGER;RELATED=END:-P1D`, `REPEAT:2`,
-      `DURATION:PT5M` and `X-ORLIN-TEST:H38`. Its one completed copy
-      should have its own UID and no alarm or repeat. Expect one unchanged
-      H39, no H39 history and no conflicts or pending changes.
+- [ ] **On device**, check H38's reminder against the table before and
+      after completing it once. Sydney's clock moves forward on 3 October,
+      so the reminder is 23 hours before the new deadline. Try completing
+      H39 once. Its next deadline would be the second 02:30 in Sydney on
+      4 April. Expect a warning and no change to H39. Stay online for
+      these checks.
+
+When retesting import or sync behaviour, compare the original and saved
+exports. Both tasks should keep `Australia/Perth` for `DTSTART` and
+`Australia/Sydney` for `DUE`. H38's completed copy should have its own
+UID and no alarm or repeat. Check the active alarm retains
+`X-ORLIN-TEST:H38` and compare the other fields with the results above.
 
 ### Batches 6AP and 6AQ
 
@@ -2208,10 +2211,7 @@ Stay online with Orlin set to System and Windows set to Perth.
    remaining and a one-day reminder relative to the start.
 
 For routine calendar checks, skip disconnecting, restarting and syncing a
-second time. [Offline recurrence tests](../test/features/tasks/application/offline_recurrence_sync_test.dart)
-cover failed uploads, a SQLite restart, replay and a second sync with no
-writes for H40–H43. Repeat those steps manually for changes to the queue,
-recovery or provider behaviour, or if a sync fails or creates duplicates.
+second time. [Batch 6AW](#batch-6aw-offline-sync-checks) covers those steps.
 
 H43 passed the visible Perth deadline and history checks. Orlin advanced
 from 2 October 2027 at 17:00 to 3 October at 16:00. Betterbird showed
@@ -2224,6 +2224,74 @@ Check the move journal again before sending a queued task deletion. Keep
 the verified destination while a move is unfinished, even when the deletion
 was queued by an older version. Exercise this with a simulated CalDAV server
 and a manual retry. No live deletion test is required.
+
+### Batch 6AU all-day start reminders
+
+- [x] [Preserve an all-day START alarm](../test/infrastructure/caldav/icalendar_schedule_preservation_test.dart)
+      when the start and deadline advance by the same number of calendar
+      days. Resolve each midnight separately across both Sydney clock
+      changes. On GET and REPORT detect a switch to END or an absolute
+      trigger even if the displayed reminder still matches.
+- [x] Refuse to advance an ambiguous alarm, equal or reversed dates,
+      a mix of dates and times, or a changed interval.
+
+#### Live check for H44
+
+Stay online with Windows set to Perth and Orlin set to **System**.
+All dates are in October 2027.
+
+1. Import [caldav_6au.ics](../test/fixtures/caldav_6au.ics) once into an
+   empty Betterbird test list. H44 starts on **3 Oct**, is due **5 Oct**
+   and has a reminder on **2 Oct at 18:00**.
+2. Complete H44 once in Orlin. Sync once and refresh Betterbird. Expect
+   one completed copy due **5 Oct** and one active task due **6 Oct**.
+   Its reminder should be **3 Oct at 18:00**.
+3. Export the test list once. The active series should keep its original
+   UID and six-hour START alarm (`TRIGGER:-PT6H`). Expect the new dates
+   `DTSTART;VALUE=DATE:20271004` and `DUE;VALUE=DATE:20271006` with
+   `RRULE:FREQ=DAILY;COUNT=2`.
+
+### Batch 6AV client examples
+
+- [x] [Round-trip four synthetic examples](../test/infrastructure/caldav/caldav_client_round_trip_test.dart)
+      through a loopback server. Rename the task once and compare every
+      unfolded line in the original REPORT, conditional PUT, verification
+      GET and fresh REPORT. The server refolds the title on upload.
+
+| Example | Fields checked alongside the rename and revision times |
+| --- | --- |
+| [Betterbird](../test/fixtures/caldav_6av_betterbird.ics) | Completed override and alternate description |
+| [Apple Reminders](../test/fixtures/caldav_6av_apple_reminders.ics) | Corrected all-day start, unchanged deadline, exclusion and sort order |
+| [Thunderbird](../test/fixtures/caldav_6av_thunderbird.ics) | Zoned deadline, display alarm, acknowledgement and snooze |
+| [Nextcloud](../test/fixtures/caldav_6av_nextcloud.ics) | Parent relationship, categories and hidden subtasks setting |
+
+These examples use fictional values. The [verification checklist](#verification)
+still requires sanitised exports from the actual clients.
+
+### Batch 6AW offline sync checks
+
+- [x] [Run H36–H44 locally](../test/features/tasks/application/offline_recurrence_sync_test.dart).
+      Fail an upload, close and reopen SQLite, then sync twice against a
+      loopback server. Check the original ETags, conditional creates and
+      empty queue. The second sync must send no writes.
+- [x] Preserve H36's 40% progress on rename. Finish H37 without a
+      successor. Keep H38's two zones and alarm details. Reject H39's
+      ambiguous deadline before queuing anything and verify that neither
+      sync changes it. For H38 and H40–H44, keep one active series and
+      one completed copy with its own UID and no alarm or repeat.
+
+Repeat offline and restart steps manually when the queue, recovery or
+provider behaviour changes, or when investigating a failed sync or
+duplicates. Routine calendar checks can stay online.
+
+**Local checks · 29 December 2026.** All 22 focused tests passed across
+6AU, 6AV and 6AW. To repeat them locally, run the following commands.
+
+```powershell
+flutter test --no-pub test/infrastructure/caldav/icalendar_schedule_preservation_test.dart --name 'Batch 6AU'
+flutter test --no-pub test/infrastructure/caldav/caldav_client_round_trip_test.dart
+flutter test --no-pub test/features/tasks/application/offline_recurrence_sync_test.dart
+```
 
 ## Done
 

@@ -1437,10 +1437,15 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   `EXDATE`, `RDATE`, `RECURRENCE-ID` and START reminders. Advancing to the
   next open occurrence adds an exclusion and leaves the master dates in place.
   See [Batches 6AP and 6AQ](../TODO/CALDAV-COMPLIANCE.md#batches-6ap-and-6aq).
-  For a single identifiable start-relative alarm, advancing the series
-  preserves its trigger and alarm details when the source anchors and
-  elapsed span still match. Nominal days follow the start zone across clock
-  changes. See [Batch 6AS](../TODO/CALDAV-COMPLIANCE.md#batch-6as-start-relative-reminders).
+  For a single identifiable start-relative alarm, keep the trigger and
+  alarm details when both anchors advance together. For timed tasks the
+  elapsed span must stay the same. Nominal days follow the start zone
+  across clock changes. See [Batch 6AS](../TODO/CALDAV-COMPLIANCE.md#batch-6as-start-relative-reminders).
+  For all-day tasks, preserve the positive number of calendar days from
+  `DTSTART` to `DUE`. Resolve the reminder against each new start's
+  midnight in the device zone. The dates themselves stay independent of
+  that zone. Reject an ambiguous START alarm, a change in span or a
+  conflicting `DURATION`. See [Batch 6AU](../TODO/CALDAV-COMPLIANCE.md#batch-6au-all-day-start-reminders).
   The reader and writer interpret an imported local time in a
   daylight-saving gap with the offset before the gap. New schedules still
   reject ambiguous repairs. Timed exceptions remain in the source even
@@ -1618,9 +1623,13 @@ Initial tests should cover:
 - Account setup failure cases
 - Secure storage abstraction using fakes
 
-Avoid tests that require real CalDAV credentials for normal development.
-
-Integration tests against real servers can be added later with explicit local configuration.
+Use the [loopback server](../test/support/fake_caldav_server.dart) for
+routine CalDAV checks. [Client examples](../test/infrastructure/caldav/caldav_client_round_trip_test.dart)
+compare synthetic resources before and after a single edit, including
+the server's refolded copy. [Offline tests](../test/features/tasks/application/offline_recurrence_sync_test.dart)
+close and reopen a temporary SQLite database, replay queued edits and
+check that another sync makes no writes. Keep real server and client
+checks separate and opt in with explicit local configuration.
 
 ## Out of scope for version 1
 

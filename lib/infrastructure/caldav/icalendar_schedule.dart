@@ -497,9 +497,9 @@ Iterable<ICalContentLine> _startAlarms(SourceCalendarParts source) => source
           RegExp(r'^[+-]?P', caseSensitive: false).hasMatch(field.value),
     );
 
-// A regular completion moves both anchors by the same elapsed time. Keep
-// the START trigger intact, including its calendar units and parameters.
-// Only a zero-length import can use DUE as an equivalent replacement.
+// A regular completion moves both anchors by the same elapsed time or
+// number of calendar days. Keep the START trigger intact. For DATE values
+// only the alarm uses the device zone, so compare the dates themselves.
 String? _checkStartAlarm(
   Task task,
   SourceCalendarParts source,
@@ -511,10 +511,9 @@ String? _checkStartAlarm(
   final due = _readDate(sourceDue.line);
   final deadline = task.dueAt;
   final trigger = _startAlarms(source).singleOrNull;
-  if (start.kind == ICalDateKind.date ||
+  if (task.dueIsDateOnly != (start.kind == ICalDateKind.date) ||
       start.kind != due.kind &&
           !(start.kind.isAbsolute && due.kind.isAbsolute) ||
-      task.dueIsDateOnly ||
       deadline == null ||
       trigger == null ||
       trigger.line != source.reminderTriggerLine ||
@@ -525,7 +524,8 @@ String? _checkStartAlarm(
       )) {
     throw _invalid;
   }
-  if (start.kind == due.kind &&
+  if (!task.dueIsDateOnly &&
+      start.kind == due.kind &&
       start.tzid == due.tzid &&
       start.value == due.value) {
     // Correct the imported DTSTART without shifting its original alarm.

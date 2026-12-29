@@ -607,6 +607,140 @@ void main() {
     });
   });
 
+  group('Batch 6AU all-day repeats with START alarms', () {
+    const perth = 'Australia/Perth';
+    final fixture = File('test/fixtures/caldav_6au.ics').readAsStringSync();
+    Future<Task> h44() {
+      remote.addTask(objectName: 'h44.ics', calendarData: fixture);
+      return load();
+    }
+
+    Task advance(Task task, {String zone = perth}) => advanceCalendarTask(
+      task,
+      localTimeZoneId: zone,
+    )!.copyWith(syncStatus: TaskSyncStatus.pendingUpdate);
+
+    for (final (trigger, matches) in [
+      ('TRIGGER;RELATED=START:-PT360M', true),
+      ('TRIGGER;RELATED=END:-P2DT6H', false),
+      ('TRIGGER;VALUE=DATE-TIME:20271003T100000Z', false),
+    ]) {
+      test('H44 GET and REPORT check the anchor for $trigger', () async {
+        final original = await h44();
+        expect(original.uid, 'orlin-6au-h44@example.invalid');
+        expect(original.dueAt, DateTime.utc(2027, 10, 5));
+        expect(original.reminderAt, DateTime.utc(2027, 10, 2, 10));
+        final draft = advance(original);
+        expect(draft.pendingRepeatStart, DateTime.utc(2027, 10, 4));
+        expect(draft.dueAt, DateTime.utc(2027, 10, 6));
+        expect(draft.reminderAt, DateTime.utc(2027, 10, 3, 10));
+        server.normalizeUpload = (body) =>
+            body.replaceFirst('TRIGGER:-PT6H', trigger);
+        final result = await save(draft);
+        if (matches) {
+          expect(result, isA<Success<Task>>());
+        } else {
+          expect(
+            (result as Failure<Task>).error.code,
+            AppErrorCode.syncConflict,
+          );
+        }
+        final body = server.requests.singleWhere((r) => r.method == 'PUT').body;
+        expect(body, contains('DTSTART;VALUE=DATE:20271004'));
+        expect(body, contains('DUE;VALUE=DATE:20271006'));
+        expect(body, contains('RRULE:FREQ=DAILY;COUNT=2'));
+        expect(
+          body,
+          contains('DESCRIPTION:Check the all-day start\r\nTRIGGER:-PT6H'),
+        );
+        final saved = await load();
+        expect(saved.dueIsDateOnly, isTrue);
+        expect(saved.reminderAt, draft.reminderAt);
+        expect(
+          serverHasTaskUpdate(saved, draft, localTimeZoneId: perth),
+          matches,
+        );
+      });
+    }
+
+    for (final (start, due, secondAlarm, thirdAlarm) in [
+      (
+        '20271003',
+        '20271005',
+        DateTime.utc(2027, 10, 2, 14),
+        DateTime.utc(2027, 10, 3, 13),
+      ),
+      (
+        '20270404',
+        '20270406',
+        DateTime.utc(2027, 4, 3, 13),
+        DateTime.utc(2027, 4, 4, 14),
+      ),
+    ]) {
+      test(
+        'two offline completions span the Sydney clock change on $start',
+        () async {
+          const zone = 'Australia/Sydney';
+          useZone(zone);
+          const trigger = 'TRIGGER;RELATED=START:-P1D';
+          final original = await seed([
+            'DTSTART;VALUE=DATE:$start',
+            'DUE;VALUE=DATE:$due',
+            'RRULE:FREQ=DAILY;COUNT=3',
+          ], trigger: trigger);
+          final second = advance(original, zone: zone);
+          final third = advance(second, zone: zone);
+          // Resolve each midnight separately. The alarms are 23 or 25 hours apart.
+          expect(second.reminderAt, secondAlarm);
+          expect(third.reminderAt, thirdAlarm);
+          expect(advanceCalendarTask(third, localTimeZoneId: zone), isNull);
+          expect(await save(third), isA<Success<Task>>());
+          final saved = await load();
+          expect(saved.dueAt, original.dueAt!.add(const Duration(days: 2)));
+          expect(saved.reminderAt, third.reminderAt);
+          expect(saved.sourceCalendarData, contains(trigger));
+          expect(
+            serverHasTaskUpdate(saved, third, localTimeZoneId: zone),
+            isTrue,
+          );
+        },
+      );
+    }
+
+    test('two START alarms remain ambiguous', () async {
+      final extra = fixture.replaceFirst(
+        'END:VTODO',
+        'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Another reminder\r\n'
+            'TRIGGER;RELATED=START:-P1D\r\nEND:VALARM\r\nEND:VTODO',
+      );
+      remote.addTask(objectName: 'h44.ics', calendarData: extra);
+      final task = await load();
+      expect(() => advance(task), throwsFormatException);
+      expect(server.requests.map((r) => r.method), ['REPORT']);
+    });
+
+    for (final due in ['20271003', '20271002', '20271005T090000Z']) {
+      test('cannot repair an unsafe deadline $due using START', () async {
+        final task = await seed([
+          'DTSTART;VALUE=DATE:20271003',
+          due.endsWith('Z') ? 'DUE:$due' : 'DUE;VALUE=DATE:$due',
+          'RRULE:FREQ=DAILY;COUNT=3',
+        ], trigger: 'TRIGGER:-PT6H');
+        expect(() => advance(task), throwsFormatException);
+        expect((await save(task) as Failure<Task>).error, invalidTaskSchedule);
+        expect(server.requests.map((r) => r.method), ['REPORT']);
+      });
+    }
+
+    test('a changed pending interval cannot move a START reminder', () async {
+      final changed = advance(await h44())
+          .copyWith(pendingRepeatStart: DateTime.utc(2027, 10, 5));
+      expect(() => advance(changed), throwsFormatException);
+      expect((await save(changed) as Failure<Task>).error, invalidTaskSchedule);
+      expect(server.requests.map((r) => r.method), ['REPORT']);
+    });
+  });
+
   const allDay = [
     'DTSTART;X-SOURCE=client;VALUE=DATE:20261004',
     'DUE;VALUE=DATE:20261005',
