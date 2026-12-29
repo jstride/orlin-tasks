@@ -44,7 +44,8 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
   final step = clock.next(wall, rule);
   if (step == null) return null;
   final nextStart = clock.instant(step.start);
-  final delta = nextStart.difference(clock.instant(wall));
+  final currentStart = clock.instant(wall);
+  final delta = nextStart.difference(currentStart);
   final due = task.dueAt;
   if (delta <= Duration.zero ||
       (due == null && start.kind != ICalDateKind.date)) {
@@ -93,15 +94,16 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
       nextReminder != null) {
     final trigger = parseContentLine(line)!;
     final offset = CalendarDuration.tryParse(trigger.rawValue);
-    if (trigger.parameter('RELATED')?.toUpperCase() == 'END' &&
-        offset != null &&
-        offset.days != 0) {
-      final field = parseContentLine(schedule.due!)!;
-      DateTime? at(DateTime anchor) => clock.kind == ICalDateKind.floating
+    if (offset != null && offset.days != 0) {
+      // A nominal day belongs to the trigger's own anchor. DTSTART and
+      // DUE can observe different daylight-saving transitions.
+      final end = trigger.parameter('RELATED')?.toUpperCase() == 'END';
+      DateTime? at(DateTime anchor) =>
+          !end || clock.kind == ICalDateKind.floating
           ? offset.addTo(anchor, zone: clock.zone)
-          : offset.addToTimed(anchor, field, source);
-      if (at(due) == task.reminderAt) {
-        nextReminder = at(nextDue) ?? (throw _unsafe);
+          : offset.addToTimed(anchor, parseContentLine(schedule.due!)!, source);
+      if (at(end ? due : currentStart) == task.reminderAt) {
+        nextReminder = at(end ? nextDue : nextStart) ?? (throw _unsafe);
       }
     }
   }

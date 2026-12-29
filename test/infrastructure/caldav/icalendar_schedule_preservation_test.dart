@@ -417,6 +417,196 @@ void main() {
     }
   });
 
+  group('Batch 6AS timed repeats with START alarms', () {
+    const perth = 'Australia/Perth';
+    final fixture = File('test/fixtures/caldav_6as.ics').readAsStringSync();
+    Future<Task> h43() {
+      remote.addTask(objectName: 'h43.ics', calendarData: fixture);
+      return load();
+    }
+
+    Task advance(Task task) => advanceCalendarTask(
+      task,
+      localTimeZoneId: perth,
+    )!.copyWith(syncStatus: TaskSyncStatus.pendingUpdate);
+
+    for (final day in [3, 4]) {
+      test(
+        'H43 offline advance to $day October keeps the Sydney day',
+        () async {
+          final task = await h43();
+          expect(task.uid, 'orlin-6as-h43@example.invalid');
+          expect(task.dueAt, DateTime.utc(2027, 10, 2, 9));
+          expect(task.reminderAt, DateTime.utc(2027, 10, 1, 8));
+          final rename = await save(task.copyWith(title: 'Renamed'));
+          final next = advance((rename as Success<Task>).value);
+          // At 18:00 on 3 October Sydney is on daylight time. The previous
+          // 18:00 is just 23 hours earlier, even with a deadline in UTC.
+          expect(next.reminderAt, DateTime.utc(2027, 10, 2, 8));
+          final draft = day == 3 ? next : advance(next);
+          expect(draft.pendingRepeatStart, DateTime.utc(2027, 10, day, 7));
+          expect(draft.dueAt, DateTime.utc(2027, 10, day, 8));
+          if (day == 4) {
+            expect(draft.reminderAt, DateTime.utc(2027, 10, 3, 7));
+            expect(advanceCalendarTask(draft, localTimeZoneId: perth), isNull);
+          }
+          server.normalizeUpload = (body) =>
+              body.replaceFirst('DUE:', 'DUE;VALUE=DATE-TIME:');
+          expect(await save(draft), isA<Success<Task>>());
+          final body = server.requests.lastWhere((r) => r.method == 'PUT').body;
+          expect(
+            body,
+            contains('DTSTART;TZID=Australia/Sydney:2027100${day}T180000'),
+          );
+          expect(body, contains('DUE:2027100${day}T080000Z'));
+          expect(body, contains('RRULE:FREQ=DAILY;COUNT=${5 - day}'));
+          expect(
+            body,
+            contains('DESCRIPTION:Check the Sydney start\r\nTRIGGER:-P1D'),
+          );
+          final saved = await load();
+          expect(saved.title, 'Renamed');
+          expect(saved.dueAt, draft.dueAt);
+          expect(saved.reminderAt, draft.reminderAt);
+          expect(
+            serverHasTaskUpdate(saved, draft, localTimeZoneId: perth),
+            isTrue,
+          );
+        },
+      );
+    }
+
+    for (final (trigger, matches) in [
+      ('TRIGGER;VALUE=DURATION;RELATED=START:-P1D', true),
+      ('TRIGGER:-PT23H', false),
+      ('TRIGGER;RELATED=END:-P1D', false),
+      ('TRIGGER;VALUE=DATE-TIME:20271002T080000Z', false),
+    ]) {
+      test(
+        'H43 GET and REPORT verify the same instant with $trigger',
+        () async {
+          final draft = advance(await h43());
+          server.normalizeUpload = (body) =>
+              body.replaceFirst('TRIGGER:-P1D', trigger);
+          final result = await save(draft);
+          if (matches) {
+            expect(result, isA<Success<Task>>());
+          } else {
+            expect(
+              (result as Failure<Task>).error.code,
+              AppErrorCode.syncConflict,
+            );
+          }
+          final saved = await load();
+          expect(saved.reminderAt, draft.reminderAt);
+          expect(
+            serverHasTaskUpdate(saved, draft, localTimeZoneId: perth),
+            matches,
+          );
+        },
+      );
+    }
+
+    for (final (start, due, device) in [
+      (
+        'DTSTART;TZID=Australia/Sydney:20271002T180000',
+        'DUE;TZID=$perth:20271002T170000',
+        perth,
+      ),
+      ('DTSTART:20271002T180000', 'DUE:20271002T190000', 'Australia/Sydney'),
+      (
+        'DTSTART:20271002T080000Z',
+        'DUE;TZID=Australia/Sydney:20271002T190000',
+        perth,
+      ),
+    ]) {
+      test('explicit START uses the clock of $start with $due', () async {
+        useZone(device);
+        const trigger = 'TRIGGER;RELATED=START:-P1D';
+        final original = await seed(
+          [start, due, 'RRULE:FREQ=DAILY;COUNT=2'],
+          trigger: trigger,
+          alarmDetails: ['X-ALARM:Keep'],
+        );
+        final draft = advanceCalendarTask(
+          original,
+          localTimeZoneId: device,
+        )!.copyWith(syncStatus: TaskSyncStatus.pendingUpdate);
+        expect(draft.reminderAt, DateTime.utc(2027, 10, 2, 8));
+        server.normalizeUpload = (body) =>
+            body.replaceFirst('DUE', 'DUE;VALUE=DATE-TIME');
+        expect(await save(draft), isA<Success<Task>>());
+        final saved = await load();
+        expect(saved.sourceCalendarData, contains('$trigger\r\nX-ALARM:Keep'));
+        expect(
+          serverHasTaskUpdate(saved, draft, localTimeZoneId: device),
+          isTrue,
+        );
+      });
+    }
+
+    for (final remove in [false, true]) {
+      test(
+        'an offline reminder edit survives completion (remove: $remove)',
+        () async {
+          final task = await h43();
+          final draft = advance(
+            task.copyWith(
+              reminderAt: remove ? null : DateTime.utc(2027, 10, 2, 8, 45),
+              clearReminderAt: remove,
+            ),
+          );
+          expect(
+            draft.reminderAt,
+            remove ? null : DateTime.utc(2027, 10, 3, 7, 45),
+          );
+          expect(await save(draft), isA<Success<Task>>());
+          final saved = await load();
+          expect(
+            saved.sourceCalendarData,
+            remove
+                ? isNot(contains('BEGIN:VALARM'))
+                : contains('TRIGGER;RELATED=END:-PT15M'),
+          );
+          expect(
+            serverHasTaskUpdate(saved, draft, localTimeZoneId: perth),
+            isTrue,
+          );
+        },
+      );
+    }
+
+    test('an elapsed START offset keeps its original parameters', () async {
+      const trigger = 'TRIGGER;RELATED=START;X-TEST="a:b":-PT15M';
+      final task = await seed([
+        'DTSTART:20271002T080000Z',
+        'DUE:20271002T090000Z',
+        'RRULE:FREQ=DAILY;COUNT=2',
+      ], trigger: trigger);
+      final draft = advance(task);
+      expect(draft.reminderAt, DateTime.utc(2027, 10, 3, 7, 45));
+      expect(await save(draft), isA<Success<Task>>());
+      final saved = await load();
+      expect(saved.sourceCalendarData, contains(trigger));
+      expect(serverHasTaskUpdate(saved, draft, localTimeZoneId: perth), isTrue);
+    });
+
+    test('a moved or realigned start must not drag its alarm along', () async {
+      final task = await h43();
+      final next = advance(task);
+      for (final edit in [
+        task.copyWith(dueAt: DateTime.utc(2027, 10, 2, 7)),
+        task.copyWith(recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO'),
+        next.copyWith(pendingRepeatStart: DateTime.utc(2027, 10, 3, 6)),
+        next.copyWith(recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO'),
+      ]) {
+        expect(() => advance(edit), throwsFormatException);
+        expect((await save(edit) as Failure<Task>).error, invalidTaskSchedule);
+      }
+      expect(server.requests.map((r) => r.method), ['REPORT']);
+    });
+  });
+
   const allDay = [
     'DTSTART;X-SOURCE=client;VALUE=DATE:20261004',
     'DUE;VALUE=DATE:20261005',

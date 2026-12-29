@@ -6827,6 +6827,74 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
         );
       }
 
+      test(
+        'a legacy queued DELETE cannot remove an unfinished move destination',
+        () async {
+          final original = await queueCopy();
+          final path = original.remoteUri!.path;
+          harness.server.fail(method: 'DELETE', path: path, statusCode: 507);
+          final first = (await push() as Success<TaskSyncSummary>).value;
+          expect(first.storageBlockedCount, 1);
+          final copy = destination.objects[filename]!;
+          harness.server.clearFailure(method: 'DELETE', path: path);
+          destination.addTask(
+            objectName: 'other.ics',
+            calendarData: _vtodo(uid: 'other', summary: 'Other'),
+          );
+          await harness.syncService.syncAccount(
+            fixture.account,
+            userInitiated: false,
+          );
+          final tasks = harness.taskRepository;
+          final other = _taskByUid(await tasks.loadTasks(), 'other');
+
+          // Older queues could contain the copied resource as a separate
+          // deletion. Its list, UID and strong ETag all pass HTTP validation.
+          final id = calDavResourceId(original.accountId, target);
+          await tasks.updateTask(
+            original.copyWith(
+              localId: id,
+              collectionId: destinationId,
+              remoteCollectionId: destinationId,
+              remoteUri: target,
+              etag: copy.etag,
+              syncStatus: TaskSyncStatus.pendingDelete,
+            ),
+          );
+          await tasks.deleteTask(other.localId);
+          harness.server.requests.clear();
+          final result = (await push() as Success<TaskSyncSummary>).value;
+          final deletes = harness.server.requests.where(
+            (r) => r.method == 'DELETE',
+          );
+          expect(deletes.map((r) => r.path), [other.remoteUri!.path]);
+          expect(result.pushedChanges, 1);
+          expect(result.rejected.single.localId, id);
+          expect(result.rejected.single.action, TaskSyncStatus.pendingDelete);
+          expect(result.rejected.single.message, contains('move'));
+
+          final (repo, sync) = harness.restartFromDisk();
+          final retry = await sync.syncAccount(fixture.account);
+          final summary = (retry as Success<TaskSyncSummary>).value;
+          expect(summary.rejected.map((r) => r.localId), contains(id));
+          expect(deletes, hasLength(1));
+          expect(
+            fixture.remoteCollection.objects[filename]!.etag,
+            original.etag,
+          );
+          expect(destination.objects[filename], same(copy));
+          final held = _singleTask(await repo.loadPendingSyncTasks());
+          expect(held.localId, id);
+          expect(held.deletePaused, isTrue);
+          expect(held.remoteUri, target);
+          expect(held.etag, copy.etag);
+          final receipts = repo.database.raw.select(
+            'SELECT target_uri FROM task_move_copies',
+          );
+          expect(receipts.single['target_uri'], target.toString());
+        },
+      );
+
       test('HTTP 507 retries only the fallback DELETE', () async {
         final original = await queueCopy();
         final path = original.remoteUri!.path;

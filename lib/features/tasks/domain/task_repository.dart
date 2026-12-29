@@ -107,6 +107,9 @@ abstract interface class TaskBatchDeleter {
 /// Proof that this client created the destination of an unfinished move.
 /// A matching UID or calendar body alone cannot establish that ownership.
 abstract interface class TaskMoveJournal {
+  /// A queued deletion may predate the check for either side of a move.
+  Future<Result<void>> checkDeleteAgainstMoves(Task task);
+
   /// Returns the destination's original strong ETag for this exact move.
   Future<Result<String?>> copiedTaskEtag(Task task, Uri target);
 

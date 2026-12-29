@@ -1188,15 +1188,38 @@ INSERT INTO task_move_copies (
     }
   }
 
+  @override
+  Future<Result<void>> checkDeleteAgainstMoves(Task task) async {
+    try {
+      if (_hasUnfinishedMove(task)) {
+        return const Failure(
+          AppError(
+            code: AppErrorCode.taskMoveRejected,
+            message:
+                'Deletion paused. Check both lists and finish the move before retrying.',
+          ),
+        );
+      }
+      return const Success(null);
+    } on Object {
+      return const Failure(_copyMismatch);
+    }
+  }
+
   bool _hasUnfinishedMove(Task task) {
     final uri = task.remoteUri;
     if (uri == null) return false;
     // A fallback move can leave a verified copy in the destination until the
-    // source is removed. Deleting either side would break that recovery.
+    // source is removed. REPORT can spell @ as %40 on either side. Do not
+    // decode path separators or infer a match from the UID alone.
     final copies = database.raw.select(
-      'SELECT 1 FROM task_move_copies '
-      'WHERE local_id = ? OR (account_id = ? AND target_uri = ?)',
-      [task.localId, task.accountId, uri.toString()],
+      '''
+SELECT 1 FROM task_move_copies
+WHERE account_id = ? AND (local_id = ? OR ? IN (
+  replace(source_uri, '%40', '@'), replace(target_uri, '%40', '@')
+)) LIMIT 1
+''',
+      [task.accountId, task.localId, uri.toString().replaceAll('%40', '@')],
     );
     if (copies.isNotEmpty) return true;
     if (task.remoteCollectionId != null) {

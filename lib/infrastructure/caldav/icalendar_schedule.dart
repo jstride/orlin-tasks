@@ -212,24 +212,23 @@ class CalendarSchedule {
       if (start != 'DTSTART;VALUE=DATE:${_day(first)}') throw _invalid;
     }
     String? repairedTrigger;
-    if (movingStart) {
-      if (_startAlarms(source).isNotEmpty) {
-        // Never move an alarm with the start. For an imported zero-length
-        // repeat only, the original end is an equivalent alarm anchor.
-        if (!repeating ||
-            sourceRule == null ||
-            prior == null ||
-            sourceDue == null ||
-            (task.pendingRepeatStart == null && due != sourceDue.line)) {
-          throw _invalid;
-        }
-        repairedTrigger = _dueTrigger(
-          task,
-          source,
-          prior,
-          _readDate(sourceDue.line),
-        );
+    if (movingStart && _startAlarms(source).isNotEmpty) {
+      if (!repeating ||
+          sourceRule == null ||
+          prior == null ||
+          start == null ||
+          sourceDue == null ||
+          (task.pendingRepeatStart == null && due != sourceDue.line)) {
+        throw _invalid;
       }
+      repairedTrigger = _checkStartAlarm(
+        task,
+        source,
+        prior,
+        sourceDue,
+        start,
+        deviceZone,
+      );
     }
     if (start == null) return CalendarSchedule._(null, due, null, zones);
     final actual = _readDate(start);
@@ -498,37 +497,63 @@ Iterable<ICalContentLine> _startAlarms(SourceCalendarParts source) => source
           RegExp(r'^[+-]?P', caseSensitive: false).hasMatch(field.value),
     );
 
-// Some clients return identical timed DTSTART and DUE with an implicit
-// START trigger. Keep the entire VALARM and its offset when correcting
-// DTSTART (RFC 5545 §§3.8.2.3, 3.8.6.3). Reject ambiguous anchors.
-String _dueTrigger(
+// A regular completion moves both anchors by the same elapsed time. Keep
+// the START trigger intact, including its calendar units and parameters.
+// Only a zero-length import can use DUE as an equivalent replacement.
+String? _checkStartAlarm(
   Task task,
   SourceCalendarParts source,
   ICalDateLine start,
-  ICalDateLine due,
+  ICalContentLine sourceDue,
+  String writtenStart,
+  tz.Location? deviceZone,
 ) {
+  final due = _readDate(sourceDue.line);
+  final deadline = task.dueAt;
+  final trigger = _startAlarms(source).singleOrNull;
   if (start.kind == ICalDateKind.date ||
-      start.kind != due.kind ||
-      start.tzid != due.tzid ||
-      start.value != due.value ||
+      start.kind != due.kind &&
+          !(start.kind.isAbsolute && due.kind.isAbsolute) ||
       task.dueIsDateOnly ||
-      task.dueAt == null ||
+      deadline == null ||
+      trigger == null ||
+      trigger.line != source.reminderTriggerLine ||
+      !isValidRelativeTrigger(trigger) ||
+      parseCalDavDuration(trigger.rawValue) == null ||
       source.properties.any(
         (line) => parseContentLine(line)?.name == 'DURATION',
       )) {
     throw _invalid;
   }
-  final trigger = _startAlarms(source).singleOrNull;
-  if (trigger == null ||
-      trigger.line != source.reminderTriggerLine ||
-      trigger.hasRepeatedParameter('RELATED') ||
-      trigger.hasRepeatedParameter('VALUE') ||
-      trigger.parameter('TZID') != null ||
-      (trigger.parameter('RELATED') ?? 'START').toUpperCase() != 'START' ||
-      (trigger.parameter('VALUE') ?? 'DURATION').toUpperCase() != 'DURATION' ||
-      !RegExp(r'^[+-]?PT', caseSensitive: false).hasMatch(trigger.rawValue) ||
-      parseCalDavDuration(trigger.rawValue) == null) {
+  if (start.kind == due.kind &&
+      start.tzid == due.tzid &&
+      start.value == due.value) {
+    // Correct the imported DTSTART without shifting its original alarm.
+    if (!RegExp(r'^[+-]?PT', caseSensitive: false).hasMatch(trigger.rawValue)) {
+      throw _invalid;
+    }
+    return "${trigger.headerWithout('RELATED')};RELATED=END:${trigger.rawValue}";
+  }
+
+  OccurrenceClock clock(ICalDateLine date) =>
+      OccurrenceClock.forSeries(source, deviceZone?.name, scheduledStart: date);
+  final startClock = clock(start);
+  final dueClock = clock(due);
+  final originalStart = startClock.instant(
+    startClock.read(parseContentLine(source.dtstartLine!)),
+  );
+  final originalDue = dueClock.instant(dueClock.read(sourceDue));
+  final pending = task.pendingRepeatStart;
+  final actual = startClock.instant(
+    startClock.read(parseContentLine(writtenStart)),
+  );
+  // A deadline edit or a newly selected weekday can force the writer to
+  // invent an earlier start. That is never an occurrence advance.
+  if (!originalDue.isAfter(originalStart) ||
+      actual != (pending ?? originalStart) ||
+      pending != null && !pending.isAfter(originalStart) ||
+      deadline.difference(actual) != originalDue.difference(originalStart)) {
     throw _invalid;
   }
-  return "${trigger.headerWithout('RELATED')};RELATED=END:${trigger.rawValue}";
+  return null;
 }

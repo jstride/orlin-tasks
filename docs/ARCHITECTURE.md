@@ -717,6 +717,9 @@ move to another list. For an older row without a cached source, GET the
 original URI and verify its strong ETag, UID and component scope. Keep the
 original ETag for `If-Match`. HTTP 404 or 410 confirms absence.
 See [Batch 6AR](../TODO/CALDAV-COMPLIANCE.md#batch-6ar-single-task-deletion).
+The sync service also checks the move journal before transmitting a pending
+deletion. This protects the verified copy of an unfinished move when an older
+queue entry is replayed or retried. See [Batch 6AT](../TODO/CALDAV-COMPLIANCE.md#batch-6at-queued-deletion-during-a-move).
 
 The transaction covers the local queue. Sync handles each affected account
 and each conditional server deletion independently, including offline retry
@@ -1434,6 +1437,10 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   `EXDATE`, `RDATE`, `RECURRENCE-ID` and START reminders. Advancing to the
   next open occurrence adds an exclusion and leaves the master dates in place.
   See [Batches 6AP and 6AQ](../TODO/CALDAV-COMPLIANCE.md#batches-6ap-and-6aq).
+  For a single identifiable start-relative alarm, advancing the series
+  preserves its trigger and alarm details when the source anchors and
+  elapsed span still match. Nominal days follow the start zone across clock
+  changes. See [Batch 6AS](../TODO/CALDAV-COMPLIANCE.md#batch-6as-start-relative-reminders).
   The reader and writer interpret an imported local time in a
   daylight-saving gap with the offset before the gap. New schedules still
   reject ambiguous repairs. Timed exceptions remain in the source even

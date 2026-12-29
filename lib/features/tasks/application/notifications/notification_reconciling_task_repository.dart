@@ -27,6 +27,13 @@ class NotificationReconcilingTaskRepository
   );
 
   @override
+  Future<Result<void>> checkDeleteAgainstMoves(Task task) async {
+    final Object source = delegate;
+    if (source is! TaskMoveJournal) return const Failure(_noJournal);
+    return source.checkDeleteAgainstMoves(task);
+  }
+
+  @override
   Future<Result<String?>> copiedTaskEtag(Task task, Uri target) async {
     final Object source = delegate;
     if (source is! TaskMoveJournal) return const Failure(_noJournal);

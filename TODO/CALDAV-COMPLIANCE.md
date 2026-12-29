@@ -389,6 +389,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       local row from a delayed acknowledgement.
       [Batch 6AR](#batch-6ar-single-task-deletion) also checks which
       revision the person confirmed before queuing a deletion.
+      Batch 6AT also checks for unfinished moves before sending a queued
+      deletion, including a retry of a deletion saved by an older version.
       [HTTP §9.3.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5).
 - [x] **R14 — Detect an unauthenticated principal.** A 207 with
       `DAV:unauthenticated` must fail setup and [reconnection](../lib/app/startup/startup_content.dart#L2577)
@@ -470,6 +472,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       start and deadline use different time zones.
       [Batches 6AP and 6AQ](#batches-6ap-and-6aq) also cover UTC paired
       with a named zone and a first occurrence excluded by `EXDATE`.
+      Batch 6AS preserves an unambiguous start-relative alarm when advancing
+      a series with an unchanged start-to-deadline interval.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -2180,6 +2184,46 @@ flutter test --no-pub `
   test/infrastructure/caldav/caldav_discovery_service_test.dart `
   --name 'task Delete|single and bulk delete|queued DELETE'
 ```
+
+### Batch 6AS start-relative reminders
+
+Keep an imported alarm relative to the start when completing a recurring
+task, including a trigger with an implicit `RELATED=START`. Preserve the
+alarm's original units and details. A day in the start zone can be 23 or 25
+hours across a daylight saving change. Keep the existing safeguards when the
+original anchors or the selected trigger cannot be identified safely.
+
+#### Live check for H43
+
+Use [caldav_6as.ics](../test/fixtures/caldav_6as.ics) once in a test list.
+Stay online with Orlin set to System and Windows set to Perth.
+
+1. Import in Betterbird and let Orlin pick up H43. Check the deadline is
+   **2 Oct 2027 at 17:00** and the reminder is **1 Oct at 16:00**.
+2. Complete H43 once in Orlin. Sync once and refresh Betterbird. Check for
+   one completed copy due **2 Oct at 17:00** and one active task due
+   **3 Oct at 16:00** in Perth. Its reminder should be **2 Oct at 16:00**.
+3. Export the test list once for comparison. The active series should have
+   a Sydney start of 3 Oct at 18:00, a UTC deadline of 08:00, two occurrences
+   remaining and a one-day reminder relative to the start.
+
+For routine calendar checks, skip disconnecting, restarting and syncing a
+second time. [Offline recurrence tests](../test/features/tasks/application/offline_recurrence_sync_test.dart)
+cover failed uploads, a SQLite restart, replay and a second sync with no
+writes for H40–H43. Repeat those steps manually for changes to the queue,
+recovery or provider behaviour, or if a sync fails or creates duplicates.
+
+H43 passed the visible Perth deadline and history checks. Orlin advanced
+from 2 October 2027 at 17:00 to 3 October at 16:00. Betterbird showed
+the series and one completed copy due 2 October at 17:00. The automated
+round trip checks the alarm trigger and remaining count separately.
+
+### Batch 6AT queued deletion during a move
+
+Check the move journal again before sending a queued task deletion. Keep
+the verified destination while a move is unfinished, even when the deletion
+was queued by an older version. Exercise this with a simulated CalDAV server
+and a manual retry. No live deletion test is required.
 
 ## Done
 

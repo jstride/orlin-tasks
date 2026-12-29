@@ -924,39 +924,16 @@ bool _sameAdvance(
         : _sameSeriesAlarm(original, expected, master, alarm, localTimeZoneId);
   }
   if (draft.reminderAt == null) return alarm == null;
-  // An absolute trigger may fire at the expected time once, but will not
-  // repeat. A timed advance must retain the offset from each deadline.
+  // Verify the actual instant as well as the anchor and calendar units.
+  // START and END can agree on this occurrence but diverge across DST.
   final trigger = alarm == null ? null : parseContentLine(alarm);
-  if (trigger == null ||
-      due == null ||
-      draft.dueAt == null ||
-      trigger.hasRepeatedParameter('RELATED') ||
-      trigger.hasRepeatedParameter('VALUE') ||
-      (trigger.parameter('VALUE') ?? 'DURATION').toUpperCase() != 'DURATION' ||
-      trigger.parameter('RELATED')?.toUpperCase() != 'END') {
-    return false;
-  }
+  if (trigger == null || !isValidRelativeTrigger(trigger)) return false;
   final offset = CalendarDuration.tryParse(trigger.rawValue);
-  final field = parseContentLine(due)!;
-  DateTime? reminder(CalendarDuration offset, SourceCalendarParts source) =>
-      zone == null
-      ? offset.addToTimed(draft.dueAt!, field, source)
-      : offset.addTo(draft.dueAt!, zone: zone);
-  if (offset == null || reminder(offset, actual) != draft.reminderAt) {
-    return false;
-  }
-  // A server can replace -P1D with -PT24H and still agree on this
-  // occurrence. Preserve the calendar units of a retained END alarm.
-  // A new or deliberately replaced timed alarm uses elapsed time only.
-  final prior = expected.repairedTrigger ?? original.reminderTriggerLine;
-  final previous = prior == null ? null : parseContentLine(prior);
-  if (previous?.parameter('RELATED')?.toUpperCase() == 'END') {
-    final saved = CalendarDuration.tryParse(previous!.rawValue);
-    if (saved != null && reminder(saved, original) == draft.reminderAt) {
-      return saved.days == offset.days;
-    }
-  }
-  return offset.days == 0;
+  final end = trigger.parameter('RELATED')?.toUpperCase() == 'END';
+  return offset != null &&
+      _scheduledAlarm(actual, null, trigger, offset, end, localTimeZoneId) ==
+          draft.reminderAt &&
+      _sameSeriesAlarm(original, expected, master, alarm, localTimeZoneId);
 }
 
 // A one-second correction must not change the repeat day or move an

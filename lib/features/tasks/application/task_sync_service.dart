@@ -1057,6 +1057,12 @@ class TaskSyncService {
     required String username,
     required String password,
   }) async {
+    // A copied destination can have a valid list, UID and ETag while the
+    // source still depends on it. Recheck the journal even on manual retry.
+    if (taskRepository case final TaskMoveJournal journal) {
+      final check = await journal.checkDeleteAgainstMoves(task);
+      if (check is Failure<void>) return check;
+    }
     final deleteResult = await calDavService.deleteTask(
       serverUrl: serverUrl,
       task: task,

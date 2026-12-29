@@ -174,6 +174,36 @@ void main() {
       );
     });
 
+    test('queued DELETE matches an encoded copy only in its account', () async {
+      final encoded = target.resolve('person%40example.org.ics');
+      final reported = target.resolve('person@example.org.ics');
+      expect(
+        await taskRepository.recordTaskCopy(pending, encoded, copiedTag),
+        isA<Success<void>>(),
+      );
+      final queued = copy.copyWith(
+        localId: calDavResourceId(copy.accountId, reported),
+        remoteUri: reported,
+        syncStatus: TaskSyncStatus.pendingDelete,
+      );
+      final check = taskRepository.checkDeleteAgainstMoves;
+      expect(await check(queued), isA<Failure<void>>());
+      // An older cache can still key the source by its URL alone.
+      final source = pending.copyWith(
+        localId: pending.remoteUri.toString(),
+        collectionId: pending.remoteCollectionId,
+        syncStatus: TaskSyncStatus.pendingDelete,
+      );
+      expect(await check(source), isA<Failure<void>>());
+      expect(
+        await check(queued.copyWith(accountId: 'other')),
+        isA<Success<void>>(),
+      );
+      await taskRepository.removeTask(pending.localId);
+      expect(await check(queued), isA<Success<void>>());
+      expect(await check(source), isA<Success<void>>());
+    });
+
     test('a receipt survives edits, rejection and restart', () async {
       final before = await taskRepository.copiedTaskEtag(pending, target);
       expect((before as Success<String?>).value, isNull);
