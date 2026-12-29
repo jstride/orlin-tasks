@@ -305,6 +305,10 @@ back for display.
 
 ### On-device notifications
 
+Reconcile scheduled alerts even when the last due date or reminder has
+been cleared. Cancelled tasks are ineligible for notifications. A change
+that leaves no eligible alerts must still remove stale scheduled alerts.
+
 Task notifications are generated and reconciled on device from local task data.
 The notification layer sits behind `TaskNotificationService` and
 `TaskNotificationGateway`; widgets and CalDAV services do not schedule
@@ -1332,6 +1336,9 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   same time zone. A rule with an inclusive `UNTIL` needs review because
   changing the start can exclude the last occurrence. An existing
   deadline-relative alarm or a task without an alarm can also match.
+- **Respect exhausted schedules.** When exclusions or completed overrides
+  consume every occurrence of a finite repeat, keep the series closed.
+  Reopening must never manufacture an occurrence outside the recurrence set.
 - **Preserve exceptions.** [Occurrence projection](../lib/infrastructure/caldav/icalendar_occurrences.dart)
   finds the first open start of supported recurring tasks with `RDATE`, `EXDATE`
   or completed overrides. An exclusion and a completed `RECURRENCE-ID`

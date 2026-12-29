@@ -83,7 +83,7 @@ void main() {
     expect(request!.scheduledAt, DateTime.utc(2026, 6, 25));
   });
 
-  test('skips overdue, completed and pending-delete tasks', () {
+  test('skips overdue, completed, cancelled and pending-delete tasks', () {
     final rules = const TaskNotificationRules();
     final now = DateTime.utc(2026, 6, 25, 12);
 
@@ -99,6 +99,17 @@ void main() {
         task: _task(
           reminderAt: DateTime.utc(2026, 6, 25, 13),
           status: TaskStatus.completed,
+        ),
+        now: now,
+      ),
+      isNull,
+    );
+    expect(
+      rules.requestForTask(
+        task: _task(
+          reminderAt: DateTime.utc(2026, 6, 25, 13),
+          dueAt: DateTime.utc(2026, 6, 25, 14),
+          status: TaskStatus.cancelled,
         ),
         now: now,
       ),

@@ -83,6 +83,98 @@ void main() {
       );
     });
 
+    test('clearing the last alert withdraws it and refills its slot', () async {
+      final gateway = _RecordingNotificationGateway();
+      final repository = NotificationReconcilingTaskRepository(
+        delegate: _MemoryTaskRepository(),
+        notificationService: TaskNotificationService(
+          gateway: gateway,
+          rules: const TaskNotificationRules(),
+          clock: _FixedClock(start),
+          maxScheduledReminders: 1,
+        ),
+      );
+      final tasks = hourlyTasks(2);
+      await repository.saveRemoteSnapshot(collections: const [], tasks: tasks);
+      final original = gateway.scheduled.single;
+      gateway.scheduled.clear();
+      gateway.cancelled.clear();
+
+      await repository.updateTask(tasks.first.copyWith(clearReminderAt: true));
+
+      expect(gateway.cancelled, contains(original.id));
+      expect(gateway.scheduled.single.taskLocalId, tasks.last.localId);
+    });
+
+    test('a first sync after restart can clear both alerts', () async {
+      final gateway = _RecordingNotificationGateway();
+      final delegate = _MemoryTaskRepository();
+      final task = hourlyTasks(1).single
+          .copyWith(dueAt: start.add(const Duration(hours: 2)));
+      await delegate.createTask(task);
+      final repository = NotificationReconcilingTaskRepository(
+        delegate: delegate,
+        notificationService: TaskNotificationService(
+          gateway: gateway,
+          rules: const TaskNotificationRules(),
+          clock: _FixedClock(start),
+        ),
+      );
+
+      await repository.saveRemoteSnapshot(
+        collections: const [],
+        tasks: [
+          task.copyWith(clearDueAt: true, clearReminderAt: true),
+          _task(localId: 'new-unscheduled'),
+        ],
+      );
+
+      expect(gateway.cancelled, notificationIdsForTask(task.localId));
+      expect(gateway.scheduled, isEmpty);
+    });
+
+    test(
+      'G06 rename after the reminder only reschedules the deadline',
+      () async {
+        final gateway = _RecordingNotificationGateway();
+        final clock = _MutableClock(start);
+        final repository = NotificationReconcilingTaskRepository(
+          delegate: _MemoryTaskRepository(),
+          notificationService: TaskNotificationService(
+            gateway: gateway,
+            rules: const TaskNotificationRules(),
+            clock: clock,
+          ),
+        );
+        final task = _task(
+          dueAt: start.add(const Duration(hours: 1)),
+          reminderAt: start.add(const Duration(minutes: 45)),
+        ).copyWith(title: 'G06', recurrenceRule: 'FREQ=DAILY');
+        await repository.saveRemoteSnapshot(
+          collections: const [],
+          tasks: [task],
+        );
+        expect(gateway.scheduled.map((request) => request.scheduledAt), [
+          task.reminderAt,
+          task.dueAt,
+        ]);
+        final deadline = gateway.scheduled.last;
+        gateway.scheduled.clear();
+        clock.value = start.add(const Duration(minutes: 46));
+        final renamed = task.copyWith(title: 'G06 renamed');
+        for (var sync = 0; sync < 2; sync++) {
+          await repository.saveRemoteSnapshot(
+            collections: const [],
+            tasks: [renamed],
+          );
+        }
+        final request = gateway.scheduled.single;
+        expect(request.title, renamed.title);
+        expect(request.id, deadline.id);
+        expect(request.scheduledAt, task.dueAt);
+      },
+    );
+
     test('bulk delete cancels only after commit and refills once', () async {
       final gateway = _RecordingNotificationGateway();
       final delegate = _BatchTaskRepository();

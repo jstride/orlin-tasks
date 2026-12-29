@@ -141,6 +141,9 @@ Task calendarMasterForWrite(
     }
     return task;
   }
+  // Clearing STATUS cannot restore an excluded start. For a one-start
+  // series the reopened draft can even match the unfinished master.
+  if (view.exhausted && !task.isCompleted) throw _unsupported;
   if (_sameSchedule(task, view.master)) return task;
   var master = view.master;
   var current = view.current;
@@ -205,6 +208,7 @@ typedef _Projection = ({
   Task master,
   Task current,
   Task? next,
+  bool exhausted,
   List<String> consumed,
 });
 
@@ -530,6 +534,7 @@ _Projection _locate(
         master: master,
         current: current,
         next: display(day, pending: instant),
+        exhausted: false,
         consumed: consumed,
       );
     }
@@ -541,7 +546,8 @@ _Projection _locate(
     current = display(day, pending: target);
     if (!findNext) break;
   }
-  if (current == null) {
+  final exhausted = current == null;
+  if (exhausted) {
     if (target != null) throw _unsupported;
     current = display(last).copyWith(
       status: TaskStatus.completed,
@@ -549,7 +555,13 @@ _Projection _locate(
       clearReminderAt: true,
     );
   }
-  return (master: master, current: current, next: null, consumed: consumed);
+  return (
+    master: master,
+    current: current,
+    next: null,
+    exhausted: exhausted,
+    consumed: consumed,
+  );
 }
 
 /// RRULE steps and exception identities are calendar fields. Only convert to

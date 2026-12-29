@@ -68,6 +68,9 @@ void main() {
       expect(reminderLeadLabel(const Duration(minutes: 90)), isNull);
       expect(reminderLeadLabel(const Duration(hours: 123)), isNull);
       expect(reminderLeadLabel(const Duration(seconds: 30)), isNull);
+      expect(reminderLeadLabel(const Duration(milliseconds: 500)), isNull);
+      expect(reminderLeadLabel(const Duration(hours: 1, seconds: 30)), isNull);
+      expect(reminderLeadLabel(const Duration(days: 7, seconds: 1)), isNull);
       expect(reminderLeadLabel(const Duration(minutes: -5)), isNull);
     });
 

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orlin_tasks/core/errors/app_error.dart';
 import 'package:orlin_tasks/core/result/result.dart';
 import 'package:orlin_tasks/features/account_setup/data/sqlite_account_repository.dart';
 import 'package:orlin_tasks/features/account_setup/domain/caldav_account.dart';
@@ -73,6 +74,52 @@ void main() {
         (await repo.loadTasks() as Success<List<Task>>).value;
     Future<Result<Task>> tick(Task task) =>
         setTaskCompletion(repo, task, completed: true, now: now);
+
+    for (final completed in [false, true]) {
+      test('Batch 6AX cannot reopen an excluded sole start '
+          '(master completed = $completed)', () async {
+        const rule = 'FREQ=DAILY;COUNT=1';
+        final task = original.copyWith(
+          recurrenceRule: rule,
+          syncStatus: TaskSyncStatus.synced,
+          status: completed ? TaskStatus.completed : TaskStatus.needsAction,
+          completedAt: completed ? now : null,
+          sourceCalendarData: [
+            'BEGIN:VCALENDAR',
+            'BEGIN:VTODO',
+            'UID:${original.uid}',
+            'DTSTART;VALUE=DATE:20261216',
+            'DUE;VALUE=DATE:20261217',
+            'RRULE:$rule',
+            'EXDATE;VALUE=DATE:20261216',
+            if (completed) ...[
+              'STATUS:COMPLETED',
+              'COMPLETED:20261217T100000Z',
+            ],
+            'END:VTODO',
+            'END:VCALENDAR',
+          ].join('\r\n'),
+        );
+        await repo.createTask(task);
+        final displayed = (await rows()).single;
+        expect(displayed.isCompleted, isTrue);
+        final result = await setTaskCompletion(
+          repo,
+          displayed,
+          completed: false,
+          now: now,
+        );
+        expect(result, isA<Failure<Task>>());
+        expect(
+          (result as Failure<Task>).error.code,
+          AppErrorCode.validationFailed,
+        );
+        final saved = (await rows()).single;
+        expect(saved.isCompleted, isTrue);
+        expect(saved.syncStatus, TaskSyncStatus.synced);
+        expect(saved.sourceCalendarData, task.sourceCalendarData);
+      });
+    }
 
     test(
       'offline restart, stale event and reopening history do not advance twice',

@@ -59,7 +59,9 @@ class TaskNotificationRules {
     if (!remindersEnabled) {
       return const [];
     }
-    if (task.isCompleted || task.syncStatus == TaskSyncStatus.pendingDelete) {
+    if (task.isCompleted ||
+        task.status == TaskStatus.cancelled ||
+        task.syncStatus == TaskSyncStatus.pendingDelete) {
       return const [];
     }
 

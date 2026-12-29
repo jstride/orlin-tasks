@@ -492,8 +492,10 @@ is valid. RFC links here explain the relevant data model or recommendation.
       Verify actual firing times separately from labels. Batch 5D
       [matches full identifiers and fixed offsets](../lib/infrastructure/caldav/device_time_zone.dart).
       Local tests cover `GMT+8`, Windows and seasonal names, and a timed
-      repeat with an alert 15 minutes before its due time. The [device
-      comparison](#phase-5-device-checks) remains open.
+      repeat with an alert 15 minutes before its due time.
+      [DR01](#6ay--reminders-and-attachments) confirms delivery in Apple
+      Reminders and an unchanged schedule in Orlin after the rename.
+      The [device comparison](#phase-5-device-checks) remains open.
 
 [request]: ../test/infrastructure/caldav/caldav_request_safety_test.dart
 [dav]: ../test/infrastructure/caldav/dav_multistatus_test.dart
@@ -714,9 +716,8 @@ first so Reminders can sync while you check the other tasks.
       repeat only this check. Record the due time, zone, reminder label
       and actual alert time separately for each client. A device reporting
       `GMT+8` should use UTC+8 without naming an unrelated city. Perth on
-      Windows should retain its regional name. After the alert, rename
-      only the title in Reminders and check the schedule again in Orlin
-      to cover E03 below.
+      Windows should retain its regional name.
+      [DR01](#6ay--reminders-and-attachments) covers the E03 rename.
 - [x] **Import [G02–G05](../test/fixtures/phase5-followup.ics)** once
       through Betterbird and sync Orlin. Find all four tasks in **Lists**.
       An importer can rewrite an attachment or convert a duration to a
@@ -1876,8 +1877,8 @@ afterwards. The cached task had no repeat rule or reminder, and its
 calendar data had no RRULE or VALARM. Orlin scheduled a Windows alert for
 23:07 at both 22:38 and 22:42. Windows Notification Centre showed
 Orlin's “Task due” alert for E02 iOS at 23:07. This confirms delivery
-at the deadline. Whether a relative reminder and daily repeat survive
-a rename remains open for E03.
+at the deadline. [DR01](#6ay--reminders-and-attachments) later covered
+the daily repeat and reminder check for E03.
 
 **Windows device run · 23 December 2026, Perth.** An automatic retry at
 20:37 uploaded E04 after a connection timeout. The Orlin cache held one
@@ -1951,11 +1952,9 @@ Use disposable tasks for the following checks on the updated build.
       with an 08:45 reminder and no new conflicts.
 - [x] Verify Orlin's Windows notification for E02 iOS at 23:07.
 - [ ] Record whether Betterbird and Reminders alerted for E02 and when.
-- [ ] For R18, create E03 with a timed deadline, a daily repeat and a
-      reminder 15 minutes before the deadline. Verify all three in Orlin
-      before renaming only the title in Reminders. Sync and compare the
-      deadline, repeat and reminder with the original settings. Record
-      notification delivery separately from the time displayed in Details.
+- [x] **E03 (R18)** — Rename only the title in Reminders and compare the
+      schedule in Orlin after sync. [DR01](#6ay--reminders-and-attachments)
+      retained the 12:07 deadline, daily repeat and 15-minute reminder.
 - [x] On 24 December, Windows and Reminders both alerted at 12:00
       for E04 due at 12:15. A separate cleared-deadline check showed
       an independent 12:30 reminder after restart and no Betterbird due.
@@ -2292,6 +2291,59 @@ flutter test --no-pub test/infrastructure/caldav/icalendar_schedule_preservation
 flutter test --no-pub test/infrastructure/caldav/caldav_client_round_trip_test.dart
 flutter test --no-pub test/features/tasks/application/offline_recurrence_sync_test.dart
 ```
+
+### H44 manual result and remaining verification
+
+H44 passed in Orlin and the Betterbird export. Completing the occurrence due
+5 October 2027 left a single active task starting 4 October, due 6 October,
+with two daily occurrences remaining and the original six-hour start reminder.
+The completed copy has its own UID, the original due date and no repeat or alarm.
+H43 retained its active and completed copies. This checks the calendar data.
+Notification delivery needs a device check.
+
+#### 6AX — Recurrence completion
+
+- [x] Prevent a series with its only occurrence excluded from reopening.
+  Cover both recurrence projection and the SQLite path.
+- [ ] Keep R20 open for the H07 discrepancy between clients. Check the
+  original series and exclusion before attributing a change to Orlin.
+
+#### 6AY — Reminders and attachments
+
+- [x] Check stale notifications after date removal, cancelled tasks,
+  fractional-minute reminder labels, G06 scheduling and rename, and
+  G01/G02 file transfers with a simulated picker.
+- [x] **DR01 · 29 December 2026 (G06/E03).** Orlin showed a daily task
+  due at 12:07 with a reminder 15 minutes before. iOS Reminders showed
+  11:52 daily and alerted at 11:52 under **DR01 Renamed**. Orlin later
+  showed **DR01 Renamed** with **Every day**, **Today 12:07** and
+  **15 minutes before**.
+  The tester reported a Windows alert under **DR01** and attributed it
+  to delayed sync. The exact Windows alert time and whether the rename
+  reached Windows before the alert remain unverified.
+- [ ] Record Betterbird's label and alert time and compare zone names.
+  Confirm the rename in Orlin before the next Windows reminder and record
+  its title and delivery time.
+- [ ] Verify the native save picker on Android, iOS and macOS.
+
+#### 6AZ — Client exports
+
+- [x] Replay the sanitised Betterbird H44 export alongside the synthetic
+  client fixtures. Keep private calendar exports out of source control.
+- [ ] Obtain equivalent sanitised Thunderbird, Apple Reminders and
+  Nextcloud exports for comparison with the synthetic fixtures.
+
+#### 6BA — Server verification
+
+- [x] Radicale 3.9.4 passed two isolated runs of the task lifecycle,
+  read-only rejection, restored access, log redaction and cleanup checks.
+  See the opt-in integration test in `docs/DEVELOPMENT.md`.
+- [ ] Exercise writable and read-only collections and recovery on Baïkal
+  and Nextcloud. Record each server separately.
+
+The routine offline restart and repeated sync are covered by the automated
+SQLite replay. Repeat them manually when investigating an offline failure
+or changing queue or recovery behaviour.
 
 ## Done
 

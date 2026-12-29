@@ -138,7 +138,11 @@ class NotificationReconcilingTaskRepository
   Future<Result<Task>> createTask(Task task) async {
     final result = await delegate.createTask(task);
     if (result case Success(value: final savedTask)) {
-      await _reconcileBudget(changedTaskIds: {savedTask.localId});
+      await _reconcileBudget(
+        changedTaskIds: {
+          if (hasNotificationState(savedTask)) savedTask.localId,
+        },
+      );
     }
     return result;
   }
@@ -369,7 +373,8 @@ class NotificationReconcilingTaskRepository
 
   bool _notificationStateChanged(Task? beforeTask, Task afterTask) {
     if (beforeTask == null) {
-      return true;
+      // A newly discovered open task with no dates has nothing to withdraw.
+      return hasNotificationState(afterTask);
     }
     return beforeTask.title != afterTask.title ||
         beforeTask.status != afterTask.status ||

@@ -457,19 +457,11 @@ class TaskNotificationService {
     required bool showUserFeedback,
     bool verifyPendingSchedules = true,
     List<TaskNotificationRequest>? requests,
-    List<TaskNotificationRequest>? allRequests,
   }) async {
-    final futureRequests =
-        allRequests ?? rules.requestsForTask(task: task, now: clock.now());
-    requests ??= futureRequests;
+    requests ??= rules.requestsForTask(task: task, now: clock.now());
     if (requests.isEmpty) {
-      if (futureRequests.isEmpty &&
-          task.reminderAt == null &&
-          task.dueAt == null &&
-          !task.isCompleted &&
-          task.syncStatus != TaskSyncStatus.pendingDelete) {
-        return const Success(null);
-      }
+      // An edit can remove the last date. The OS may still hold its alert,
+      // even before the first budget pass after restarting the app.
       return cancelForTask(task, showUserFeedback: showUserFeedback);
     }
 
@@ -575,8 +567,10 @@ class TaskNotificationService {
       for (final request in wanted) {
         next[request.id] = request.scheduledAt;
       }
+      // A settings refresh cannot remove dates. Avoid a platform call for
+      // every undated open task, while always handling explicit changes.
       final isChanged =
-          changedTaskIds == null || changedTaskIds.contains(task.localId);
+          changedTaskIds?.contains(task.localId) ?? hasNotificationState(task);
 
       if (isChanged) {
         final result = await reconcileTaskWithFeedback(
@@ -584,7 +578,6 @@ class TaskNotificationService {
           showUserFeedback: showUserFeedback,
           verifyPendingSchedules: verifyPendingSchedules,
           requests: wanted,
-          allRequests: requests,
         );
         if (result case Failure(:final error)) {
           _scheduled = null;
@@ -689,6 +682,15 @@ class TaskNotificationService {
     return const Success(null);
   }
 }
+
+/// For new tasks and settings refreshes. An edit must also consider the
+/// previous task, which may have had a reminder or deadline that was cleared.
+bool hasNotificationState(Task task) =>
+    task.reminderAt != null ||
+    task.dueAt != null ||
+    task.isCompleted ||
+    task.status == TaskStatus.cancelled ||
+    task.syncStatus == TaskSyncStatus.pendingDelete;
 
 /// Every notification id a task can own (the legacy single id and one per
 /// kind).

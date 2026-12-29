@@ -1194,6 +1194,27 @@ END:VTODO''';
     expect(current.reminderAt, master.reminderAt);
   });
 
+  test('Batch 6AX a completed override permits a rename but no reopen', () {
+    final master = _series(rule: 'FREQ=DAILY;COUNT=1', extra: '', after: _done);
+    final displayed = projectCalendarOccurrence(master);
+    expect(displayed.isCompleted, isTrue);
+    expect(displayed.completedAt, DateTime.utc(2026, 12, 17, 3));
+
+    final renamed = calendarMasterForWrite(displayed.copyWith(title: 'Read'));
+    expect(renamed.title, 'Read');
+    expect(renamed.status, master.status);
+    expect(renamed.sourceCalendarData, master.sourceCalendarData);
+    expect(
+      () => calendarMasterForWrite(
+        displayed.copyWith(
+          status: TaskStatus.needsAction,
+          clearCompletedAt: true,
+        ),
+      ),
+      throwsFormatException,
+    );
+  });
+
   for (final end in ['COUNT=2', 'UNTIL=20261217']) {
     test('an exhausted $end is complete only in the read view', () {
       final master = _series(

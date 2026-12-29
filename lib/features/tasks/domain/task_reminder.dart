@@ -36,7 +36,8 @@ Duration? reminderLead({
 /// "1 week before"), or null when it is not a tidy amount — callers then show
 /// the reminder's own date and time instead.
 String? reminderLeadLabel(Duration lead) {
-  if (lead.isNegative) {
+  if (lead.isNegative ||
+      lead.inMicroseconds % Duration.microsecondsPerMinute != 0) {
     return null;
   }
   if (lead == Duration.zero) {
@@ -45,12 +46,12 @@ String? reminderLeadLabel(Duration lead) {
   String plural(int count, String unit) =>
       '$count $unit${count == 1 ? '' : 's'} before';
   if (lead < const Duration(hours: 1)) {
-    return lead.inSeconds % 60 == 0 ? plural(lead.inMinutes, 'minute') : null;
+    return plural(lead.inMinutes, 'minute');
   }
   if (lead < const Duration(days: 1)) {
     return lead.inMinutes % 60 == 0 ? plural(lead.inHours, 'hour') : null;
   }
-  if (lead.inHours % 24 != 0 || lead.inMinutes % (24 * 60) != 0) {
+  if (lead.inMinutes % Duration.minutesPerDay != 0) {
     return null;
   }
   final days = lead.inDays;

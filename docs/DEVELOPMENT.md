@@ -208,6 +208,44 @@ flutter pub get
 flutter run -d windows
 ```
 
+### Disposable Radicale integration test
+
+The [Radicale test](../test/infrastructure/caldav/radicale_integration_test.dart)
+starts its own server on IPv4 loopback, with a generated password, two VTODO
+lists and temporary storage. It never reads live credentials or accepts a
+server URL. The test transport maps one HTTPS origin to the local HTTP
+listener. TLS and the app UI are outside this check.
+
+Install Radicale in a separate Python environment. The test is skipped until
+`ORLIN_RADICALE_PYTHON` points to that environment's interpreter. From the
+repository root on Linux or macOS, run
+
+```bash
+python3 -m venv "$HOME/.venvs/orlin-radicale"
+"$HOME/.venvs/orlin-radicale/bin/python" -m pip install "Radicale==3.9.4"
+ORLIN_RADICALE_PYTHON="$HOME/.venvs/orlin-radicale/bin/python" \
+  flutter test --no-pub test/infrastructure/caldav/radicale_integration_test.dart
+```
+
+For Windows Flutter with Radicale available to `python3` in the default WSL
+distribution, run
+
+```powershell
+$env:ORLIN_RADICALE_PYTHON = 'wsl'
+try {
+    flutter test --no-pub test/infrastructure/caldav/radicale_integration_test.dart
+} finally {
+    Remove-Item Env:\ORLIN_RADICALE_PYTHON
+}
+```
+
+The test checks discovery, creation, editing, completion, reopening, moving
+and deletion against fresh server reads. It also revokes write access to one
+list, reopens SQLite after a refused edit and syncs a change to the other
+list. Once access returns, the queued edit waits for an explicit retry. The
+test checks status, duration and redaction in the app log store. Closing the
+fixture removes its temporary server data.
+
 ## Windows Release Build
 
 Build and validate Windows releases from a Windows Flutter environment:

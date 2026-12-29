@@ -5,6 +5,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orlin_tasks/core/result/result.dart';
+import 'package:orlin_tasks/features/tasks/application/notifications/task_notification_models.dart';
+import 'package:orlin_tasks/features/tasks/domain/task.dart';
+import 'package:orlin_tasks/features/tasks/domain/task_reminder.dart';
+import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart';
+import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
+import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/notifications/flutter_local_task_notification_gateway.dart';
 
 void main() {
@@ -91,6 +97,85 @@ void main() {
         expect(arguments['sound'], true);
         expect(arguments['badge'], false);
       });
+
+      test(
+        'G06 keeps the lead and sends both UTC times to the plugin',
+        () async {
+          // The plugin checks the actual clock before dispatching a schedule.
+          final now = DateTime.now().toUtc();
+          final year = now.year + 1;
+          for (final (key, expectedZone) in [
+            (null, 'Etc/GMT-8'),
+            ('W. Australia Standard Time', 'Australia/Perth'),
+          ]) {
+            final zone = inferTimeZoneId(
+              now: now,
+              zoneName: 'GMT+8',
+              windowsKey: key,
+              offsetAt: (_) => const Duration(hours: 8),
+            );
+            expect(zone, expectedZone);
+            final source = SourceCalendarParts.parse('''
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:g06
+SUMMARY:G06 renamed
+DTSTART;TZID=$zone:${year}0115T085959
+DUE;TZID=$zone:${year}0115T090000
+RRULE:FREQ=DAILY
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Reminder
+TRIGGER;RELATED=END:-PT15M
+END:VALARM
+END:VTODO
+END:VCALENDAR
+''');
+            final task = Task(
+              localId: 'g06',
+              accountId: 'test',
+              collectionId: 'list',
+              uid: 'g06',
+              title: 'G06 renamed',
+              status: TaskStatus.needsAction,
+              syncStatus: TaskSyncStatus.synced,
+              createdAt: now,
+              updatedAt: now,
+              dueAt: calDavDueFromSource(source),
+              reminderAt: calDavReminderFromSource(source),
+              recurrenceRule: 'FREQ=DAILY',
+            );
+            final lead = reminderLead(
+              dueAt: task.dueAt,
+              reminderAt: task.reminderAt,
+            );
+            expect(reminderLeadLabel(lead!), '15 minutes before');
+            calls.clear();
+            final requests = const TaskNotificationRules().requestsForTask(
+              task: task,
+              now: now,
+            );
+            for (final request in requests) {
+              expect(await gateway.schedule(request), isA<Success<void>>());
+            }
+            final alarms = [
+              for (final call in calls)
+                if (call.method == 'zonedSchedule')
+                  call.arguments as Map<Object?, Object?>,
+            ];
+            expect(
+              alarms.map((a) => a['timeZoneName']),
+              everyElement(anyOf('UTC', 'Etc/UTC')),
+            );
+            expect(alarms.map((a) => a['scheduledDateTime']), [
+              '$year-01-15T00:45:00',
+              '$year-01-15T01:00:00',
+            ]);
+            expect(alarms.map((a) => a['body']), ['Task reminder', 'Task due']);
+          }
+        },
+      );
 
       test(
         'rechecks denial and recovers after system permission changes',
