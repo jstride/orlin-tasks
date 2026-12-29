@@ -387,6 +387,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       stays queued until confirmed. [Request tests][etag] cover the one
       verification GET after 202 and [cache tests][cache] protect a newer
       local row from a delayed acknowledgement.
+      [Batch 6AR](#batch-6ar-single-task-deletion) also checks which
+      revision the person confirmed before queuing a deletion.
       [HTTP §9.3.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5).
 - [x] **R14 — Detect an unauthenticated principal.** A 207 with
       `DAV:unauthenticated` must fail setup and [reconnection](../lib/app/startup/startup_content.dart#L2577)
@@ -466,6 +468,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       explicit starts and the time basis of recurring deadlines.
       [Batches 6AN and 6AO](#batches-6an-and-6ao) check a repeat whose
       start and deadline use different time zones.
+      [Batches 6AP and 6AQ](#batches-6ap-and-6aq) also cover UTC paired
+      with a named zone and a first occurrence excluded by `EXDATE`.
       H07 remains ambiguous without a server correction.
       Cross-client differences in Reminders still need separate checks.
 
@@ -2102,6 +2106,80 @@ time. All dates below are in 2027. Only the last column uses Sydney time.
       `DURATION:PT5M` and `X-ORLIN-TEST:H38`. Its one completed copy
       should have its own UID and no alarm or repeat. Expect one unchanged
       H39, no H39 history and no conflicts or pending changes.
+
+### Batches 6AP and 6AQ
+
+- [x] **6AP** Keep UTC and named times on their respective fields through
+      [renames and two offline completions](../test/infrastructure/caldav/icalendar_schedule_preservation_test.dart).
+      Reject a second-pass deadline in Sydney's repeated hour even with a
+      UTC start. Verify [both fields](../test/infrastructure/caldav/caldav_schedule_match_test.dart)
+      after a conditional update.
+- [x] **6AQ** Show the [first open occurrence](../test/infrastructure/caldav/icalendar_occurrences_test.dart)
+      when the deadline uses a different zone. Calculate an END reminder
+      using that deadline's calendar. Keep exclusions, additions and
+      overrides on the start's clock. Verify the master and the new
+      exclusion on [GET and REPORT](../test/infrastructure/caldav/caldav_etag_test.dart).
+
+**Local checks · 29 December 2026.** All 28 focused tests passed, including
+renaming, advancing and reloading each H40–H42 task on a local test server.
+
+```powershell
+flutter test --no-pub `
+  test/infrastructure/caldav/icalendar_schedule_preservation_test.dart `
+  test/infrastructure/caldav/icalendar_occurrences_test.dart `
+  test/infrastructure/caldav/caldav_schedule_match_test.dart `
+  test/infrastructure/caldav/caldav_etag_test.dart `
+  --name 'Batch 6A[PQ]'
+```
+
+#### Live check for H40–H42
+
+Import [caldav_6ap_6aq.ics](../test/fixtures/caldav_6ap_6aq.ics) once into
+an empty Betterbird test list. Use Perth on Windows and **System** time
+in Orlin. All dates in the table are October 2027 in Perth.
+
+| Task | First open deadline | First reminder | Due after one completion | Next reminder |
+| --- | --- | --- | --- | --- |
+| H40 UTC start | 2 Oct 17:00 | 1 Oct 17:00 | 3 Oct 17:00 | 2 Oct 18:00 |
+| H41 UTC deadline | 2 Oct 17:00 | 1 Oct 17:00 | 3 Oct 16:00 | 2 Oct 16:00 |
+| H42 Excluded start | 3 Oct 17:00 | 2 Oct 18:00 | 4 Oct 17:00 | 3 Oct 17:00 |
+
+- [x] On 29 December 2026 the initial and renamed exports retained
+      the original UTC fields, zone IDs and H42 exclusion. H42 skipped
+      2 October.
+- [x] After one completion each, the screenshots matched the expected
+      dates. The final export contained three active series with their
+      original UIDs and three distinct completed copies. These checks
+      do not establish restart behaviour, sync count or alarm delivery.
+- [x] H40 and H41 keep `COUNT=2` and all three keep
+      `TRIGGER;RELATED=END:-P1D`. On 3 October H40 starts at 08:00 UTC
+      and is due at 20:00 Sydney. H41 starts at 18:00 Sydney and is due
+      at 08:00 UTC. H42 keeps its original 2 October start, deadline and
+      `COUNT=3`, with 16:00 Perth excluded on both 2 and 3 October.
+
+### Batch 6AR single task deletion
+
+- [x] **6AR** Use the task displayed in the [confirmation dialog][widget]
+      for both individual and bulk deletion. [SQLite tests][cache] cover
+      stale ETags, a replacement UID or URI, both sides of an unfinished
+      move and resources with unrelated tasks or ambiguous overrides.
+      Refuse a hidden `RDATE` series. Dates in `VTIMEZONE` do not count.
+- [x] [Check older queued deletions](../test/infrastructure/caldav/caldav_discovery_service_test.dart)
+      before sending DELETE. If the cached source is missing, verify the
+      original UID and strong ETag on GET. A new revision or unsafe
+      resource must receive no DELETE.
+
+**Local checks · 29 December 2026.** The widget, repository and HTTP tests
+passed with simulated calendar data. No live account is needed for these
+checks.
+
+```powershell
+flutter test --no-pub `
+  test/widget_test.dart `
+  test/infrastructure/local_database/sqlite_repositories_test.dart `
+  test/infrastructure/caldav/caldav_discovery_service_test.dart `
+  --name 'task Delete|single and bulk delete|queued DELETE'
+```
 
 ## Done
 

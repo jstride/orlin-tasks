@@ -1099,29 +1099,9 @@ INSERT INTO task_move_copies (
   @override
   Future<Result<void>> deleteTask(String localId) async {
     try {
-      final rows = database.raw.select(
-        '''
-SELECT sync_status, conflict_data
-FROM tasks
-WHERE local_id = ?
-LIMIT 1
-''',
-        [localId],
-      );
-      if (rows.isEmpty) {
-        await _emitTasks();
-        return const Success(null);
-      }
-
-      if (rows.single['conflict_data'] != null) {
-        return const Failure(_reviewFirst);
-      }
-      _deleteTaskRow(
-        localId,
-        _taskSyncStatus(rows.single['sync_status'] as String),
-      );
-      await _emitTasks();
-      return const Success(null);
+      final row = _taskRow(localId);
+      if (row == null) return const Success(null);
+      return await deleteTasks([_taskFromRow(row)]);
     } on Object catch (error) {
       return Failure(
         AppError(
@@ -1155,15 +1135,19 @@ LIMIT 1
               current.sourceCalendarData != expected.sourceCalendarData ||
               current.sourceTodoIndex != expected.sourceTodoIndex ||
               !sameTaskEdit(current, expected)) {
-            throw const AppError(
+            throw AppError(
               code: AppErrorCode.syncConflict,
-              message: 'Review the selected tasks before deleting them. Nothing was deleted.',
+              message: tasks.length == 1
+                  ? 'Review this task before deleting it. Nothing was deleted.'
+                  : 'Review the selected tasks before deleting them. Nothing was deleted.',
             );
           }
           if (_hasUnfinishedMove(current)) {
-            throw const AppError(
+            throw AppError(
               code: AppErrorCode.syncConflict,
-              message: 'Sync the moved tasks before deleting this selection.',
+              message: tasks.length == 1
+                  ? 'Sync the move before deleting this task.'
+                  : 'Sync the moved tasks before deleting this selection.',
             );
           }
           final data = current.sourceCalendarData;
@@ -1175,9 +1159,11 @@ LIMIT 1
                 todoIndex: current.sourceTodoIndex,
                 repeating: current.recurrenceRule != null,
               )) {
-            throw const AppError(
+            throw AppError(
               code: AppErrorCode.syncConflict,
-              message: 'One of these tasks cannot be deleted safely. Nothing was deleted.',
+              message: tasks.length == 1
+                  ? 'This task cannot be deleted safely. Nothing was deleted.'
+                  : 'One of these tasks cannot be deleted safely. Nothing was deleted.',
             );
           }
           _deleteTaskRow(current.localId, current.syncStatus);

@@ -260,18 +260,21 @@ bool canDeleteTaskResource(
   required bool repeating,
 }) {
   try {
-    final source = SourceCalendarParts.parse(data, todoIndex: todoIndex);
+    final source = SourceCalendarParts.identified(
+      data,
+      todoIndex: todoIndex,
+      uid: uid,
+    );
     // Reject mixed calendar types and scheduling messages.
     source.calendarHeader();
-    final fields = source.properties
-        .map(parseContentLine)
-        .whereType<ICalContentLine>()
-        .toList(growable: false);
-    final identity = fields.where((field) => field.name == 'UID').singleOrNull;
-    final hasRule = fields.any((field) => field.name == 'RRULE');
-    if (identity?.value != uid ||
-        (hasRule && !repeating) ||
-        fields.any((field) => field.name == 'RECURRENCE-ID')) {
+    // A direct RDATE can define a series without an RRULE. The confirmation
+    // must cover that series. Ignore dates belonging to time zone rules.
+    final names = source.properties
+        .map((line) => parseContentLine(line)?.name)
+        .toSet();
+    final hasRule = names.contains('RRULE');
+    if ((!repeating && (hasRule || names.contains('RDATE'))) ||
+        names.contains('RECURRENCE-ID')) {
       return false;
     }
     if (source.todosBefore.isEmpty && source.todosAfter.isEmpty) return true;
@@ -406,8 +409,16 @@ String? _moveContent(String data, String uid) {
 }
 
 /// The four forms an iCalendar date or date-time value takes (RFC 5545 §3.3.4,
-/// §3.3.5). `DUE` and `DTSTART` in one VTODO must be the same form.
-enum ICalDateKind { date, utc, floating, zoned }
+/// §3.3.5). UTC and named DATE-TIME values both identify instants. An
+/// imported DTSTART and DUE can use different clocks for those instants.
+enum ICalDateKind {
+  date,
+  utc,
+  floating,
+  zoned;
+
+  bool get isAbsolute => this == utc || this == zoned;
+}
 
 /// A `DUE`, `DTSTART` or similar content line, read apart.
 class ICalDateLine {

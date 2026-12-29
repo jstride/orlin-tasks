@@ -12646,6 +12646,41 @@ void main() {
       expect(task.recurrenceRule, 'FREQ=DAILY');
     });
 
+    testWidgets('task Delete refuses a replacement during confirmation', (
+      tester,
+    ) async {
+      final tasks = await openEditor(tester);
+      await tap(tester, find.byTooltip('More actions'));
+      await tap(tester, find.text('Delete'));
+      expect(find.textContaining('"Read a chapter"'), findsOneWidget);
+      final original = await stored(tasks);
+      await tasks.updateTask(
+        original.copyWith(uid: 'replacement', etag: '"new"', title: 'New task'),
+      );
+      await tap(tester, find.widgetWithText(FilledButton, 'Delete task'));
+      expect(find.textContaining('Nothing was deleted.'), findsOneWidget);
+      expect((await stored(tasks)).uid, 'replacement');
+      expect(
+        (await tasks.loadPendingSyncTasks() as Success<List<Task>>).value,
+        isEmpty,
+      );
+    });
+
+    testWidgets('task Delete confirms and queues the displayed series', (
+      tester,
+    ) async {
+      final tasks = await openEditor(tester, importedRule: 'FREQ=DAILY');
+      await tap(tester, find.byTooltip('More actions'));
+      await tap(tester, find.text('Delete'));
+      expect(find.textContaining('whole series'), findsOneWidget);
+      await tap(tester, find.widgetWithText(FilledButton, 'Delete task'));
+      expect((await tasks.loadTasks() as Success<List<Task>>).value, isEmpty);
+      final queue =
+          (await tasks.loadPendingSyncTasks() as Success<List<Task>>).value;
+      expect(queue.single.uid, 'reading');
+      expect(queue.single.syncStatus, TaskSyncStatus.pendingDelete);
+    });
+
     testWidgets(
       'bulk Delete confirms visible tasks and protects collapsed history',
       (tester) async {

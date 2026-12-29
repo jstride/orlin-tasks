@@ -227,20 +227,12 @@ class NotificationReconcilingTaskRepository
 
   @override
   Future<Result<void>> deleteTask(String localId) async {
-    final existingTask = await _loadTask(localId);
-    final result = await delegate.deleteTask(localId);
-    if (result case Failure()) {
-      return result;
-    }
-    if (existingTask != null) {
-      await notificationService.cancelForTask(
-        existingTask,
-        showUserFeedback: false,
-      );
-      // The freed slot goes to the next soonest reminder.
-      await _reconcileBudget(changedTaskIds: const {});
-    }
-    return result;
+    final result = await delegate.loadTasks();
+    if (result case Failure(:final error)) return Failure(error);
+    final tasks = (result as Success<List<Task>>).value;
+    final existing = tasks.where((task) => task.localId == localId).firstOrNull;
+    if (existing == null) return const Success(null);
+    return deleteTasks([existing]);
   }
 
   @override

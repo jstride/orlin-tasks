@@ -246,12 +246,26 @@ _Projection? _projection(
       return null;
     }
     final start = clock.read(fields['DTSTART']);
-    final dueFields = clock.read(fields['DUE']);
+    // Only DTSTART identifies occurrences and their exceptions. A timed DUE
+    // can use a different named zone or UTC, including for its END alarms.
+    final deadline = fields['DUE'];
+    if (deadline == null) return null;
+    var dueClock = clock;
+    if (clock.kind.isAbsolute) {
+      final date = parseDateLine(deadline.line);
+      if (date == null || !date.kind.isAbsolute) return null;
+      dueClock = OccurrenceClock.forSeries(
+        source,
+        localTimeZoneId,
+        scheduledStart: date,
+      );
+    }
+    final dueFields = dueClock.read(deadline);
     final first = clock.isDate && start == dueFields
         ? repairedDailyStart(source, task.uid)
         : start;
     final firstInstant = clock.instant(first);
-    final due = clock.instant(dueFields);
+    final due = dueClock.instant(dueFields);
     if (!due.isAfter(firstInstant)) return null;
     // Validate every addition before allowing even the first completion.
     // DTSTART must remain the first start, including across clock changes.
@@ -299,11 +313,12 @@ _Projection? _projection(
         if (!clock.isDate && !isValidRelativeTrigger(alarm)) return null;
         final end = alarm.parameter('RELATED')?.toUpperCase() == 'END';
         final anchor = end ? due : firstInstant;
+        final zone = end ? dueClock.zone : clock.zone;
         reminderAt = (shift) {
           final at = anchor.add(shift);
           final reminder = clock.isDate
               ? dateAlarmInstant(at, alarm, localTimeZoneId: localTimeZoneId)
-              : offset.addTo(at, zone: clock.zone);
+              : offset.addTo(at, zone: zone);
           return reminder ?? (throw _unsupported);
         };
       } else {

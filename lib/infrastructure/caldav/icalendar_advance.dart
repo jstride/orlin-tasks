@@ -116,8 +116,9 @@ Task? advanceCalendarTask(Task task, {String? localTimeZoneId}) {
     reminderAt: nextReminder,
   );
   // Elapsed time can land DUE in the second pass through a repeated hour.
-  // Check the writer's actual clock before saving the series and its history.
-  if (clock.zone != null) {
+  // Check either named anchor and floating times before saving the series
+  // and its history. Even a UTC start can have a named deadline.
+  if (clock.zone != null || schedule.zones.isNotEmpty) {
     CalendarSchedule.forTask(next, source, deviceZone: deviceZone);
   }
   return next;

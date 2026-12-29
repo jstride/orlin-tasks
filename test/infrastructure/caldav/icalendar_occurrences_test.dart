@@ -657,6 +657,93 @@ END:VTIMEZONE''',
     });
   });
 
+  group('Batch 6AQ separate start and deadline clocks with exclusions', () {
+    const perthStart = ';TZID=Australia/Perth:20261003T160000';
+    const sydneyDue = '$sydney:20261003T190000';
+    Task series(
+      String start,
+      String due, {
+      bool end = true,
+      String? extra,
+      String after = '',
+    }) {
+      final task = _series(
+        timed: true,
+        rule: 'FREQ=DAILY;COUNT=3',
+        extra: extra ?? 'EXDATE$start',
+        after: after,
+        trigger: end ? 'TRIGGER;RELATED=END:-P1D' : 'TRIGGER:-P1D',
+        reminder: DateTime.utc(2026, 10, 2, end ? 9 : 8),
+      );
+      return task.copyWith(
+        dueAt: DateTime.utc(2026, 10, 3, 9),
+        sourceTodoIndex: task.sourceTodoIndex,
+        sourceCalendarData: task.sourceCalendarData!
+            .replaceFirst('DTSTART:20261216T235941Z', 'DTSTART$start')
+            .replaceFirst('DUE:20261217T001007Z', 'DUE$due'),
+      );
+    }
+
+    for (final (start, due, dueHour, reminderHour) in const [
+      (perthStart, sydneyDue, 9, 10),
+      (':20261003T080000Z', sydneyDue, 9, 10),
+      ('$sydney:20261003T180000', ':20261003T090000Z', 8, 8),
+    ]) {
+      test('DTSTART$start with DUE$due keeps the END calendar day', () {
+        final master = series(start, due);
+        final current = projectCalendarOccurrence(master);
+        // On 4 October Sydney jumps ahead. Only a Sydney start changes
+        // the deadline instant, and only a Sydney DUE gives a 23-hour day.
+        expect(current.dueAt, DateTime.utc(2026, 10, 4, dueHour));
+        expect(current.reminderAt, DateTime.utc(2026, 10, 3, reminderHour));
+        final next = advanceExcludedOccurrence(current)!;
+        expect(next.pendingRepeatStart, DateTime.utc(2026, 10, 5, dueHour - 1));
+        expect(next.dueAt, DateTime.utc(2026, 10, 5, dueHour));
+        expect(next.reminderAt, DateTime.utc(2026, 10, 4, dueHour));
+        expect(advanceExcludedOccurrence(next), isNull);
+
+        final extra = <String>[];
+        final wire = calendarMasterForWrite(next, extraProperties: extra);
+        expect(extra, ['EXDATE$start'.replaceFirst('20261003', '20261004')]);
+        expect(wire.pendingRepeatStart, isNull);
+        expect(wire.dueAt, master.dueAt);
+        expect(wire.reminderAt, master.reminderAt);
+        expect(wire.recurrenceRule, master.recurrenceRule);
+        expect(wire.sourceCalendarData, master.sourceCalendarData);
+      });
+    }
+
+    test('a START alarm follows the Perth start through Sydney DST', () {
+      final master = series(perthStart, sydneyDue, end: false);
+      final current = projectCalendarOccurrence(master);
+      expect(current.dueAt, DateTime.utc(2026, 10, 4, 9));
+      expect(current.reminderAt, DateTime.utc(2026, 10, 3, 8));
+    });
+
+    test('the deadline zone cannot identify an exception', () {
+      const sameStart = '$sydney:20261003T180000';
+      for (final master in [
+        series(perthStart, sydneyDue, extra: 'EXDATE$sameStart'),
+        series(
+          perthStart,
+          sydneyDue,
+          extra: 'EXDATE$perthStart\nRDATE$sameStart',
+        ),
+        series(
+          perthStart,
+          sydneyDue,
+          after:
+              'BEGIN:VTODO\nUID:series\nRECURRENCE-ID$sameStart\nSTATUS:COMPLETED\nEND:VTODO',
+        ),
+        series(perthStart, ':20261003T190000'),
+        series(perthStart, ';TZID=Unknown/Zone:20261003T190000'),
+      ]) {
+        expect(projectCalendarOccurrence(master), same(master));
+        expect(() => advanceExcludedOccurrence(master), throwsFormatException);
+      }
+    });
+  });
+
   group('Batch 6K floating and named-zone exceptions', () {
     for (final (label, basis, device, until) in const [
       ('floating', '', 'Australia/Sydney', '20261004T090000'),

@@ -150,12 +150,20 @@ void main() {
       expect(result, isA<Success<void>>());
     }
 
-    test('bulk delete protects both sides of an interrupted move', () async {
-      expect(await taskRepository.deleteTasks([pending]), isA<Failure<void>>());
+    test('single and bulk delete protect both sides of a move', () async {
+      Future<void> rejectDelete(Task task) async {
+        expect(
+          await taskRepository.deleteTask(task.localId),
+          isA<Failure<void>>(),
+        );
+        expect(await taskRepository.deleteTasks([task]), isA<Failure<void>>());
+      }
+
+      await rejectDelete(pending);
       await record();
       await taskRepository.updateTask(copy);
-      expect(await taskRepository.deleteTasks([copy]), isA<Failure<void>>());
-      expect(await taskRepository.deleteTasks([pending]), isA<Failure<void>>());
+      await rejectDelete(copy);
+      await rejectDelete(pending);
       expect(
         database.raw.select('SELECT * FROM task_move_copies'),
         hasLength(1),
@@ -1214,7 +1222,7 @@ void main() {
     },
   );
 
-  group('bulk delete', () {
+  group('single and bulk delete', () {
     final series =
         task(
           localId: 'https://example.com/calendars/demo/tasks/series.ics',
@@ -1338,6 +1346,67 @@ END:VCALENDAR''',
       },
     );
 
+    test('a single confirmation cannot remove a different revision', () async {
+      for (final replacement in [
+        other.copyWith(etag: '"changed"'),
+        other.copyWith(uid: 'replacement'),
+        other.copyWith(remoteUri: other.remoteUri!.resolve('moved.ics')),
+      ]) {
+        await taskRepository.updateTask(replacement);
+        expect(await taskRepository.deleteTasks([other]), isA<Failure<void>>());
+        final current = (await visible()).singleWhere(
+          (task) => task.localId == other.localId,
+        );
+        expect(current.uid, replacement.uid);
+        expect(current.etag, replacement.etag);
+        expect(current.remoteUri, replacement.remoteUri);
+      }
+    });
+
+    test('RDATE on a task requires a series warning, unlike a zone', () async {
+      const zoned = '''BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTIMEZONE
+TZID:Sample
+BEGIN:STANDARD
+DTSTART:20250101T000000
+TZOFFSETFROM:+0100
+TZOFFSETTO:+0100
+RDATE:20260101T000000
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VTODO
+UID:other
+DTSTART;TZID=Sample:20260623T090000
+END:VTODO
+END:VCALENDAR''';
+      final hiddenSeries = other.copyWith(
+        sourceCalendarData: zoned.replaceFirst(
+          'END:VTODO',
+          'rdate;TZID=Sample:20260630T090000\nEND:VTODO',
+        ),
+      );
+      await taskRepository.updateTask(hiddenSeries);
+      expect(
+        await taskRepository.deleteTask(other.localId),
+        isA<Failure<void>>(),
+      );
+      expect(
+        await taskRepository.deleteTasks([draft, hiddenSeries]),
+        isA<Failure<void>>(),
+      );
+      expect(await visible(), hasLength(3));
+
+      await taskRepository.updateTask(
+        other.copyWith(sourceCalendarData: zoned),
+      );
+      expect(
+        await taskRepository.deleteTask(other.localId),
+        isA<Success<void>>(),
+      );
+      expect(await visible(), hasLength(2));
+    });
+
     test(
       'rejects an unrelated VTODO, a second master or an override alone',
       () async {
@@ -1360,6 +1429,10 @@ END:VCALENDAR''',
           series.copyWith(clearRecurrenceRule: true),
         ]) {
           await taskRepository.updateTask(ambiguous);
+          expect(
+            await taskRepository.deleteTask(ambiguous.localId),
+            isA<Failure<void>>(),
+          );
           final result = await taskRepository.deleteTasks([draft, ambiguous]);
           expect(result, isA<Failure<void>>());
           expect(await visible(), hasLength(3));

@@ -281,6 +281,142 @@ void main() {
     });
   });
 
+  group('Batch 6AP mixed UTC and named times', () {
+    const zone = 'Australia/Sydney';
+    const perth = 'Australia/Perth';
+    const trigger = 'TRIGGER;RELATED=END:-P1D';
+
+    for (final utcStart in [true, false]) {
+      final start = utcStart
+          ? 'DTSTART:20261003T080000Z'
+          : 'DTSTART;TZID=$zone:20261003T180000';
+      final due = utcStart
+          ? 'DUE;TZID=$zone:20261003T190000'
+          : 'DUE:20261003T090000Z';
+      for (final day in [3, 4, 5]) {
+        final action = day == 3 ? 'rename' : 'advance to $day October';
+        test('$action preserves the time basis of $start and $due', () async {
+          final task = await seed(
+            [start, due, 'RRULE:FREQ=DAILY;COUNT=3'],
+            zone: sydney,
+            trigger: trigger,
+          );
+          expect(task.dueAt, DateTime.utc(2026, 10, 3, 9));
+          expect(task.reminderAt, DateTime.utc(2026, 10, 2, 9));
+          var draft = task.copyWith(
+            title: 'Renamed',
+            syncStatus: TaskSyncStatus.pendingUpdate,
+          );
+          for (var i = 3; i < day; i++) {
+            draft = advanceCalendarTask(draft, localTimeZoneId: perth)!;
+          }
+          // Sydney moves ahead on 4 October. The task still lasts an hour.
+          // A nominal day before the Sydney deadline is then only 23 hours.
+          final hour = day == 3 || utcStart ? 9 : 8;
+          expect(draft.dueAt, DateTime.utc(2026, 10, day, hour));
+          expect(
+            draft.reminderAt,
+            DateTime.utc(2026, 10, day - 1, utcStart && day == 4 ? 10 : hour),
+          );
+          server.normalizeUpload = (body) => body.replaceFirst(
+            'VERSION:2.0\r\n',
+            'VERSION:2.0\r\nX-WR-CALNAME:Test\r\n',
+          );
+          expect(await save(draft), isA<Success<Task>>());
+          final body = server.requests
+              .singleWhere((r) => r.method == 'PUT')
+              .body;
+          expect(body, contains(start.replaceFirst('20261003', '2026100$day')));
+          final nextDue = utcStart
+              ? 'DUE;TZID=$zone:2026100${day}T200000'
+              : 'DUE:2026100${day}T080000Z';
+          expect(body, contains(day == 3 ? due : nextDue));
+          expect(body, contains('RRULE:FREQ=DAILY;COUNT=${6 - day}'));
+          expect(body, contains(trigger));
+          final stored = await load();
+          expect(stored.dueAt, draft.dueAt);
+          expect(stored.reminderAt, draft.reminderAt);
+          expect(
+            serverHasTaskUpdate(stored, draft, localTimeZoneId: perth),
+            isTrue,
+          );
+        });
+      }
+    }
+
+    test('a UTC start still rejects a second-pass Sydney deadline', () async {
+      final task = await seed([
+        'DTSTART:20260403T153000Z',
+        'DUE;TZID=$zone:20260404T033000',
+        'RRULE:FREQ=DAILY;COUNT=2',
+      ], zone: sydney);
+      // 16:30Z on 4 April is the second 02:30 in Sydney on 5 April.
+      expect(
+        () => advanceCalendarTask(task, localTimeZoneId: perth),
+        throwsFormatException,
+      );
+    });
+
+    test('a UTC deadline is unambiguous during the Sydney fold', () async {
+      final task = await seed([
+        'DTSTART;TZID=$zone:20260404T013000',
+        'DUE:20260403T163000Z',
+        'RRULE:FREQ=DAILY;COUNT=2',
+      ], zone: sydney);
+      final next = advanceCalendarTask(task, localTimeZoneId: perth)!;
+      expect(next.dueAt, DateTime.utc(2026, 4, 4, 16, 30));
+      expect(await save(next), isA<Success<Task>>());
+      expect(
+        remote.objects.values.single.calendarData,
+        contains('DUE:20260404T163000Z'),
+      );
+    });
+  });
+
+  group('Batch 6AP and 6AQ fixture', () {
+    const perth = 'Australia/Perth';
+    DateTime at(int day, int hour) => DateTime.utc(2027, 10, day, hour - 8);
+    final fixture = File('test/fixtures/caldav_6ap_6aq.ics').readAsStringSync();
+    for (final (id, firstReminder, day, due, reminder) in const [
+      ('6ap-h40', 17, 3, 17, 18),
+      ('6ap-h41', 17, 3, 16, 16),
+      ('6aq-h42', 18, 4, 17, 17),
+    ]) {
+      test('rename and complete $id once in Perth', () async {
+        // Each CalDAV resource holds one UID and both supplied VTIMEZONEs.
+        final uid = 'orlin-$id@example.invalid';
+        final data = fixture.replaceAllMapped(
+          RegExp(r'BEGIN:VTODO.*?END:VTODO\r?\n', dotAll: true),
+          (match) => match[0]!.contains('UID:$uid') ? match[0]! : '',
+        );
+        remote.addTask(objectName: '$id.ics', calendarData: data);
+        final original = await load();
+        expect(original.uid, uid);
+        expect(original.dueAt, at(day - 1, 17));
+        expect(original.reminderAt, at(day - 2, firstReminder));
+        final rename = await save(original.copyWith(title: 'Renamed'));
+        final renamed = (rename as Success<Task>).value;
+        final next = advanceCalendarTask(renamed, localTimeZoneId: perth)!;
+        expect(await save(next), isA<Success<Task>>());
+        final saved = await load();
+        expect(saved.title, 'Renamed');
+        expect(saved.dueAt, at(day, due));
+        expect(saved.reminderAt, at(day - 1, reminder));
+        expect(
+          saved.recurrenceRule,
+          id == '6aq-h42' ? 'FREQ=DAILY;COUNT=3' : 'FREQ=DAILY;COUNT=2',
+        );
+        expect(saved.sourceCalendarData, contains('TRIGGER;RELATED=END:-P1D'));
+        if (id == '6aq-h42') {
+          expect(
+            saved.sourceCalendarData,
+            contains('EXDATE;TZID=$perth:20271003T160000'),
+          );
+        }
+      });
+    }
+  });
+
   const allDay = [
     'DTSTART;X-SOURCE=client;VALUE=DATE:20261004',
     'DUE;VALUE=DATE:20261005',

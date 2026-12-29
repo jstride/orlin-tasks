@@ -93,12 +93,17 @@ class CalendarSchedule {
       final pending = task.pendingRepeatStart;
       // A completion moves both instants, but each keeps its own calendar.
       // In particular, a nominal day before DUE follows the deadline's zone.
-      final movingStartId = pending == null || task.dueIsDateOnly
-          ? null
-          : prior?.tzid;
+      final movingTimes =
+          pending != null &&
+          !task.dueIsDateOnly &&
+          prior != null &&
+          prior.kind.isAbsolute;
       final String? dueId;
-      if (movingStartId != null) {
-        dueId = sourceDue?.parameter('TZID') ?? movingStartId;
+      if (movingTimes) {
+        // A trailing Z explicitly selects UTC. Only fall back to the
+        // start's clock when the source has no absolute deadline.
+        final utcDue = sourceDue?.rawValue.trim().endsWith('Z') ?? false;
+        dueId = utcDue ? null : sourceDue?.parameter('TZID') ?? prior.tzid;
       } else if (retained != null) {
         dueId = retained.tzid;
       } else {
@@ -110,7 +115,7 @@ class CalendarSchedule {
           source,
         )?.name;
       }
-      final startId = movingStartId ?? dueId;
+      final startId = movingTimes ? prior.tzid : dueId;
       for (final id in {dueId, startId}.nonNulls) {
         zones[id] = source.resolveZone(id) ?? (throw _invalid);
       }
@@ -305,7 +310,9 @@ ICalDateLine? _unchangedDue(
   final date = _readDate(field.line);
   if (dateOnly != (date.kind == ICalDateKind.date) ||
       (dateOnly && field.parameter('VALUE') == null) ||
-      (start != null && start.kind != date.kind)) {
+      (start != null &&
+          start.kind != date.kind &&
+          !(start.kind.isAbsolute && date.kind.isAbsolute))) {
     return null;
   }
   final wall = parseCalendarFields(date.value)!;
@@ -335,8 +342,8 @@ DateTime _localClock(DateTime instant, tz.Location? zone) {
   );
 }
 
-// Match a valid start's UTC, floating or zoned form. Two local times may
-// use different TZIDs. UTC is also unambiguous in a repeated local hour.
+// Choose a clock for a new or edited deadline. A retained or advanced
+// deadline already has its own clock, independent of the start.
 tz.Location? _dueZone(
   DateTime due,
   bool dateOnly,

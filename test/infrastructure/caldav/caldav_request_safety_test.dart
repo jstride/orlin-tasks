@@ -431,6 +431,9 @@ END:VCALENDAR</c:calendar-data>''');
       task: task.copyWith(
         remoteUri: server.resolve('/home/tasks/item.ics'),
         etag: '"v1"',
+        sourceCalendarData:
+            'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:item\r\n'
+            'SUMMARY:Delete me\r\nEND:VTODO\r\nEND:VCALENDAR\r\n',
       ),
       username: 'demo',
       password: 'secret',

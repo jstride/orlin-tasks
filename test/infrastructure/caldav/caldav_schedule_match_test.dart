@@ -104,6 +104,49 @@ void main() {
     }
   });
 
+  group('Batch 6AP mixed UTC and named times', () {
+    const namedStart = 'DTSTART;TZID=$perth:20270101T160000';
+    const namedDue = 'DUE;TZID=$perth:20270101T170000';
+    for (final (first, last, changed) in [
+      (start, namedDue, due),
+      (namedStart, due, namedDue),
+    ]) {
+      final original = '$first\r\n$last';
+      final draft = edit(original, repeating: true);
+      test('a rename cannot switch $last to $changed', () {
+        final saved = stored(draft, last, last);
+        final rewritten = stored(draft, last, changed);
+        expect(
+          serverHasTaskUpdate(saved, draft, localTimeZoneId: perth),
+          isTrue,
+        );
+        expect(
+          serverHasTaskUpdate(rewritten, draft, localTimeZoneId: perth),
+          isFalse,
+        );
+        expect(restoresDraftCalendar(rewritten, draft), isFalse);
+      });
+
+      test('a pending advance cannot switch $last to $changed', () {
+        final pending = draft.copyWith(
+          pendingRepeatStart: DateTime.utc(2027, 1, 2, 8),
+          dueAt: DateTime.utc(2027, 1, 2, 9),
+        );
+        String next(String dates) => dates.replaceAll('20270101', '20270102');
+        final saved = stored(
+          pending,
+          original,
+          next(original),
+        ).copyWith(clearPendingRepeatStart: true);
+        final rewritten = stored(saved, next(last), next(changed));
+        expect(serverHasTaskUpdate(saved, pending), isTrue);
+        expect(serverHasTaskUpdate(rewritten, pending), isFalse);
+        expect(sameUploadedSchedule(saved, saved), isTrue);
+        expect(sameUploadedSchedule(saved, rewritten), isFalse);
+      });
+    }
+  });
+
   group('Batch 6AI explicit starts with deadlines', () {
     for (final (first, last) in [(start, due), (day, deadline)]) {
       test('only a missing $first can be restored from the draft', () {

@@ -312,7 +312,7 @@ void main() {
   test(
     'schedules, reschedules and cancels notifications after task CRUD',
     () async {
-      final delegate = _MemoryTaskRepository();
+      final delegate = _BatchTaskRepository();
       final gateway = _RecordingNotificationGateway();
       final repository = NotificationReconcilingTaskRepository(
         delegate: delegate,
@@ -342,7 +342,8 @@ void main() {
         containsAll(notificationIdsForTask(task.localId)),
       );
 
-      await repository.deleteTask(task.localId);
+      gateway.cancelled.clear();
+      expect(await repository.deleteTask(task.localId), isA<Success<void>>());
       expect(
         gateway.cancelled,
         containsAll(notificationIdsForTask(task.localId)),

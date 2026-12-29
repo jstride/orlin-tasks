@@ -1007,11 +1007,31 @@ class HttpCalDavDiscoveryService
       if (etag == null) {
         return const Failure(_missingEtag);
       }
-      if (task.sourceCalendarData case final source?) {
-        _parseTaskProperties(
-          SourceCalendarParts.parse(source, todoIndex: task.sourceTodoIndex),
-          expectedUid: task.uid,
-        );
+      // Older queues could contain a move source or an entire shared
+      // resource chosen from a single task. Recheck before sending DELETE.
+      if (task.remoteCollectionId != null &&
+          task.remoteCollectionId != task.collectionId) {
+        return const Failure(unsafeCalendarEdit);
+      }
+      var source = task.sourceCalendarData;
+      if (source == null) {
+        final original = await _readCalendarObject(session, remoteUri);
+        if (original.statusCode == 404 || original.statusCode == 410) {
+          return const Success(null);
+        }
+        if (original.statusCode != 200 ||
+            _strongEtag(original.headers['etag']) != etag) {
+          return const Failure(_missingEtag);
+        }
+        source = utf8.decode(original.bodyBytes);
+      }
+      if (!canDeleteTaskResource(
+        source,
+        uid: task.uid,
+        todoIndex: task.sourceTodoIndex,
+        repeating: task.recurrenceRule != null,
+      )) {
+        return const Failure(unsafeCalendarEdit);
       }
       final request = session.request('DELETE', remoteUri)
         ..headers['if-match'] = etag;
@@ -1043,12 +1063,7 @@ class HttpCalDavDiscoveryService
     } on _UnconfirmedWrite {
       return const Failure(_unconfirmedDelete);
     } on FormatException {
-      return const Failure(
-        AppError(
-          code: AppErrorCode.validationFailed,
-          message: 'The cached calendar data could not be safely deleted.',
-        ),
-      );
+      return const Failure(unsafeCalendarEdit);
     } on _UnsafeCalDavUrl {
       return const Failure(_UnsafeCalDavUrl.error);
     } on _CalDavFailure catch (failure) {

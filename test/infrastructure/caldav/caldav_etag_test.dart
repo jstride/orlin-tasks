@@ -178,6 +178,74 @@ void main() {
     }
   });
 
+  group('Batch 6AP mixed UTC and named times on GET and retry', () {
+    const utc = 'DUE:20270102T090000Z';
+    const named = 'DUE;TZID=Australia/Sydney:20270102T200000';
+    for (final (start, due, changed) in [
+      ('DTSTART:20270101T080000Z', named, utc),
+      ('DTSTART;TZID=Australia/Sydney:20270101T190000', utc, named),
+    ]) {
+      final pending = edit.copyWith(
+        pendingRepeatStart: DateTime.utc(2027, 1, 2, 8),
+        dueAt: DateTime.utc(2027, 1, 2, 9),
+        reminderAt: DateTime.utc(2027, 1, 1, 9),
+        recurrenceRule: 'FREQ=DAILY;COUNT=2',
+        sourceTodoIndex: 0,
+        sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+          'END:VTODO',
+          '$start\r\n${due.replaceFirst('20270102', '20270101')}\r\n'
+              'RRULE:FREQ=DAILY;COUNT=3\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n'
+              'DESCRIPTION:Alert\r\nTRIGGER;RELATED=END:-P1D\r\nEND:VALARM\r\nEND:VTODO',
+        ),
+      );
+      for (final (returned, matches) in [
+        (changed, false),
+        (due.replaceFirst('DUE', 'DUE;VALUE=DATE-TIME'), true),
+      ]) {
+        test('a pending advance verifies $due against $returned', () async {
+          await checkStoredCopy(pending, due, returned, matches: matches);
+        });
+      }
+    }
+  });
+
+  group('Batch 6AQ excluded starts on GET and retry', () {
+    const start = 'DTSTART;TZID=Australia/Perth:20261003T160000';
+    const due = 'DUE;TZID=Australia/Sydney:20261003T190000';
+    const rule = 'FREQ=DAILY;COUNT=3';
+    const first = 'EXDATE;TZID=Australia/Perth:20261003T160000';
+    const second = 'EXDATE;TZID=Australia/Perth:20261004T160000';
+    const alarm = 'TRIGGER;RELATED=END:-P1D';
+    final rename = edit.copyWith(
+      title: 'Renamed',
+      dueAt: DateTime.utc(2026, 10, 4, 9),
+      reminderAt: DateTime.utc(2026, 10, 3, 10),
+      recurrenceRule: rule,
+      sourceTodoIndex: 0,
+      sourceCalendarData: edit.sourceCalendarData!.replaceFirst(
+        'END:VTODO',
+        '$start\r\n$due\r\nRRULE:$rule\r\n$first\r\n'
+            'BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Alert\r\n'
+            '$alarm\r\nEND:VALARM\r\nEND:VTODO',
+      ),
+    );
+    for (final advance in [false, true]) {
+      final action = advance ? 'completion' : 'rename';
+      for (final (returned, matches) in [
+        ('DUE;VALUE=DATE-TIME;TZID=Australia/Sydney:20261003T190000', true),
+        ('DUE;TZID=Australia/Melbourne:20261003T190000', false),
+      ]) {
+        test('$action checks the original master against $returned', () async {
+          final pending = advance ? advanceExcludedOccurrence(rename)! : rename;
+          await checkStoredCopy(pending, due, returned, matches: matches);
+          final fields = requests.first.body.split('\r\n');
+          expect(fields, containsAll([start, first, 'RRULE:$rule', alarm]));
+          expect(fields.contains(second), advance);
+        });
+      }
+    }
+  });
+
   group('Batch 6AL task progress on GET and REPORT', () {
     const progress = 'PERCENT-COMPLETE;X-CLIENT=desk:45';
     final pending = edit.copyWith(

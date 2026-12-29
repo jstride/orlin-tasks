@@ -52,6 +52,8 @@ abstract interface class TaskRepository {
     required bool keepLocal,
   });
 
+  /// Delete the current task by ID. After a confirmation, use
+  /// [TaskBatchDeleter.deleteTasks] with the original snapshot instead.
   Future<Result<void>> deleteTask(String localId);
 
   /// A server acknowledgement may only remove the submitted deletion.

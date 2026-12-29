@@ -1132,39 +1132,86 @@ END:VCALENDAR'''),
     },
   );
 
-  test('deletes vtodo tasks with etag precondition', () async {
-    late http.Request capturedRequest;
-    final service = HttpCalDavDiscoveryService(
-      client: MockClient((request) async {
-        capturedRequest = request;
-        return http.Response('', 204);
-      }),
+  group('queued DELETE', () {
+    final pending = etagTestTask(DateTime.utc(2026))
+        .copyWith(syncStatus: TaskSyncStatus.pendingDelete);
+    final legacy = pending.copyWith(clearSourceCalendarData: true);
+    final siblings = etagSource.replaceFirst(
+      'END:VCALENDAR',
+      'BEGIN:VTODO\nUID:other\nEND:VTODO\nEND:VCALENDAR',
     );
-    final now = DateTime.utc(2026, 6, 23, 10);
+    final requests = <http.Request>[];
+    late http.Response original;
 
-    final result = await service.deleteTask(
-      serverUrl: Uri.parse('https://example.com/caldav/'),
-      task: Task(
-        localId: 'https://example.com/calendars/demo/tasks/task-1.ics',
-        accountId: 'account-1',
-        collectionId: 'collection-1',
-        remoteUri: Uri.parse(
-          'https://example.com/calendars/demo/tasks/task-1.ics',
+    Future<Result<void>> delete(Task task) {
+      requests.clear();
+      final service = HttpCalDavDiscoveryService(
+        client: MockClient((request) async {
+          requests.add(request);
+          return request.method == 'GET' ? original : http.Response('', 204);
+        }),
+      );
+      return service.deleteTask(
+        serverUrl: Uri.parse('https://example.com/caldav/'),
+        task: task,
+        username: 'demo',
+        password: 'secret',
+      );
+    }
+
+    test('deletes vtodo tasks with etag precondition', () async {
+      expect(await delete(pending), isA<Success<void>>());
+      expect(requests.single.method, 'DELETE');
+      expect(requests.single.headers['if-match'], pending.etag);
+    });
+
+    test('refuses unsafe cached tasks before any request', () async {
+      for (final task in [
+        pending.copyWith(remoteCollectionId: 'other-list'),
+        pending.copyWith(sourceCalendarData: siblings, sourceTodoIndex: 0),
+        pending.copyWith(
+          sourceCalendarData: etagSource.replaceFirst(
+            'END:VTODO',
+            'RDATE:20260701T100000Z\nEND:VTODO',
+          ),
         ),
-        uid: 'task-1',
-        etag: '"etag-1"',
-        title: 'Delete me',
-        status: TaskStatus.needsAction,
-        createdAt: now,
-        updatedAt: now,
-        syncStatus: TaskSyncStatus.pendingDelete,
-      ),
-      username: 'demo',
-      password: 'secret',
-    );
+      ]) {
+        expect((await delete(task) as Failure<void>).error, unsafeCalendarEdit);
+        expect(requests, isEmpty);
+      }
+    });
 
-    expect(result, isA<Success<void>>());
-    expect(capturedRequest.method, 'DELETE');
-    expect(capturedRequest.headers['if-match'], '"etag-1"');
+    test(
+      'recovers only a verified and safe original for a legacy row',
+      () async {
+        for (final (source, tag, error) in [
+          (siblings, pending.etag, AppErrorCode.validationFailed),
+          (
+            etagSource.replaceFirst('UID:task-1', 'UID:new'),
+            pending.etag,
+            AppErrorCode.validationFailed,
+          ),
+          (etagSource, '"changed"', AppErrorCode.syncConflict),
+          (etagSource, null, AppErrorCode.syncConflict),
+        ]) {
+          original = http.Response(source, 200, headers: {'etag': ?tag});
+          expect((await delete(legacy) as Failure<void>).error.code, error);
+          expect(requests.single.method, 'GET');
+        }
+        for (final status in [404, 410]) {
+          original = http.Response('', status);
+          expect(await delete(legacy), isA<Success<void>>());
+          expect(requests.single.method, 'GET');
+        }
+        original = http.Response(
+          etagSource,
+          200,
+          headers: {'etag': pending.etag!},
+        );
+        expect(await delete(legacy), isA<Success<void>>());
+        expect(requests.map((r) => r.method), ['GET', 'DELETE']);
+        expect(requests.last.headers['if-match'], pending.etag);
+      },
+    );
   });
 }

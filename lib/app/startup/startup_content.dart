@@ -958,7 +958,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onTaskTitleEdited: _updateTaskTitle,
               onTaskNotesEdited: _updateTaskNotes,
               onTaskCompletionToggled: _toggleTaskCompletion,
-              onTaskDeleted: _deleteTask,
+              onTaskDeleted: (task) => _deleteSelectedTasks([task]),
               onSync: () => _syncNow(source: 'task retry'),
               isSyncing: _isSyncing,
               onTodayChipFilterToggled: (collectionId) =>
@@ -3016,7 +3016,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _showQuickTaskError(error.message);
         return;
       }
-      _bulkSelectionController.deselectAll(tasks.map((task) => task.localId));
+      final deletedIds = tasks.map((task) => task.localId).toSet();
+      _bulkSelectionController.deselectAll(deletedIds);
+      if (deletedIds.contains(_selectedTaskId)) {
+        setState(() => _selectedTaskId = null);
+      }
       _invalidateHomeData();
     } finally {
       _deletingSelection = false;
@@ -3025,36 +3029,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     for (final account in widget.allAccounts) {
       if (!mounted) return;
       if (accountIds.contains(account.accountId)) {
-        await _pushPendingChanges(source: 'bulk-delete', account: account);
+        await _pushPendingChanges(
+          source: tasks.length == 1 ? 'delete' : 'bulk-delete',
+          account: account,
+        );
       }
-    }
-  }
-
-  Future<void> _deleteTask(Task task) async {
-    final confirmed = await _confirmTaskDeletion([task]);
-    if (!confirmed || !mounted) {
-      return;
-    }
-
-    final repository = await ref.read(taskRepositoryProvider.future);
-    final result = await repository.deleteTask(task.localId);
-    switch (result) {
-      case Success():
-        setState(() {
-          if (_selectedTaskId == task.localId) {
-            _selectedTaskId = null;
-          }
-        });
-        _invalidateHomeData();
-        final syncAccount = _accountForTask(task);
-        if (syncAccount != null) {
-          await _pushPendingChanges(source: 'delete', account: syncAccount);
-        }
-      case Failure(:final error):
-        if (!mounted) {
-          return;
-        }
-        _showPlainSnackBar(context, error.message);
     }
   }
 

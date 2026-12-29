@@ -697,14 +697,26 @@ Safe default:
 
 ### Deleting selected tasks
 
-The selection menu confirms the displayed tasks once, including any whole
-repeating series. The app passes those snapshots to `TaskBatchDeleter`.
+Both the task menu and the selection menu confirm the displayed tasks
+once, including any whole repeating series. The app passes those snapshots
+to `TaskBatchDeleter` even for one task. An ID alone could refer to a
+replacement that arrived while the dialog was open.
 SQLite checks each stored revision in one write transaction. A changed or
 missing row, unresolved conflict, unfinished move or ambiguous calendar
 resource rolls back the selection. Unsynced creates are removed locally.
 Existing server tasks enter the usual `pendingDelete` queue. Observers
 receive one update after commit. The notification repository then cancels
 each deleted task's alerts and rebalances the reminder budget once.
+
+DELETE removes an entire calendar resource. A confirmed master may include
+its own overrides. Reject an override alone, another UID, a second master
+or an ambiguous component index. A direct `RDATE` or `RRULE` requires
+whole-series confirmation. A time zone's observance dates are separate.
+Before sending a queued DELETE, recheck the resource and reject a pending
+move to another list. For an older row without a cached source, GET the
+original URI and verify its strong ETag, UID and component scope. Keep the
+original ETag for `If-Match`. HTTP 404 or 410 confirms absence.
+See [Batch 6AR](../TODO/CALDAV-COMPLIANCE.md#batch-6ar-single-task-deletion).
 
 The transaction covers the local queue. Sync handles each affected account
 and each conditional server deletion independently, including offline retry
@@ -1233,6 +1245,9 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   with a deadline, verify both `DTSTART` and `DUE` against the outgoing
   schedule. Each must retain its own UTC, floating or named time basis,
   including the expected `TZID` and zone definition where applicable.
+  For an imported repeat with one UTC value and one named value, keep
+  the `Z` on the UTC field through renames and offline completions. Check
+  a named deadline for a repeated hour even when the start is UTC.
   A different zone can give the same first deadline and shift later ones.
 - **Check how the alarm repeats.** For a simple series, a rename must
   preserve whether the reminder fires once at a fixed instant or relative
@@ -1414,7 +1429,12 @@ read. These rules are covered by `test/infrastructure/caldav/`.
   conflict. See [Batch 6I](../TODO/CALDAV-COMPLIANCE.md#batch-6i-reverting-blocked-details).
 - **Keep the original time basis.** Unrelated edits preserve floating,
   UTC, date-only and named-zone schedules, including a start excluded by
-  `EXDATE`. The reader and writer interpret an imported local time in a
+  `EXDATE`. For repeats with exceptions, read `DUE` and calendar-day END
+  reminders in the deadline's own zone. Use the start's clock for
+  `EXDATE`, `RDATE`, `RECURRENCE-ID` and START reminders. Advancing to the
+  next open occurrence adds an exclusion and leaves the master dates in place.
+  See [Batches 6AP and 6AQ](../TODO/CALDAV-COMPLIANCE.md#batches-6ap-and-6aq).
+  The reader and writer interpret an imported local time in a
   daylight-saving gap with the offset before the gap. New schedules still
   reject ambiguous repairs. Timed exceptions remain in the source even
   when Orlin cannot advance them. See [RFC 5545 §3.3.5](https://www.rfc-editor.org/rfc/rfc5545.html#section-3.3.5)
