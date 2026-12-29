@@ -179,8 +179,8 @@ Use the standard M3 type scale and role **names**; do not rename or resize.
 | `titleLarge` | 22 · 400 | list name, sheet title |
 | `titleMedium` | 16 · 500 | group headers |
 | `titleSmall` | 14 · 500 | dense labels |
-| `bodyLarge` | 16 · 400 | task title (primary view) |
-| `bodyMedium` | 14 · 400 | task title (list view), notes |
+| `bodyLarge` | 16 · 400 | task title (primary view), task detail notes |
+| `bodyMedium` | 14 · 400 | task title (list view) |
 | `bodySmall` | 12 · 400 | metadata, timestamps |
 | `labelLarge` | 14 · 500 | button & chip text |
 | `labelMedium` | 12 · 500 | counts |
@@ -2119,8 +2119,16 @@ list, a user list, search.
   target is pulled out by 12 so its glyph lands on that edge — a bigger leading
   inset than trailing reads as lopsided). The header reserves **no supporting-line
   row** (task detail never has one). Below it: **12dp between the metadata
-  tiles**, **16dp before the notes**, and the notes card sits on the tiles' **18dp
-  text inset** so the glyphs and the notes label share one edge.
+  tiles** and **16dp before Notes**. The Notes label and text share the tiles'
+  **18dp inset** so they line up with the glyphs.
+- **Read, select and edit Notes in place.** Use one filled multiline field.
+  Keep **Notes** above the text and show **Add notes** when empty. The field
+  grows to fit the full note and the detail pane handles scrolling. Focus
+  highlights the field while the label, type size, line breaks and height stay
+  in place. A click places the caret at the pointer. A drag selects just that
+  range, even on the first interaction. Keep native selection and copy commands.
+  Enter inserts a newline. Save changed text on focus loss. Selecting or
+  copying text alone leaves the task unchanged.
 - **Imported starts and durations.** Show **Starts** below the metadata
   tiles using the notes inset and the app's date and time preferences.
   A start alone leaves **Due** empty. With a duration, label the calculated
@@ -2929,6 +2937,7 @@ needed.
 
 | version | date | notes |
 |---------|------|-------|
+| 9.64 | 2026-12 | **Task detail notes.** Keep the full note in place when it gains focus so people can select and copy part of it directly. |
 | 9.63 | 2026-12 | **Sort by.** Use Title so each option names the task field it sorts by. |
 | 9.62 | 2026-12 | **Sort by.** Add Alphabetical and rename Manual to Date created to describe its actual order. |
 | 9.61 | 2026-12 | **Attachment actions.** Align Save and Download with Close. Keep progress and results separate from the buttons and announce the filename. |

@@ -20287,7 +20287,7 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
   final _titleFocusNode = FocusNode();
   final _notesFocusNode = FocusNode();
   var _isEditingTitle = false;
-  var _isEditingNotes = false;
+  var _hasNotesChanges = false;
   var _isSavingCompletion = false;
   Future<void>? _pendingInlineCommit;
 
@@ -20315,9 +20315,11 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
     if (!_isEditingTitle && oldWidget.task.title != widget.task.title) {
       _titleController.text = widget.task.title;
     }
-    if (!_isEditingNotes &&
-        oldWidget.task.description != widget.task.description) {
-      _notesController.text = widget.task.description ?? '';
+    final notes = widget.task.description ?? '';
+    if (!_hasNotesChanges &&
+        oldWidget.task.description != widget.task.description &&
+        _notesController.text != notes) {
+      _notesController.text = notes;
     }
   }
 
@@ -20347,7 +20349,7 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
   }
 
   void _handleNotesFocusChanged() {
-    if (!_notesFocusNode.hasFocus && _isEditingNotes) {
+    if (!_notesFocusNode.hasFocus && _hasNotesChanges) {
       _queueInlineCommit(_finishNotesEdit);
     }
   }
@@ -20381,23 +20383,6 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
     });
   }
 
-  void _startNotesEdit() {
-    setState(() {
-      _isEditingNotes = true;
-      _notesController.text = widget.task.description ?? '';
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) {
-        return;
-      }
-      _notesFocusNode.requestFocus();
-      _notesController.selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: _notesController.text.length,
-      );
-    });
-  }
-
   Future<void> _finishTitleEdit() async {
     final nextTitle = _titleController.text.trim();
     setState(() {
@@ -20412,10 +20397,11 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
   }
 
   Future<void> _finishNotesEdit() async {
+    _hasNotesChanges = false;
     final nextNotes = _notesController.text.trim();
-    setState(() {
-      _isEditingNotes = false;
-    });
+    if (_notesController.text != nextNotes) {
+      _notesController.text = nextNotes;
+    }
     await widget.onNotesChanged(nextNotes);
   }
 
@@ -20427,7 +20413,7 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
     if (_isEditingTitle) {
       await _finishTitleEdit();
     }
-    if (_isEditingNotes) {
+    if (_hasNotesChanges) {
       await _finishNotesEdit();
     }
   }
@@ -20484,8 +20470,6 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
     final colorScheme = Theme.of(context).colorScheme;
     final bulkSelectionScope = _BulkSelectionScope.maybeOf(context);
     final orlinColors = _orlinColorsFor(context);
-    final notes = task.description?.trim();
-    final hasNotes = notes != null && notes.isNotEmpty;
     final derivedDue = schedule?.derivedDue;
     final String dueLabel;
     if (derivedDue != null && schedule != null) {
@@ -20797,13 +20781,7 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
               ),
             // 12 between the tiles, 16 before the notes (the DS detail rhythm).
             const SizedBox(height: 16),
-            _isEditingNotes
-                ? _notesEditor(context)
-                : _TaskNotesCard(
-                    notes: hasNotes ? notes : 'Add notes',
-                    isEmpty: !hasNotes,
-                    onTap: _startNotesEdit,
-                  ),
+            _notesEditor(context),
           ],
         ),
       ],
@@ -20901,18 +20879,29 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
   }
 
   Widget _notesEditor(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final body = theme.textTheme.bodyLarge;
     const borderRadius = BorderRadius.vertical(top: Radius.circular(4));
     return TextFormField(
       controller: _notesController,
       focusNode: _notesFocusNode,
-      minLines: 3,
-      maxLines: 6,
+      // The detail pane scrolls the full note. Keep the same text under the
+      // pointer when the user clicks or drags to copy part of it.
+      maxLines: null,
+      selectAllOnFocus: false,
       textInputAction: TextInputAction.newline,
-      style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.6),
+      style: body?.copyWith(height: 1.6),
       decoration: InputDecoration(
         labelText: 'Notes',
+        hintText: 'Add notes',
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+        // InputDecorator scales the floating label to 75% of this size.
+        labelStyle: TextStyle(fontSize: body?.fontSize),
         alignLabelWithHint: true,
+        visualDensity: VisualDensity.standard,
+        // M3 filled fields add 4dp per side, matching the tiles' 18dp inset.
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
         filled: true,
         fillColor: colorScheme.surfaceContainerHighest,
         border: UnderlineInputBorder(
@@ -20929,7 +20918,8 @@ class _TaskDetailPaneState extends ConsumerState<_TaskDetailPane> {
         ),
       ),
       onTapOutside: (_) => _notesFocusNode.unfocus(),
-      onFieldSubmitted: (_) => _queueInlineCommit(_finishNotesEdit),
+      onChanged: (value) => _hasNotesChanges = value != (task.description ?? ''),
+      onFieldSubmitted: (_) => _notesFocusNode.unfocus(),
     );
   }
 
@@ -21218,78 +21208,6 @@ class _TaskDetailInfoCardState extends State<_TaskDetailInfoCard> {
                   ),
                 ),
               ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TaskNotesCard extends StatelessWidget {
-  const _TaskNotesCard({
-    required this.notes,
-    required this.isEmpty,
-    required this.onTap,
-  });
-
-  final String notes;
-  final bool isEmpty;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Semantics(
-      button: true,
-      label: 'Edit notes',
-      child: SizedBox(
-        width: double.infinity,
-        child: Material(
-          color: Colors.transparent,
-          clipBehavior: Clip.antiAlias,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(4),
-              ),
-              border: Border(bottom: BorderSide(color: colorScheme.outline)),
-            ),
-            child: InkWell(
-              onTap: onTap,
-              overlayColor: _stateLayer(colorScheme.onSurface),
-              splashFactory: _splashFactoryFor(context),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 16,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Notes',
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      notes,
-                      style: textTheme.bodyLarge?.copyWith(
-                        color: isEmpty
-                            ? colorScheme.onSurfaceVariant
-                            : colorScheme.onSurface,
-                        height: 1.6,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             ),
           ),
         ),

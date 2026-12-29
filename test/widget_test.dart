@@ -11121,7 +11121,11 @@ void main() {
     final notesLabel = tester.getRect(
       find.descendant(of: drawer, matching: find.text('Notes')),
     );
-    expect(notesLabel.top - grid.bottom, 16 + 16); // 16 gap + 16 card padding
+    final notesInput = tester.getRect(
+      find.descendant(of: drawer, matching: find.byType(EditableText)),
+    );
+    expect(notesLabel.top - grid.bottom, 16 + 16); // 16 gap + 16 field padding
+    expect(notesInput.left - grid.left, 18);
     expect(notesLabel.left - grid.left, 18);
     final dueGlyph = tester.getRect(
       find.descendant(of: drawer, matching: find.byIcon(Symbols.event)),
@@ -14321,28 +14325,12 @@ void main() {
     expect(find.text('High'), findsOneWidget);
     expect(find.text('Notes'), findsOneWidget);
     expect(find.text('Synced'), findsNothing);
-    final detailColorScheme = Theme.of(tester.element(find.byType(HomeScreen)))
-        .colorScheme;
-    final notesField = find.ancestor(
-      of: find.text('Summarise the todo app changes.'),
-      matching: find.byWidgetPredicate((widget) {
-        if (widget is! DecoratedBox) {
-          return false;
-        }
-        final decoration = widget.decoration;
-        return decoration is BoxDecoration &&
-            decoration.borderRadius ==
-                const BorderRadius.vertical(top: Radius.circular(4)) &&
-            decoration.color == detailColorScheme.surfaceContainerHighest &&
-            decoration.border?.bottom.color == detailColorScheme.outline;
-      }),
+    final notesField = find.widgetWithText(TextFormField, 'Notes');
+    expectTaskEditorFilledField(notesField);
+    expect(
+      DefaultTextStyle.of(tester.element(find.text('Notes'))).style.color,
+      editorColorScheme.onSurfaceVariant,
     );
-    final notesLabels = tester
-        .widgetList<Text>(find.text('Notes'))
-        .where(
-          (text) => text.style?.color == detailColorScheme.onSurfaceVariant,
-        );
-    expect(notesLabels, isNotEmpty);
     final infoCard = find.ancestor(
       of: find.text('List'),
       matching: find.byWidgetPredicate((widget) {
@@ -14361,46 +14349,17 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('task-detail-title-control')));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.enterText(
-      find.byType(TextFormField).last,
+      find.widgetWithText(TextFormField, 'Draft release notes'),
       'Publish release notes',
     );
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Publish release notes'), findsWidgets);
 
-    await tester.tap(
-      find
-          .ancestor(
-            of: find.text('Summarise the todo app changes.'),
-            matching: find.byType(InkWell),
-          )
-          .last,
-    );
+    await tester.tap(notesField);
     await tester.pump(const Duration(milliseconds: 300));
-    final notesInputDecorator = tester.widget<InputDecorator>(
-      find.descendant(
-        of: find.widgetWithText(TextFormField, 'Notes'),
-        matching: find.byType(InputDecorator),
-      ),
-    );
-    final notesDecoration = notesInputDecorator.decoration;
-    final notesEnabledBorder =
-        notesDecoration.enabledBorder! as UnderlineInputBorder;
-    final notesFocusedBorder =
-        notesDecoration.focusedBorder! as UnderlineInputBorder;
-    expect(
-      notesDecoration.fillColor,
-      detailColorScheme.surfaceContainerHighest,
-    );
-    expect(notesEnabledBorder.borderRadius.topLeft, const Radius.circular(4));
-    expect(notesEnabledBorder.borderRadius.bottomLeft, Radius.zero);
-    expect(notesEnabledBorder.borderSide.color, detailColorScheme.outline);
-    expect(notesFocusedBorder.borderSide.color, detailColorScheme.primary);
-    expect(notesFocusedBorder.borderSide.width, 2);
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Notes'),
-      'Updated inline notes.',
-    );
+    expectTaskEditorFilledField(notesField);
+    await tester.enterText(notesField, 'Updated inline notes.');
     await tester.tap(
       find.ancestor(of: find.text('Priority'), matching: find.byType(InkWell)),
     );
@@ -15464,6 +15423,7 @@ void main() {
       int taskCount = 0,
       DateTime? reminderAt,
       String? firstTaskCalendar,
+      String? firstTaskNotes,
       SecureCredentialStore? credentials,
     }) async {
       tester.view.physicalSize = Size(width, height);
@@ -15504,6 +15464,7 @@ void main() {
                 uid: 'review-task-$index@example.com',
                 sourceCalendarData: index == 0 ? firstTaskCalendar : null,
                 title: 'Review task ${index + 1}',
+                description: index == 0 ? firstTaskNotes : null,
                 status: TaskStatus.needsAction,
                 dueAt: index == 0 && reminderAt != null ? null : dueAt,
                 reminderAt: reminderAt,
@@ -15540,6 +15501,96 @@ void main() {
       );
       await tester.pumpAndSettle();
     }
+
+    testWidgets(
+      'Windows keeps long task notes in place for mouse selection and copy',
+      (tester) async {
+        const tracking = 'AB123456789';
+        const notes =
+            'Your parcel has left the warehouse and is on its way. '
+            'The courier will leave it at the front door if nobody is home.\n'
+            'Order 1234\n'
+            'Standard delivery\n'
+            'One parcel\n'
+            'Tracking: $tracking\n'
+            'Keep this number for your records.\n';
+        await pumpHome(
+          tester,
+          width: 1280,
+          taskCount: 1,
+          firstTaskNotes: notes,
+        );
+        await tester.tap(find.text('Review task 1'));
+        await tester.pumpAndSettle();
+
+        final field = find.widgetWithText(TextFormField, 'Notes');
+        final editable = find.descendant(
+          of: field,
+          matching: find.byType(EditableText),
+        );
+        final controller = tester.widget<EditableText>(editable).controller;
+        Offset caretAt(int offset) {
+          final render = tester
+              .state<EditableTextState>(editable)
+              .renderEditable;
+          final caret = render.getLocalRectForCaret(
+            TextPosition(offset: offset),
+          );
+          return render.localToGlobal(caret.center);
+        }
+
+        // Use the positions from before focus, including a line beyond the
+        // old six-line limit and a paragraph that wraps at the drawer width.
+        final bounds = tester.getRect(field);
+        final index = notes.indexOf(tracking);
+        final start = caretAt(index);
+        final end = caretAt(index + tracking.length);
+        expect(bounds.contains(caretAt(notes.length)), isTrue);
+        await tester.tapAt(start, kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(controller.selection, TextSelection.collapsed(offset: index));
+        expect(tester.getRect(field), bounds);
+        expect(caretAt(index), start);
+        expect(caretAt(index + tracking.length), end);
+
+        await tester.pump(kDoubleTapTimeout);
+        await tester.dragFrom(
+          start,
+          end - start,
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+        expect(controller.selection.textInside(controller.text), tracking);
+        Object? clipboard;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') clipboard = call.arguments;
+            return null;
+          },
+        );
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        expect(clipboard, {'text': tracking});
+
+        // Copying must not save an edit or trim the original trailing newline.
+        await tester.tap(
+          find.byKey(const ValueKey('today-detail-drawer-close')),
+        );
+        await tester.pumpAndSettle();
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(HomeScreen)),
+        );
+        final repository = await container.read(taskRepositoryProvider.future);
+        final task =
+            (await repository.loadTasks() as Success<List<Task>>).value.single;
+        expect(task.description, notes);
+        expect(task.syncStatus, TaskSyncStatus.synced);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
 
     void expectNotClippedVertically(WidgetTester tester, Finder text) {
       final paragraph = tester.renderObject<RenderParagraph>(text);
