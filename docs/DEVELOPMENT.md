@@ -242,9 +242,56 @@ try {
 The test checks discovery, creation, editing, completion, reopening, moving
 and deletion against fresh server reads. It also revokes write access to one
 list, reopens SQLite after a refused edit and syncs a change to the other
-list. Once access returns, the queued edit waits for an explicit retry. The
-test checks status, duration and redaction in the app log store. Closing the
-fixture removes its temporary server data.
+list. Once access returns, the queued edit waits for an explicit retry. A
+second refusal checks that a pending deletion survives while the writable
+list clears. The test checks status, duration and redaction in the app log
+store. Closing the fixture removes its temporary server data.
+
+### Disposable Baïkal and Nextcloud integration tests
+
+The [PHP server tests](../test/infrastructure/caldav/php_caldav_integration_test.dart)
+run the same task lifecycle and restart checks as Radicale. Each uses a fresh
+SQLite database, generated credentials and the server's own DAV entry point.
+The [fixture](../test/infrastructure/caldav/php_caldav_fixture.py) changes
+the access level of a shared calendar in the temporary server database.
+The Baïkal fixture requires Digest authentication and returns HTTP 403 for
+refused writes. Nextcloud returns HTTP 404 for the same requests while the
+task remains readable. The tests use HTTP on IPv4 loopback.
+They do not exercise TLS, the UI or multiple calendar homes.
+
+Use Python 3.12 and PHP CLI 8.3 with SQLite, PDO SQLite, XML, cURL, GD,
+intl, mbstring and zip. On Windows use these tools inside the default WSL
+distribution. Allow about 1 GB of temporary space for Nextcloud. Download
+one or both release archives outside the repository and leave them compressed.
+The fixture checks each SHA-256 digest before extraction.
+
+* [Baïkal 0.13.1 release ZIP](https://github.com/sabre-io/Baikal/releases/download/0.13.1/baikal-0.13.1.zip)
+* [Nextcloud 33.0.12 release tarball](https://download.nextcloud.com/server/releases/nextcloud-33.0.12.tar.bz2)
+
+From the repository root on Linux or macOS, run
+
+```bash
+ORLIN_BAIKAL_ARCHIVE="$HOME/Downloads/baikal-0.13.1.zip" \
+ORLIN_NEXTCLOUD_ARCHIVE="$HOME/Downloads/nextcloud-33.0.12.tar.bz2" \
+  flutter test --no-pub test/infrastructure/caldav/php_caldav_integration_test.dart
+```
+
+For Windows Flutter use paths visible to WSL, for example
+
+```powershell
+$env:ORLIN_BAIKAL_ARCHIVE = '/tmp/baikal-0.13.1.zip'
+$env:ORLIN_NEXTCLOUD_ARCHIVE = '/tmp/nextcloud-33.0.12.tar.bz2'
+try {
+    flutter test --no-pub test/infrastructure/caldav/php_caldav_integration_test.dart
+} finally {
+    Remove-Item Env:\ORLIN_BAIKAL_ARCHIVE, Env:\ORLIN_NEXTCLOUD_ARCHIVE
+}
+```
+
+Each test skips when its archive variable is unset. To use a specific
+interpreter, set `ORLIN_CALDAV_PHP` to its absolute path in the environment
+that runs the fixture. The tests neither download servers nor read live
+account credentials.
 
 ## Windows Release Build
 

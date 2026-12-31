@@ -247,7 +247,7 @@ void main() {
     expect(find.text('File saved.'), findsOneWidget);
   });
 
-  testWidgets('a backgrounded download cannot open a save dialog', (
+  testWidgets('a backgrounded download needs a new tap after resume', (
     tester,
   ) async {
     await showList(tester);
@@ -262,6 +262,46 @@ void main() {
     } finally {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     }
+    await tester.pumpAndSettle();
+    expect(files.saved, isEmpty);
+    await tap(tester, 'Download');
+    expect(files.saved, ['attachment-2.bin']);
+    expect(find.text('File saved.'), findsOneWidget);
+  });
+
+  testWidgets('a denied save keeps the preview and permits a private retry', (
+    tester,
+  ) async {
+    await showList(tester);
+    await tap(tester, 'Preview text');
+    final picker = files.picker = Completer<bool>();
+    await tap(tester, 'Save');
+    // A native document picker can take focus before reporting an error.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    try {
+      picker.completeError(
+        PlatformException(
+          code: 'permission_denied',
+          message: 'Cannot write content://private-folder/Notes.txt',
+        ),
+      );
+      await tester.pumpAndSettle();
+    } finally {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Try another location.'), findsOneWidget);
+    expect(find.textContaining('private-folder'), findsNothing);
+    expect(find.text('File saved.'), findsNothing);
+    expect(find.text('Hi'), findsOneWidget);
+
+    files.picker = null;
+    await tap(tester, 'Save');
+    expect(files.saved, ['Notes.txt', 'Notes.txt']);
+    expect(files.bytes, 'Hi'.codeUnits);
+    expect(files.started, isFalse);
+    expect(find.textContaining('Try another location.'), findsNothing);
+    expect(find.text('File saved.'), findsOneWidget);
   });
 
   for (final close in [true, false]) {

@@ -375,6 +375,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [CalDAV §5.3.2.1](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.2.1).
       [Transport tests][request] cover HTTP 408, 429, transient
       5xx responses, insufficient storage (C20) and stalled requests.
+      [Batch 6BA](#6ba--server-verification) distinguishes a denied PUT
+      or DELETE reported as 404 from a missing resource.
       A disconnect before the first PROPFIND or REPORT response headers
       allows one retry within the original deadline. Transport failures
       never trigger an immediate replay of a write.
@@ -385,7 +387,7 @@ is valid. RFC links here explain the relevant data model or recommendation.
       cover HTTP 405, 507 and 202 across restart and manual retry, including
       server edits that require review. The original conditional DELETE
       stays queued until confirmed. [Request tests][etag] cover the one
-      verification GET after 202 and [cache tests][cache] protect a newer
+      verification GET after 202 or 404 and [cache tests][cache] protect a newer
       local row from a delayed acknowledgement.
       [Batch 6AR](#batch-6ar-single-task-deletion) also checks which
       revision the person confirmed before queuing a deletion.
@@ -477,8 +479,8 @@ is valid. RFC links here explain the relevant data model or recommendation.
       extends this to all-day repeats with the same span in calendar days.
       [Batch 6AW](#batch-6aw-offline-sync-checks) verifies replay after a
       SQLite restart.
-      H07 remains ambiguous without a server correction.
-      Cross-client differences in Reminders still need separate checks.
+      [Batch 6AX](#6ax--recurrence-completion) reproduces H07's changed
+      deadline locally. Which client changed the dates remains unknown.
 
 ### P2 — Cross-client behaviour
 
@@ -640,15 +642,19 @@ task names, URLs or credentials. The competing-edit case remains open.
 - [ ] Round-trip sanitised fixtures from Betterbird, Thunderbird, Apple
       Reminders and Nextcloud. Compare the original data, the PUT and the
       reloaded copy after a single edit. [Batch 6AV](#batch-6av-client-examples)
-      covers synthetic examples. Actual exports are still needed.
-- [ ] Verify discovery, create, edit, complete, reopen, move and delete in
+      covers synthetic examples. [Batch 6AZ](#6az--client-exports)
+      adds the Betterbird H44 export.
+- [x] Verify discovery, create, edit, complete, reopen, move and delete in
       isolated Radicale, Baïkal and Nextcloud accounts. Record server versions
-      and results separately from the existing read-only smoke test.
-- [ ] During the isolated server run, check a read-only list alongside a
+      and results [separately](#6ba--server-verification) from the existing
+      read-only smoke test.
+- [x] During the isolated server run, check a read-only list alongside a
       writable list. Confirm an edit refused on one survives restart, the
       other syncs and **Retry** succeeds once write access is restored.
-      Check Digest-only sign-in and multiple calendar homes where supported.
-      In **Settings → About → View logs**, check that requests show status
+      [Batch 6BA](#6ba--server-verification) covers all three servers,
+      including Digest-only sign-in on Baïkal.
+- [ ] Check multiple calendar homes on a server that advertises them.
+- [ ] In **Settings → About → View logs**, check that requests show status
       and duration without any account, path or task details.
 - [ ] At each phase boundary run `flutter analyze` and `flutter test`. Update
       the [architecture notes](../docs/ARCHITECTURE.md#caldav-serialization-rules)
@@ -1477,7 +1483,8 @@ when converted to Perth time.
       occurrences left. Compare the live master with those values and
       `BYWEEKNO=2,-2` before editing it. An [upstream ical.js issue](https://github.com/kewisch/ical.js/commit/8c95c1eb5efb63e1a9e77362999e2cdf6c42ec0e)
       could explain the display difference. The installed version and
-      stored master have yet to be checked.
+      stored master have yet to be checked. [Batch 6AX](#6ax--recurrence-completion)
+      simulates both outcomes.
 
 ### Batches 6Y to 6AA time positions and filtered weeks
 
@@ -1528,6 +1535,8 @@ week 26. Its all-day deadlines fall on the following Saturdays.
       The synced source retained `FREQ=WEEKLY`, `BYDAY=MO,FR`,
       `BYHOUR=1,7`, `BYSETPOS=2,-2` and `COUNT=2`. Check a round trip
       on a disposable copy before relying on Betterbird to edit this rule.
+      [Batch 6AX](#6ax--recurrence-completion) checks Orlin's response to
+      a simulated rule change.
 
 ### Batches 6AB to 6AD
 
@@ -1613,13 +1622,10 @@ early. H32 starts at 01:00 UTC and is due at 01:30 UTC.
       **Title** and **Date created**. Select **Title** and check H30, H31,
       H32 in that order. Switch to **Date created**, then **Due time** and
       check H31, H30, H32. Sorting should queue no edits.
-- [ ] **Offline**, try H30 first. Expect a warning that Orlin cannot safely
-      change the repeat. Check H30 stays active without a pending change
-      or completed copy. Complete H31 once and change only H32's title.
-      Restart offline and compare the active deadlines with the table.
-- [ ] **Reconnect**, sync twice and refresh Betterbird. Expect three active
-      series, one completed H31 due 2 April 23:30, no pending changes and
-      no conflicts. If a conflict appears, keep both copies for comparison.
+- [x] **Offline and reconnect · automated.** [Batch 6AX](#6ax--recurrence-completion)
+      rejected H30's completion without queuing work, completed H31 once
+      and renamed H32. The deadlines above survived reopening SQLite and
+      two syncs. Only H31 had a completed copy, due 2 April 23:30.
 - [ ] **H32 after sync**, check the renamed task still shows a reminder at
       09:15 Perth. Compare the stored VTODO before and after the rename.
       Look for a display alarm 15 minutes before each deadline
@@ -1682,14 +1688,14 @@ once into an empty Betterbird test list. Set Windows to Perth and Orlin to
       changed any field, record it and leave that part of the check open.
       H33's first reminder is at 08:45. That time alone cannot confirm the
       two five-minute repeats.
-- [ ] **Offline**, change only the titles to `H33 Renamed`, `H34 Renamed`
-      and `H35 Renamed`. Restart Orlin offline. Expect three pending edits
-      with unchanged deadlines and the same H33 reminder.
-- [ ] **Reconnect**, sync twice and refresh Betterbird. Expect three
-      renamed active tasks, no completed copies and no pending changes or
-      conflicts. Compare the stored fields above by UID. A UTC conversion
-      can show 13:30 in Perth while losing H35's floating time. If a
-      conflict appears, save both versions before resolving it.
+- [x] **Offline · automated.** [Batch 6AX](#6ax--recurrence-completion)
+      reopened SQLite with `H33 Renamed`, `H34 Renamed` and `H35 Renamed`
+      pending. The deadlines and H33 reminder were unchanged.
+- [x] **Reconnect · automated.** Two syncs with a simulated server left
+      one renamed task per UID, no completed copies for H33–H35 and no
+      pending changes or conflicts. The source retained the fields above,
+      including H35's floating time. The separate Betterbird comparison
+      confirms the stored fields only.
 
 ### Repeat compatibility
 
@@ -2264,8 +2270,8 @@ All dates are in October 2027.
 | [Thunderbird](../test/fixtures/caldav_6av_thunderbird.ics) | Zoned deadline, display alarm, acknowledgement and snooze |
 | [Nextcloud](../test/fixtures/caldav_6av_nextcloud.ics) | Parent relationship, categories and hidden subtasks setting |
 
-These examples use fictional values. The [verification checklist](#verification)
-still requires sanitised exports from the actual clients.
+These examples use fictional values. See [Batch 6AZ](#6az--client-exports)
+for the separate checks with sanitised client exports.
 
 ### Batch 6AW offline sync checks
 
@@ -2305,14 +2311,47 @@ Notification delivery needs a device check.
 
 - [x] Prevent a series with its only occurrence excluded from reopening.
   Cover both recurrence projection and the SQLite path.
-- [ ] Keep R20 open for the H07 discrepancy between clients. Check the
-  original series and exclusion before attributing a change to Orlin.
+- [x] **H07 and H09 · 29 December 2026.** In the [SQLite and simulated
+  server replay](../test/infrastructure/caldav/caldav_recurrence_review_test.dart),
+  adding only `X-APPLE-SORT-ORDER` left both deadlines on 21 January 2027.
+  Setting each `DTSTART` equal to its `DUE` while retaining H07's 19 January
+  exclusion moved H07 to 20 January. H09 stayed due on 21 January. After
+  restart Orlin blocked H07 completion without creating history or sending
+  a write. Restoring the original dates restored the 21 January deadline.
+- [ ] **R20** remains open. Use disposable copies of [H07 and H09](../test/fixtures/phase6c-recurrence.ics)
+  with fresh UIDs. Compare the server's `DTSTART`, `DUE` and `EXDATE` after
+  import and after syncing each client separately. The [original timestamps](#batch-6d-reminders-completion)
+  cannot establish which client changed the dates.
+- [x] **H23 and H25.** Renaming each series preserved both remaining
+  occurrences across a restart and two syncs. When the simulated server
+  instead returned H23 a week later or H25 as daily with one occurrence,
+  Orlin retained the local schedule for review. The [H23 server master](#batches-6v-to-6x-missing-times-multiple-times-and-week-numbers)
+  and a [Betterbird edit of a disposable H25](#batches-6y-to-6aa-time-positions-and-filtered-weeks)
+  still need checking.
+- [x] **H30–H35.** After reopening SQLite offline, six changes remained
+  queued. The first sync sent six PUTs for the advanced H31, its completed
+  copy and four renames. The second sent none. All seven tasks matched
+  the expected state with an empty queue.
+
+Run the H07/H09, H23/H25 and H30–H35 checks with
+`flutter test --no-pub test/infrastructure/caldav/caldav_recurrence_review_test.dart`.
 
 #### 6AY — Reminders and attachments
 
 - [x] Check stale notifications after date removal, cancelled tasks,
   fractional-minute reminder labels, G06 scheduling and rename, and
   G01/G02 file transfers with a simulated picker.
+- [x] **G06.** A [rename before the reminder](../test/features/tasks/application/notifications/notification_reconciling_task_repository_test.dart)
+  replaced both pending titles. A later rename replaced only the due
+  notification. A second sync scheduled nothing extra. A [simulated Windows
+  scheduler](../test/infrastructure/notifications/flutter_local_task_notification_gateway_test.dart)
+  kept both times in Sydney's summer and winter. A local Windows zone check
+  returned `Australia/Perth`. Device delivery in a daylight-saving zone
+  remains open.
+- [x] **G01/G02.** [Widget tests](../test/app/startup/task_attachment_list_test.dart)
+  preserved the preview after a simulated permission error, hid the private
+  path and allowed a successful save on retry. A download that finished in
+  the background required a new tap after resuming.
 - [x] **DR01 · 29 December 2026 (G06/E03).** Orlin showed a daily task
   due at 12:07 with a reminder 15 minutes before. iOS Reminders showed
   11:52 daily and alerted at 11:52 under **DR01 Renamed**. Orlin later
@@ -2328,18 +2367,42 @@ Notification delivery needs a device check.
 
 #### 6AZ — Client exports
 
-- [x] Replay the sanitised Betterbird H44 export alongside the synthetic
-  client fixtures. Keep private calendar exports out of source control.
-- [ ] Obtain equivalent sanitised Thunderbird, Apple Reminders and
-  Nextcloud exports for comparison with the synthetic fixtures.
+- [x] Replay the [sanitised Betterbird H44 export](../test/fixtures/caldav_6az_betterbird.ics)
+  alongside the synthetic client fixtures. The completed copy stayed
+  separate and unchanged when the active series was renamed.
+- [x] Exercise the [optional export tests](../test/infrastructure/caldav/caldav_client_export_test.dart)
+  with the three synthetic 6AV samples. Each passed the initial REPORT,
+  conditional PUT, verification GET and fresh REPORT in memory.
+- [ ] [Check sanitised exports](../docs/CALDAV-EXPORT-CHECKS.md) from
+  Thunderbird, Apple Reminders and Nextcloud. Keep private calendar
+  exports out of source control.
 
 #### 6BA — Server verification
 
-- [x] Radicale 3.9.4 passed two isolated runs of the task lifecycle,
-  read-only rejection, restored access, log redaction and cleanup checks.
-  See the opt-in integration test in `docs/DEVELOPMENT.md`.
-- [ ] Exercise writable and read-only collections and recovery on Baïkal
-  and Nextcloud. Record each server separately.
+**29 December 2026.** The [isolated tests](../test/infrastructure/caldav/isolated_caldav_server.dart)
+check discovery, creation, editing, completion, reopening, moving and
+deletion. A refused edit must survive reopening SQLite while the other
+list syncs. Refused edits and deletes must stay queued until access
+returns and the user retries. The tests check status, duration and
+redaction in the app's log store.
+
+- [x] [Radicale 3.9.4](../docs/DEVELOPMENT.md#disposable-radicale-integration-test)
+  passed the lifecycle and recovery checks. Read-only PUT and DELETE
+  returned 403.
+- [x] [Baïkal 0.13.1](../docs/DEVELOPMENT.md#disposable-baïkal-and-nextcloud-integration-tests)
+  passed the same checks with Digest-only sign-in. Read-only PUT and
+  DELETE returned 403.
+- [x] **Nextcloud 33.0.12** returned 404 for read-only PUT and DELETE.
+  A fresh GET returned 200 with the same strong ETag and UID. Orlin now
+  pauses both changes for retry. The lifecycle and recovery checks
+  passed after this fix.
+- [x] [Request tests][etag] verify a single uncached GET after a 404 on
+  a conditional edit or deletion. A changed ETag or UID requires review.
+  A GET returning 404 or 410 confirms absence and lets a deletion finish.
+  Creation still uses `If-None-Match: *` without the extra GET.
+
+These runs used HTTP on loopback. TLS, multiple calendar homes on a real
+server and viewing these requests in the app remain unverified.
 
 The routine offline restart and repeated sync are covered by the automated
 SQLite replay. Repeat them manually when investigating an offline failure

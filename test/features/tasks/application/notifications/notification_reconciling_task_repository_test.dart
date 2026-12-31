@@ -133,47 +133,60 @@ void main() {
       expect(gateway.scheduled, isEmpty);
     });
 
-    test(
-      'G06 rename after the reminder only reschedules the deadline',
-      () async {
-        final gateway = _RecordingNotificationGateway();
-        final clock = _MutableClock(start);
-        final repository = NotificationReconcilingTaskRepository(
-          delegate: _MemoryTaskRepository(),
-          notificationService: TaskNotificationService(
-            gateway: gateway,
-            rules: const TaskNotificationRules(),
-            clock: clock,
-          ),
-        );
-        final task = _task(
-          dueAt: start.add(const Duration(hours: 1)),
-          reminderAt: start.add(const Duration(minutes: 45)),
-        ).copyWith(title: 'G06', recurrenceRule: 'FREQ=DAILY');
-        await repository.saveRemoteSnapshot(
-          collections: const [],
-          tasks: [task],
-        );
-        expect(gateway.scheduled.map((request) => request.scheduledAt), [
-          task.reminderAt,
-          task.dueAt,
-        ]);
-        final deadline = gateway.scheduled.last;
-        gateway.scheduled.clear();
-        clock.value = start.add(const Duration(minutes: 46));
-        final renamed = task.copyWith(title: 'G06 renamed');
-        for (var sync = 0; sync < 2; sync++) {
+    for (final beforeReminder in [true, false]) {
+      test(
+        beforeReminder
+            ? 'G06 rename before the reminder replaces both pending titles'
+            : 'G06 rename after the reminder only reschedules the deadline',
+        () async {
+          final gateway = _RecordingNotificationGateway();
+          final clock = _MutableClock(start);
+          final repository = NotificationReconcilingTaskRepository(
+            delegate: _MemoryTaskRepository(),
+            notificationService: TaskNotificationService(
+              gateway: gateway,
+              rules: const TaskNotificationRules(),
+              clock: clock,
+            ),
+          );
+          final task = _task(
+            dueAt: start.add(const Duration(hours: 1)),
+            reminderAt: start.add(const Duration(minutes: 45)),
+          ).copyWith(title: 'G06', recurrenceRule: 'FREQ=DAILY');
+          await repository.saveRemoteSnapshot(
+            collections: const [],
+            tasks: [task],
+          );
+          expect(gateway.scheduled.map((request) => request.scheduledAt), [
+            task.reminderAt,
+            task.dueAt,
+          ]);
+          final originals = gateway.scheduled.toList();
+          gateway.scheduled.clear();
+          gateway.cancelled.clear();
+          clock.value = start.add(Duration(minutes: beforeReminder ? 44 : 46));
+          final renamed = task.copyWith(title: 'G06 renamed');
           await repository.saveRemoteSnapshot(
             collections: const [],
             tasks: [renamed],
           );
-        }
-        final request = gateway.scheduled.single;
-        expect(request.title, renamed.title);
-        expect(request.id, deadline.id);
-        expect(request.scheduledAt, task.dueAt);
-      },
-    );
+          final replaced = beforeReminder ? originals : [originals.last];
+          expect(gateway.cancelled, containsAll(replaced.map((r) => r.id)));
+          expect(
+            gateway.scheduled.map((r) => (r.id, r.scheduledAt, r.title)),
+            replaced.map((r) => (r.id, r.scheduledAt, renamed.title)),
+          );
+          gateway.scheduled.clear();
+          gateway.cancelled.clear();
+          await repository.saveRemoteSnapshot(
+            collections: const [],
+            tasks: [renamed],
+          );
+          expect(gateway.scheduled, isEmpty);
+          expect(gateway.cancelled, isEmpty);
+        },
+      );
+    }
 
     test('bulk delete cancels only after commit and refills once', () async {
       final gateway = _RecordingNotificationGateway();

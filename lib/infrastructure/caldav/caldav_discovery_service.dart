@@ -1035,7 +1035,7 @@ class HttpCalDavDiscoveryService
       }
       final request = session.request('DELETE', remoteUri)
         ..headers['if-match'] = etag;
-      final response = await _send(request);
+      final response = await _sendTaskWrite(session, request, task);
 
       if (const {200, 204, 404, 410}.contains(response.statusCode)) {
         return const Success(null);
@@ -1304,7 +1304,7 @@ class HttpCalDavDiscoveryService
     if (serialized case Failure(:final error)) return Failure(error);
     final (:body, :rule) = (serialized as Success<_SerializedTask>).value;
     request.body = body;
-    final response = await _send(request);
+    final response = await _sendTaskWrite(session, request, task);
     if (ifMatch == null && response.statusCode == 412) {
       // A previous conditional PUT may have succeeded before its response
       // or the local rekey was lost. Only accept the exact stored object at
@@ -1402,6 +1402,35 @@ class HttpCalDavDiscoveryService
       }
     }
     return result;
+  }
+
+  Future<http.Response> _sendTaskWrite(
+    _CalDavSession session,
+    _CalDavRequest request,
+    Task task,
+  ) async {
+    final response = await _send(request);
+    final expected = request.headers['if-match'];
+    if (response.statusCode != 404 || expected == null) return response;
+
+    // Nextcloud can hide a denied PUT or DELETE behind a 404. Only pass
+    // that status through as absence if a fresh GET confirms it.
+    final current = await _readCalendarObject(session, request.url);
+    if (current.statusCode == 404 || current.statusCode == 410) return response;
+    if (current.statusCode != 200) throw _UnconfirmedWrite();
+    if (_strongEtag(current.headers['etag']) != expected) {
+      throw const _CalDavFailure.response(_missingEtag);
+    }
+    try {
+      SourceCalendarParts.identified(
+        utf8.decode(current.bodyBytes),
+        todoIndex: task.sourceTodoIndex,
+        uid: task.uid,
+      ).calendarHeader();
+    } on FormatException {
+      throw const _CalDavFailure.response(_missingEtag);
+    }
+    throw _CalDavFailure.response(AppError.rejected(WriteRejection.permission));
   }
 
   Future<http.Response> _readCalendarObject(_CalDavSession session, Uri uri) {

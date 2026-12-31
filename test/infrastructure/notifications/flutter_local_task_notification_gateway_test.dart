@@ -12,6 +12,7 @@ import 'package:orlin_tasks/infrastructure/caldav/caldav_discovery_service.dart'
 import 'package:orlin_tasks/infrastructure/caldav/device_time_zone.dart';
 import 'package:orlin_tasks/infrastructure/caldav/icalendar_rules.dart';
 import 'package:orlin_tasks/infrastructure/notifications/flutter_local_task_notification_gateway.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -20,6 +21,61 @@ void main() {
         IOSFlutterLocalNotificationsPlugin();
   });
   const channel = MethodChannel('dexterous.com/flutter/local_notifications');
+
+  test('G06 replaces pending Windows titles in both Sydney seasons', () async {
+    final previous = FlutterLocalNotificationsPlatform.instance;
+    final windows = _PendingWindowsNotifications();
+    final gateway = FlutterLocalTaskNotificationGateway();
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    FlutterLocalNotificationsPlatform.instance = windows;
+    addTearDown(() async {
+      try {
+        await gateway.cancelAllPending();
+      } finally {
+        FlutterLocalNotificationsPlatform.instance = previous;
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+    expect(await gateway.prepareForReminders(), isA<Success<void>>());
+    final sydney = tz.getLocation('Australia/Sydney');
+    // The fake Windows scheduler does not consult the host clock. Keep its
+    // dates below the signed 32-bit limit even when the test runs later.
+    const year = 2027;
+    for (final (month, label, dueHourUtc) in [
+      (1, 'AEDT', 22),
+      (7, 'AEST', 23),
+    ]) {
+      final now = DateTime.utc(year, month, 14);
+      final zone = inferTimeZoneId(
+        now: now,
+        zoneName: label,
+        windowsKey: 'AUS Eastern Standard Time',
+        offsetAt: (instant) =>
+            sydney.timeZone(instant.millisecondsSinceEpoch).offset,
+      );
+      expect(zone, 'Australia/Sydney');
+      final task = _g06Task(now, zone!, '${year}0${month}15');
+      final due = DateTime.utc(year, month, 14, dueHourUtc);
+      for (final title in ['G06', 'G06 renamed']) {
+        final requests = const TaskNotificationRules().requestsForTask(
+          task: task.copyWith(title: title),
+          now: now,
+        );
+        for (final request in requests) {
+          expect(await gateway.schedule(request), isA<Success<void>>());
+        }
+        expect(
+          windows.pending.map(
+            (entry) => (entry.request.title, entry.request.body, entry.at),
+          ),
+          [
+            (title, 'Task reminder', due.subtract(const Duration(minutes: 15))),
+            (title, 'Task due', due),
+          ],
+        );
+      }
+    }
+  });
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.macOS]) {
     group(platform.name, () {
@@ -115,37 +171,7 @@ void main() {
               offsetAt: (_) => const Duration(hours: 8),
             );
             expect(zone, expectedZone);
-            final source = SourceCalendarParts.parse('''
-BEGIN:VCALENDAR
-VERSION:2.0
-BEGIN:VTODO
-UID:g06
-SUMMARY:G06 renamed
-DTSTART;TZID=$zone:${year}0115T085959
-DUE;TZID=$zone:${year}0115T090000
-RRULE:FREQ=DAILY
-BEGIN:VALARM
-ACTION:DISPLAY
-DESCRIPTION:Reminder
-TRIGGER;RELATED=END:-PT15M
-END:VALARM
-END:VTODO
-END:VCALENDAR
-''');
-            final task = Task(
-              localId: 'g06',
-              accountId: 'test',
-              collectionId: 'list',
-              uid: 'g06',
-              title: 'G06 renamed',
-              status: TaskStatus.needsAction,
-              syncStatus: TaskSyncStatus.synced,
-              createdAt: now,
-              updatedAt: now,
-              dueAt: calDavDueFromSource(source),
-              reminderAt: calDavReminderFromSource(source),
-              recurrenceRule: 'FREQ=DAILY',
-            );
+            final task = _g06Task(now, zone!, '${year}0115');
             final lead = reminderLead(
               dueAt: task.dueAt,
               reminderAt: task.reminderAt,
@@ -173,6 +199,7 @@ END:VCALENDAR
               '$year-01-15T01:00:00',
             ]);
             expect(alarms.map((a) => a['body']), ['Task reminder', 'Task due']);
+            expect(alarms.map((a) => a['title']), everyElement(task.title));
           }
         },
       );
@@ -288,5 +315,87 @@ END:VCALENDAR
         });
       }
     });
+  }
+}
+
+Task _g06Task(DateTime now, String zone, String date) {
+  final source = SourceCalendarParts.parse('''
+BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VTODO
+UID:g06
+SUMMARY:G06 renamed
+DTSTART;TZID=$zone:${date}T085959
+DUE;TZID=$zone:${date}T090000
+RRULE:FREQ=DAILY
+BEGIN:VALARM
+ACTION:DISPLAY
+DESCRIPTION:Reminder
+TRIGGER;RELATED=END:-PT15M
+END:VALARM
+END:VTODO
+END:VCALENDAR
+''');
+  return Task(
+    localId: 'g06',
+    accountId: 'test',
+    collectionId: 'list',
+    uid: 'g06',
+    title: 'G06 renamed',
+    status: TaskStatus.needsAction,
+    syncStatus: TaskSyncStatus.synced,
+    createdAt: now,
+    updatedAt: now,
+    dueAt: calDavDueFromSource(source),
+    reminderAt: calDavReminderFromSource(source),
+    recurrenceRule: 'FREQ=DAILY',
+  );
+}
+
+// Keep duplicate IDs visible so the gateway must actually remove old schedules.
+class _PendingWindowsNotifications extends FlutterLocalNotificationsWindows {
+  final pending = <({PendingNotificationRequest request, DateTime at})>[];
+
+  @override
+  Future<bool> initialize({
+    required WindowsInitializationSettings settings,
+    DidReceiveNotificationResponseCallback? onDidReceiveNotificationResponse,
+  }) async => true;
+
+  @override
+  Future<NotificationAppLaunchDetails?>
+  getNotificationAppLaunchDetails() async => null;
+
+  @override
+  Future<List<PendingNotificationRequest>>
+  pendingNotificationRequests() async => [
+    for (final entry in pending) entry.request,
+  ];
+
+  @override
+  Future<void> cancel({required int id}) async {
+    pending.removeWhere((entry) => entry.request.id == id);
+  }
+
+  @override
+  Future<void> cancelAll() async => pending.clear();
+
+  @override
+  Future<void> zonedSchedule({
+    required int id,
+    String? title,
+    String? body,
+    required tz.TZDateTime scheduledDate,
+    String? payload,
+    DateTimeComponents? matchDateTimeComponents,
+    WindowsNotificationDetails? notificationDetails,
+  }) async {
+    pending.add((
+      request: PendingNotificationRequest(id, title, body, payload),
+      at: DateTime.fromMillisecondsSinceEpoch(
+        scheduledDate.millisecondsSinceEpoch,
+        isUtc: true,
+      ),
+    ));
   }
 }

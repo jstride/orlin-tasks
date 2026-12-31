@@ -1454,16 +1454,98 @@ END:VCALENDAR</c:calendar-data>
       expect(read.error.code, AppErrorCode.accessDenied);
       expect(read.error.message, contains('permission'));
     });
+
+    test('a 404 on creation has no existing object to check', () async {
+      respond = (_) => http.Response('', 404);
+      final failed = await create() as Failure<Task>;
+      expect(failed.error.code, AppErrorCode.taskCollectionNotFound);
+      expect(requests.single.headers['if-none-match'], '*');
+    });
+  });
+
+  group('HTTP 404 on an existing task', () {
+    final source = edit.sourceCalendarData!;
+    final replacement = source.replaceFirst('UID:task', 'UID:replacement');
+    final ambiguous = replacement.replaceFirst(
+      'SUMMARY:',
+      'UID:task\r\nSUMMARY:',
+    );
+    const conflict = AppErrorCode.syncConflict;
+    const missing = AppErrorCode.taskCollectionNotFound;
+    const unavailable = AppErrorCode.serverUnavailable;
+    for (final (outcome, status, tag, body, expected) in [
+      ('same version', 200, '"old"', source, AppErrorCode.writeRejected),
+      ('changed ETag', 200, '"new"', source, conflict),
+      ('different UID', 200, '"old"', replacement, conflict),
+      ('two UIDs', 200, '"old"', ambiguous, conflict),
+      ('malformed data', 200, '"old"', 'BEGIN:VCALENDAR', conflict),
+      ('weak ETag', 200, 'W/"old"', source, conflict),
+      ('missing ETag', 200, null, source, conflict),
+      ('missing', 404, null, '', missing),
+      ('gone', 410, null, '', missing),
+      ('partial response', 206, '"old"', source, unavailable),
+      ('redirect', 302, null, '', unavailable),
+      ('bad credentials', 401, null, '', AppErrorCode.authenticationFailed),
+      ('denied read', 403, null, '', AppErrorCode.accessDenied),
+      ('server error', 503, null, '', unavailable),
+      ('storage full', 507, null, '', AppErrorCode.insufficientStorage),
+      ('lost connection', null, null, '', unavailable),
+    ]) {
+      test('PUT and DELETE check once with GET ($outcome)', () async {
+        respond = (request) {
+          const other = 'https://other.example.test/object';
+          if (request.method != 'GET') {
+            return http.Response('', 404, headers: {'location': other});
+          }
+          if (status == null) throw http.ClientException('Connection lost');
+          return http.Response(
+            body,
+            status,
+            headers: {'etag': ?tag, if (status == 302) 'location': other},
+          );
+        };
+
+        final put = await update(edit) as Failure<Task>;
+        final removal = await delete(edit);
+        expect(requests.map((r) => r.method), ['PUT', 'GET', 'DELETE', 'GET']);
+        expect(requests.map((r) => r.url), everyElement(edit.remoteUri));
+        for (final request in requests) {
+          if (request.method == 'GET') {
+            expect(request.followRedirects, isFalse);
+            expect(request.headers['cache-control'], 'no-cache');
+            expect(request.headers['if-match'], isNull);
+          } else {
+            expect(request.headers['if-match'], edit.etag);
+          }
+        }
+        expect(put.error.code, expected);
+        if (expected == missing) {
+          expect(removal, isA<Success<void>>());
+          return;
+        }
+        final failed = removal as Failure<void>;
+        expect(
+          failed.error.code,
+          status == 302 || status == 206
+              ? AppErrorCode.deleteUnconfirmed
+              : expected,
+        );
+        if (expected == AppErrorCode.writeRejected) {
+          expect(put.error.rejection, WriteRejection.permission);
+          expect(failed.error.rejection, WriteRejection.permission);
+        }
+      });
+    }
   });
 
   test(
     'DELETE accepts only a completed operation or an absent resource',
     () async {
-      for (final status in [200, 204, 404, 410, 201, 206, 207, 208]) {
+      for (final status in [200, 204, 410, 201, 206, 207, 208]) {
         requests.clear();
         respond = (_) => http.Response('', status);
         final result = await delete(edit);
-        if (const {200, 204, 404, 410}.contains(status)) {
+        if (const {200, 204, 410}.contains(status)) {
           expect(result, isA<Success<void>>(), reason: 'HTTP $status');
         } else {
           expect(

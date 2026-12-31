@@ -719,7 +719,7 @@ whole-series confirmation. A time zone's observance dates are separate.
 Before sending a queued DELETE, recheck the resource and reject a pending
 move to another list. For an older row without a cached source, GET the
 original URI and verify its strong ETag, UID and component scope. Keep the
-original ETag for `If-Match`. HTTP 404 or 410 confirms absence.
+original ETag for `If-Match`. HTTP 404 or 410 on that GET confirms absence.
 See [Batch 6AR](../TODO/CALDAV-COMPLIANCE.md#batch-6ar-single-task-deletion).
 The sync service also checks the move journal before transmitting a pending
 deletion. This protects the verified copy of an unfinished move when an older
@@ -786,6 +786,14 @@ recreate a deleted task.
   [preconditions](https://www.rfc-editor.org/rfc/rfc4791.html#section-5.3.2.1)
   in `DAV:error`. A generic 409 pauses the change. It cannot establish
   that the server has a newer version. Orlin never follows a collision href.
+- Nextcloud can return HTTP 404 for a denied write to a readable task.
+  After a 404 on PUT or DELETE with `If-Match`, Orlin sends one no-cache
+  GET to the original same-origin URI. A 200 with the same strong ETag
+  and matching VTODO UID pauses the operation for a permissions check.
+  A different or unverifiable version or UID triggers conflict review.
+  A GET returning 404 or 410 confirms absence, so the edit needs attention
+  or the deletion can finish. A failed check leaves the change queued.
+  New tasks still use `If-None-Match: *` without this check.
 - SQLite keeps the original operation and a nullable local reason code in
   `tasks.write_rejection`. Automatic sync reports the refusal and continues
   with other changes. A manual retry retains the pause on disk until the
@@ -802,8 +810,8 @@ recreate a deleted task.
   Automatic sync skips paused deletions and continues with other changes.
   **Retry** or **Sync now** sends DELETE with the original URI and strong
   ETag. Only an explicit conflict decision can authorise a newer version.
-- DELETE succeeds on HTTP 200 or 204, or if the resource is already absent
-  (404 or 410). After [HTTP 202](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5)
+- DELETE succeeds on HTTP 200, 204 or 410, or after confirming absence
+  following a 404. After [HTTP 202](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.5)
   Orlin checks the original URI once with a no-cache GET. Only 404 or 410
   confirms absence. A different strong ETag triggers conflict review.
   An inconclusive response leaves the deletion queued. Acknowledgement

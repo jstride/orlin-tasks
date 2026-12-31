@@ -5292,6 +5292,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     ('PUT', 507),
     ('DELETE', 507),
     ('DELETE', 405),
+    ('DELETE', 404),
     ('DELETE', 403),
     ('DELETE', 202),
   ]) {
@@ -5334,7 +5335,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
           final held = _singleTask(await tasks.loadPendingSyncTasks());
           expect(held.syncStatus, TaskSyncStatus.pendingDelete);
           expect(held.deletePaused, isTrue);
-          if (status == 403) {
+          if (status == 403 || status == 404) {
             expect(held.writeRejection, WriteRejection.permission);
           }
           expect(held.remoteUri, original.remoteUri);
@@ -5377,7 +5378,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
           (r) => r.path == path && (r.method == 'PUT' || r.method == 'DELETE'),
         );
         expect(writes.map((r) => r.method), [method]);
-        if (status == 202) {
+        if (status == 202 || status == 404) {
           expect(
             harness.server.requests.where(
               (r) => r.path == path && r.method == 'GET',
@@ -5428,13 +5429,14 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
   }
 
   for (final (status, condition, reason) in [
+    (404, '', WriteRejection.permission),
     (403, '', WriteRejection.permission),
     (403, '<c:valid-calendar-data/>', WriteRejection.invalidData),
     (409, '<c:no-uid-conflict/>', WriteRejection.identifier),
     (403, '<c:max-resource-size/>', WriteRejection.size),
     (409, '', WriteRejection.other),
   ]) {
-    test('rejected $reason edit survives restart and guarded retry', () async {
+    test('HTTP $status $reason survives restart and guarded retry', () async {
       final fixture = await demoAccount();
       final remote = fixture.remoteCollection;
       remote.addTask(
@@ -5550,6 +5552,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       'GET',
       'DELETE',
       'DELETE',
+      'GET',
     ]);
     for (final request in requests.where((r) => r.method == 'DELETE')) {
       expect(request.headers['if-match'], task.etag);
