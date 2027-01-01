@@ -378,8 +378,9 @@ is valid. RFC links here explain the relevant data model or recommendation.
       [Batch 6BA](#6ba--server-verification) distinguishes a denied PUT
       or DELETE reported as 404 from a missing resource.
       A disconnect before the first PROPFIND or REPORT response headers
-      allows one retry within the original deadline. Transport failures
-      never trigger an immediate replay of a write.
+      allows one retry within the original deadline. A [TLS handshake
+      failure](#6ba--server-verification) stops discovery without a retry.
+      Transport failures never trigger an immediate replay of a write.
       On 26 December 2026, two Windows launches followed by **Sync now**
       completed across all three accounts with zero warnings. Neither run
       needed a retry. The transport tests cover the disconnect itself.
@@ -653,9 +654,8 @@ task names, URLs or credentials. The competing-edit case remains open.
       other syncs and **Retry** succeeds once write access is restored.
       [Batch 6BA](#6ba--server-verification) covers all three servers,
       including Digest-only sign-in on Baïkal.
-- [ ] Check multiple calendar homes on a server that advertises them.
-- [ ] In **Settings → About → View logs**, check that requests show status
-      and duration without any account, path or task details.
+- [ ] Complete the [live server checks](#6ba--server-verification) for
+      HTTPS, multiple calendar homes and in-app diagnostics.
 - [ ] At each phase boundary run `flutter analyze` and `flutter test`. Update
       the [architecture notes](../docs/ARCHITECTURE.md#caldav-serialization-rules)
       as behaviour changes and record which live checks remain outstanding.
@@ -2401,8 +2401,32 @@ redaction in the app's log store.
   A GET returning 404 or 410 confirms absence and lets a deletion finish.
   Creation still uses `If-None-Match: *` without the extra GET.
 
-These runs used HTTP on loopback. TLS, multiple calendar homes on a real
-server and viewing these requests in the app remain unverified.
+The three server runs used HTTP on loopback.
+
+**31 December 2026.** Seven additional local tests passed.
+
+- [x] [Opt-in OpenSSL tests](../docs/DEVELOPMENT.md#loopback-caldav-tls-tests)
+  verified discovery over loopback HTTPS with a trusted server certificate.
+  An untrusted issuer or the wrong host stopped the request before credentials
+  reached the server. The client also stopped after one simulated handshake
+  failure.
+- [x] [Two calendar homes on loopback](../test/infrastructure/caldav/caldav_multi_home_sync_test.dart)
+  shared a task UID and filename. After restart and a change in home order,
+  only the intended task received the edit. A failed second REPORT kept both
+  cached lists intact until retry.
+- [x] [The About widget test](../test/app/settings/caldav_log_viewer_test.dart)
+  showed simulated PUT and DELETE refusals (403 and 404) and the follow-up
+  GETs (200). **View logs** and **Copy logs** returned identical redacted
+  text with methods, statuses and timings.
+
+**Remaining live server checks** — use a disposable account.
+
+- [ ] Discover and sync over HTTPS with the server's normal certificate.
+- [ ] On a server advertising multiple calendar homes, confirm lists from
+  each home appear and a test edit reaches only the intended list.
+- [ ] After a refused write, open **Settings → About → View logs**.
+  Confirm the method, status and duration appear without credentials,
+  account or task details, paths or raw server messages.
 
 The routine offline restart and repeated sync are covered by the automated
 SQLite replay. Repeat them manually when investigating an offline failure

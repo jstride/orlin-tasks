@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show TlsException;
 import 'dart:isolate';
 import 'dart:math' show Random;
 
@@ -1555,6 +1556,12 @@ class HttpCalDavDiscoveryService
         '$operation failed type=${error.runtimeType} '
         'duration=${stopwatch.elapsedMilliseconds}ms',
       );
+      if (error is TlsException) {
+        throw _CalDavFailure(
+          'Could not establish a secure connection to the CalDAV server.',
+          cause: error,
+        );
+      }
       if (error is TimeoutException || error is http.ClientException) {
         throw _CalDavFailure(
           error is TimeoutException

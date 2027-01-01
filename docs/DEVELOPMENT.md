@@ -208,6 +208,40 @@ flutter pub get
 flutter run -d windows
 ```
 
+### Loopback CalDAV TLS tests
+
+The [TLS tests](../test/infrastructure/caldav/caldav_tls_integration_test.dart)
+always simulate a failed handshake to check the error message and confirm
+that discovery stops after one attempt. Three optional tests use a temporary
+HTTPS listener on IPv4 loopback. They verify that an untrusted certificate
+or a certificate for the wrong host stops the request before credentials
+reach the server. A matching trusted certificate permits discovery. All
+three cases check log redaction.
+
+Set `ORLIN_CALDAV_OPENSSL` to an OpenSSL executable supporting `req -addext`
+to enable the three handshakes. Each test generates a fresh key and
+certificate in memory. Only the test client trusts that certificate. The
+tests bypass proxies, use synthetic credentials and leave the system trust
+store unchanged.
+
+From the repository root with OpenSSL on the path, run
+
+```bash
+ORLIN_CALDAV_OPENSSL=openssl \
+  flutter test --no-pub test/infrastructure/caldav/caldav_tls_integration_test.dart
+```
+
+With Git for Windows in its default location, run
+
+```powershell
+$env:ORLIN_CALDAV_OPENSSL = 'C:\Program Files\Git\usr\bin\openssl.exe'
+try {
+    flutter test --no-pub test/infrastructure/caldav/caldav_tls_integration_test.dart
+} finally {
+    Remove-Item Env:\ORLIN_CALDAV_OPENSSL
+}
+```
+
 ### Disposable Radicale integration test
 
 The [Radicale test](../test/infrastructure/caldav/radicale_integration_test.dart)
