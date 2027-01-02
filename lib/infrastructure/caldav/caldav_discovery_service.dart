@@ -343,6 +343,10 @@ List<Task> _parseCalDavTasksFromCalendarQuery(_CalDavTaskParseRequest request) {
       collectionUrl,
       collectionUrl.resolve(response.href),
     );
+    if (remoteUri.path.endsWith('/') ||
+        !isCalDavListMember(remoteUri, collectionUrl)) {
+      throw const FormatException('Resource outside the requested task list.');
+    }
     if (!seen.add(remoteUri)) {
       throw const FormatException('Duplicate CalDAV resource.');
     }

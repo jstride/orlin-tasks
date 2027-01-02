@@ -646,6 +646,35 @@ END:VCALENDAR</c:calendar-data>''');
   }
 
   test(
+    'REPORT only accepts direct task resources in the requested list',
+    () async {
+      final target = list.copyWith(
+        collectionUrl: server.resolve('/home/a%40example.com/work/'),
+      );
+      Future<Result<List<Task>>> report(String path) {
+        respond = (_) => properties(path, '''
+        <d:getetag>"v1"</d:getetag><c:calendar-data>BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:item
+SUMMARY:Imported task
+END:VTODO
+END:VCALENDAR</c:calendar-data>''');
+        return load(target);
+      }
+
+      const directory = '/home/a@example.com/work/';
+      expect(await report('${directory}task.ics'), isA<Success<List<Task>>>());
+      for (final path in [
+        directory,
+        '${directory}nested/task.ics',
+        '/home/a@example.com/work-old/task.ics',
+      ]) {
+        expect(await report(path), isA<Failure<List<Task>>>(), reason: path);
+      }
+    },
+  );
+
+  test(
     'creates inside the same encoded list with or without a slash',
     () async {
       for (final suffix in ['', '/']) {

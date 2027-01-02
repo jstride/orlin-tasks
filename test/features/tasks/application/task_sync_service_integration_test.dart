@@ -4500,10 +4500,23 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     );
   }
 
-  for (final (problem, failedResult) in [
-    ('failed resource', '<d:status>HTTP/1.1 403 Forbidden</d:status>'),
+  for (final (problem, href, failedResult) in [
+    (
+      'resource in another list',
+      '/home/sibling/task.ics',
+      '''
+      <d:propstat>
+        <d:prop>
+          <d:getetag>"etag-sibling"</d:getetag>
+          <c:calendar-data>${_vtodo(uid: 'sibling', summary: 'Other task')}</c:calendar-data>
+        </d:prop>
+        <d:status>HTTP/1.1 200 OK</d:status>
+      </d:propstat>''',
+    ),
+    ('failed resource', null, '<d:status>HTTP/1.1 403 Forbidden</d:status>'),
     (
       'failed calendar data',
+      null,
       '''
       <d:propstat>
         <d:prop><d:getetag>"etag-cached"</d:getetag></d:prop>
@@ -4516,6 +4529,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     ),
     (
       'missing required ETag',
+      null,
       '''
       <d:propstat>
         <d:prop>
@@ -4567,7 +4581,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     </d:propstat>
   </d:response>
   <d:response>
-    <d:href>${remote.path}cached.ics</d:href>
+    <d:href>${href ?? '${remote.path}cached.ics'}</d:href>
     $failedResult
   </d:response>
 </d:multistatus>''',
@@ -4589,7 +4603,13 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       expect((retry as Success<TaskSyncSummary>).value.refreshedTasks, 2);
       final refreshed = await harness.cachedCollection(fixture.account);
       expect(refreshed.syncToken, remote.syncToken);
+      expect(refreshed.ctag, remote.ctag);
       expect(refreshed.displayName, 'Renamed');
+      final tasks = await harness.taskRepository.loadTasks();
+      expect(
+        (tasks as Success<List<Task>>).value.map((task) => task.uid),
+        unorderedEquals(['cached', 'added']),
+      );
     });
   }
 
@@ -6367,45 +6387,36 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       },
     );
 
-    Future<Task> loadAlias() async {
-      // The task REPORT advertises an object through a different URL tree.
-      // Its backing path is not one of the discovered task lists.
-      final backing = harness.server
-          .account('demo')
-          .addTaskCollection(
-            id: 'objects',
-            displayName: 'Objects',
-            supportsTasks: false,
-          );
-      final object = backing.addTask(
+    Future<Task> loadLegacyAlias() async {
+      final object = fixture.remoteCollection.addTask(
         objectName: filename,
         calendarData: _vtodo(uid: 'alias', summary: 'Original'),
-      );
-      harness.server.fail(
-        method: 'REPORT',
-        path: fixture.remoteCollection.path,
-        statusCode: 207,
-        body:
-            '''
-<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
-  <d:response>
-    <d:href>${backing.path}$filename</d:href>
-    <d:propstat>
-      <d:prop>
-        <d:getetag>${object.etag}</d:getetag>
-        <c:calendar-data><![CDATA[${object.calendarData}]]></c:calendar-data>
-      </d:prop>
-      <d:status>HTTP/1.1 200 OK</d:status>
-    </d:propstat>
-  </d:response>
-</d:multistatus>
-''',
       );
       expect(
         await harness.syncService.syncAccount(fixture.account),
         isA<Success<TaskSyncSummary>>(),
       );
-      harness.server.clearFailures();
+      // Older clients cached out-of-list hrefs that new REPORTs reject.
+      // Keep the confirmed list and ETag while restoring that cached address.
+      final cached = _singleTask(await harness.taskRepository.loadTasks());
+      final backing = fixture.remoteAccount.addTaskCollection(
+        id: 'objects',
+        displayName: 'Objects',
+        supportsTasks: false,
+      );
+      fixture.remoteCollection.removeObject(filename);
+      backing.objects[filename] = object;
+      final alias = backing
+          .collectionUrl(harness.server.origin)
+          .resolve(filename);
+      harness.database.raw.execute(
+        'UPDATE tasks SET local_id = ?, remote_uri = ? WHERE local_id = ?',
+        [
+          calDavResourceId(cached.accountId, alias),
+          alias.toString(),
+          cached.localId,
+        ],
+      );
       harness.server.requests.clear();
       final task = _singleTask(await harness.taskRepository.loadTasks());
       expect(task.remoteCollectionId, fixture.collection.collectionId);
@@ -6413,8 +6424,8 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
       return task;
     }
 
-    test('moves a task whose reported href is outside its list', () async {
-      final original = await loadAlias();
+    test('moves a task whose cached href is outside its list', () async {
+      final original = await loadLegacyAlias();
       await harness.taskRepository.updateTask(
         original.copyWith(
           collectionId: destinationId,
@@ -6432,7 +6443,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     });
 
     test('an alias under another known list does not cause a MOVE', () async {
-      final original = await loadAlias();
+      final original = await loadLegacyAlias();
       final parent = original.remoteUri!.resolve('.');
       await harness.taskRepository.saveTaskCollection(
         fixture.collection.copyWith(
@@ -6467,7 +6478,7 @@ WHEN NEW.conflict_data IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END
     });
 
     test('DELETE refuses malformed or mismatched cached sources', () async {
-      final original = await loadAlias();
+      final original = await loadLegacyAlias();
       for (final source in [
         'BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:alias\r\n',
         _vtodo(uid: 'different', summary: 'Another task'),

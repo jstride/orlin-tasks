@@ -2379,6 +2379,11 @@ Run the H07/H09, H23/H25 and H30–H35 checks with
 
 #### 6BA — Server verification
 
+- [x] Reject a task REPORT containing a resource outside the requested list.
+  Tests cover sibling and nested paths, the collection itself and equivalent
+  %40 and @ paths. A failed refresh preserves SQLite tasks, CTag and sync
+  token until a valid retry succeeds.
+
 **29 December 2026.** The [isolated tests](../test/infrastructure/caldav/isolated_caldav_server.dart)
 check discovery, creation, editing, completion, reopening, moving and
 deletion. A refused edit must survive reopening SQLite while the other

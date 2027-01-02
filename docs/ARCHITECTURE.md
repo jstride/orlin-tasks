@@ -172,7 +172,10 @@ than 64 folder requests fails discovery before list removal checks.
 The WebDAV reader decodes the response bytes and checks namespaces, structure,
 resource statuses and property statuses. A missing optional property is allowed.
 An incomplete task REPORT fails the refresh before any new snapshot or tokens
-are stored. A valid empty REPORT still represents an empty result. List edits
+are stored. Each returned task must be a direct member of the requested list.
+The collection itself, nested paths and sibling lists invalidate the entire
+response even on the same server. Encoded and literal @ signs in the list
+path are equivalent. A valid empty REPORT still represents an empty result. List edits
 stay queued until PROPPATCH confirms every requested property.
 
 Orlin schedules and edits one explicit reminder per task. It selects the last
