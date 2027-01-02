@@ -1204,14 +1204,15 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    final now = DateTime(2026, 6, 23, 10);
+    final syncedAt = DateTime(2000, 6, 23, 10);
+    const syncTime = '23 Jun 2000, 10:00 AM';
     const accountId = 'account-1';
     final account = CalDavAccount(
       accountId: accountId,
       displayName: 'Fastmail',
       serverUrl: Uri.parse('https://caldav.example.com'),
-      createdAt: now,
-      updatedAt: now,
+      createdAt: syncedAt,
+      updatedAt: syncedAt,
     );
     await tester.pumpWidget(
       ProviderScope(
@@ -1239,10 +1240,10 @@ void main() {
                   uid: 'task-1@example.com',
                   title: 'Check the settings link',
                   status: TaskStatus.needsAction,
-                  dueAt: now,
-                  lastSyncedAt: now,
-                  createdAt: now,
-                  updatedAt: now,
+                  dueAt: syncedAt,
+                  lastSyncedAt: syncedAt,
+                  createdAt: syncedAt,
+                  updatedAt: syncedAt,
                   syncStatus: TaskSyncStatus.synced,
                 ),
               ],
@@ -1270,9 +1271,9 @@ void main() {
     expect(find.text('caldav.example.com'), findsOneWidget);
     expect(find.text('Enabled'), findsNothing);
     expect(find.text('Periodic refresh'), findsOneWidget);
-    expect(find.textContaining('Synced · 23 Jun, 10:00 AM'), findsOneWidget);
+    expect(find.textContaining('Synced · $syncTime'), findsOneWidget);
     expect(find.textContaining('Last sync:'), findsNothing);
-    expect(find.byTooltip('Last synced 23 Jun, 10:00 AM'), findsOneWidget);
+    expect(find.byTooltip('Last synced $syncTime'), findsOneWidget);
     expect(find.text('Connection'), findsOneWidget);
     expect(find.byIcon(Symbols.account_circle), findsWidgets);
     final selectedAccountsIcon = tester.widget<Icon>(

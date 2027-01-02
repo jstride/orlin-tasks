@@ -295,7 +295,8 @@ class AppDateTimeFormatter {
   }
 
   String formatHumanDate(DateTime dateTime, {DateTime? relativeTo}) {
-    final difference = displayDayDifference(dateTime, relativeTo: relativeTo);
+    final reference = relativeTo ?? DateTime.now();
+    final difference = displayDayDifference(dateTime, relativeTo: reference);
 
     if (difference == 0) {
       return 'Today';
@@ -306,7 +307,7 @@ class AppDateTimeFormatter {
     if (difference > 1 && difference < 7) {
       return _weekdayName(displayDateTime(dateTime));
     }
-    return formatShortMonthDay(dateTime);
+    return formatShortMonthDay(dateTime, relativeTo: reference);
   }
 
   String formatTime(DateTime dateTime) {
@@ -327,7 +328,7 @@ class AppDateTimeFormatter {
         '${formatTime(dateTime)}';
   }
 
-  String formatShortMonthDay(DateTime dateTime) {
+  String formatShortMonthDay(DateTime dateTime, {DateTime? relativeTo}) {
     final value = displayDateTime(dateTime);
     final month = switch (value.month) {
       DateTime.january => 'Jan',
@@ -343,8 +344,8 @@ class AppDateTimeFormatter {
       DateTime.november => 'Nov',
       _ => 'Dec',
     };
-    final currentYear = displayDateTime(DateTime.now()).year;
-    final yearSuffix = value.year == currentYear ? '' : ' ${value.year}';
+    final referenceYear = displayDateTime(relativeTo ?? DateTime.now()).year;
+    final yearSuffix = value.year == referenceYear ? '' : ' ${value.year}';
     return '${value.day} $month$yearSuffix';
   }
 

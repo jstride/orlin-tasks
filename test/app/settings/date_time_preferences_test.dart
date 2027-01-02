@@ -194,6 +194,13 @@ void main() {
       formatter.formatHumanDate(DateTime.utc(2026, 7, 7), relativeTo: today),
       '7 Jul',
     );
+    expect(
+      formatter.formatHumanDate(
+        DateTime.utc(2026, 7, 7),
+        relativeTo: DateTime.utc(2027, 1, 1),
+      ),
+      '7 Jul 2026',
+    );
   });
 
   test('relative dates count calendar days across the Sydney clock change', () {
@@ -209,10 +216,7 @@ void main() {
     expect(formatter.relativeDayName(today, relativeTo: tomorrow), 'Yesterday');
     expect(formatter.displayDayDifference(nextWeek, relativeTo: today), 7);
     expect(formatter.displayDayDifference(today, relativeTo: nextWeek), -7);
-    expect(
-      formatter.formatHumanDate(nextWeek, relativeTo: today),
-      formatter.formatShortMonthDay(nextWeek),
-    );
+    expect(formatter.formatHumanDate(nextWeek, relativeTo: today), '11 Oct');
   });
 
   test('formats human date times with the selected clock rule', () {
